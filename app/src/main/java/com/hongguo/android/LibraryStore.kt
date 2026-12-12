@@ -58,6 +58,8 @@ class LibraryStore internal constructor(private val preferences: SharedPreferenc
 
     /**
      * Updates only matching existing episodes; does not resurrect a deleted history entry.
+     * Defaults to a synchronous save (the pre-perf behavior), so a caller that does not opt in —
+     * tests included — never leaves a write queued behind its own cleanup.
      * Periodic saves (the player's 2 s tick) pass [immediatePersist] = false so the full-snapshot
      * encode runs on the IO writer instead of the calling (main) thread; the in-memory state
      * still updates synchronously. Key moments — a completion, or the caller passing
@@ -65,7 +67,7 @@ class LibraryStore internal constructor(private val preferences: SharedPreferenc
      * encode + apply, so their on-disk timing is unchanged.
      */
     fun updatePosition(card: DramaCard, episodeId: String, episodeIndex: Int, positionMs: Long, completed: Boolean = false,
-                       immediatePersist: Boolean = false) =
+                       immediatePersist: Boolean = true) =
         change({ LibraryCodec.updatePosition(it, card, episodeId, episodeIndex, positionMs, System.currentTimeMillis(), completed) },
             immediatePersist = immediatePersist || completed)
 

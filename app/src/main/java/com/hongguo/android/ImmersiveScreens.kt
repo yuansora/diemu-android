@@ -71,6 +71,7 @@ import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.Chip
 import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
 import io.github.suqi8.coui.kmp.basic.Icon
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.ProgressIndicatorDefaults
 import io.github.suqi8.coui.kmp.basic.Surface
@@ -844,11 +845,21 @@ internal fun RemoveBadge(description: String, modifier: Modifier, onClick: () ->
     // 48dp touch target around a 32dp badge, so a near miss does not open (and auto-play) the poster underneath.
     // 第十三轮：管理模式出现时补淡入（AppearFade），调用点的位置 modifier 挂在淡入容器上。
     AppearFade(modifier) {
-    Box(Modifier.size(48.dp).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = description },
+    // COUI 第二十轮（B8）：徽标本体改 COUI IconButton（扁平、无材质）。徽标压在海报照片上：主题
+    // surface 在浅色下是白底，白图标会看不见，所以底色仍传黑色半透明——它是照片上的阴影，不是
+    // UI 配色。外圈 48dp 只负责接住擦边点击（不画按压），32dp 徽标本身有 COUI 按压反馈。
+    Box(Modifier.size(48.dp).clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick)
+        .semantics { contentDescription = description },
         contentAlignment = Alignment.Center) {
-        // 徽标直接压在海报照片上：主题 surface 在浅色下是白底，白图标会看不见，
-        // 所以这里仍用黑色半透明底——它是照片上的阴影，不是 UI 配色。
-        Box(Modifier.size(32.dp).clip(CircleShape).background(Color.Black.copy(alpha = .6f)), contentAlignment = Alignment.Center) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier.size(32.dp).clearAndSetSemantics { },
+            material = false,
+            backgroundColor = Color.Black.copy(alpha = .6f),
+            cornerRadius = 16.dp,
+            minWidth = 32.dp,
+            minHeight = 32.dp,
+        ) {
             Icon(COUIIcons.Close, null, tint = colors.labelOnColor, modifier = Modifier.size(18.dp))
         }
     }

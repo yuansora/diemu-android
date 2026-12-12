@@ -42,6 +42,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hongguo.android.danmaku.DanmakuPrefs
 import com.hongguo.android.danmaku.DanmakuSettings
+import androidx.compose.foundation.layout.PaddingValues
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults
+import io.github.suqi8.coui.kmp.basic.TextButton
 import io.github.suqi8.coui.kmp.basic.Switch
 import io.github.suqi8.coui.kmp.basic.SwitchDefaults
 import io.github.suqi8.coui.kmp.basic.Text
@@ -119,17 +122,18 @@ internal fun DanmakuSettingsPanel(
         DanmakuChoiceRow("移动速度", DanmakuPrefs.SPEED_LABELS, settings.speed, settings.enabled) {
             onChange(settings.copy(speed = it))
         }
-        Box(
-            Modifier.align(Alignment.End).heightIn(min = 48.dp).clip(CircleShape)
-                .clickable(onClickLabel = "恢复弹幕默认设置") {
-                    onChange(DanmakuSettings(enabled = settings.enabled))
-                }
-                .testTag("player_danmaku_reset").padding(horizontal = 12.dp, vertical = 6.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("恢复默认设置", style = COUITheme.textStyles.bodyXS,
-                color = COUITheme.colorScheme.labelOnColor.copy(alpha = .7f))
-        }
+        // COUI 第十九轮：COUI 无底色 TextButton（面板在视频上，文字仍用白色 70%）；48dp 点击高度、内边距、字号沿用原值。
+        TextButton(
+            text = "恢复默认设置",
+            onClick = { onChange(DanmakuSettings(enabled = settings.enabled)) },
+            modifier = Modifier.align(Alignment.End).testTag("player_danmaku_reset"),
+            minWidth = 0.dp,
+            minHeight = 48.dp,
+            colors = ButtonDefaults.textButtonColorsBorderless(textColor = COUITheme.colorScheme.labelOnColor.copy(alpha = .7f)),
+            insideMargin = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            textStyle = COUITheme.textStyles.bodyXS,
+            materialBackdrop = false,
+        )
     }
 }
 

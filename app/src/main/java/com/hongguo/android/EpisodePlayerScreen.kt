@@ -810,14 +810,12 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         }
         }
 
-        if (active && showSpeed && !chromeHidden) speedAnchor?.let { anchor ->
-            PlaybackOptionPicker(state.playbackSpeed, PlaybackSpeeds.asReversed(), anchor, playerOrigin,
-                tag = "player_speed", optionName = "倍速", label = ::playbackSpeedLabel,
-                onSelect = { model.setPlaybackSpeed(it); showSpeed = false }, onDismiss = { showSpeed = false })
-        }
-        if (active && showQuality && !chromeHidden) qualityAnchor?.let { anchor ->
-            PlaybackOptionPicker(state.playbackQuality, PlaybackQualities, anchor, playerOrigin,
-                tag = "player_quality", optionName = "清晰度", label = ::playbackQualityLabel,
+        PlaybackOptionPicker(active && showSpeed && !chromeHidden, state.playbackSpeed, PlaybackSpeeds.asReversed(),
+            speedAnchor, playerOrigin, tag = "player_speed", label = ::playbackSpeedLabel,
+            onSelect = { model.setPlaybackSpeed(it); showSpeed = false }, onDismiss = { showSpeed = false })
+        run {
+            PlaybackOptionPicker(active && showQuality && !chromeHidden, state.playbackQuality, PlaybackQualities,
+                qualityAnchor, playerOrigin, tag = "player_quality", label = ::playbackQualityLabel,
                 onSelect = { quality ->
                     if (quality != state.playbackQuality) {
                         val player = playback.player.takeIf { activeVideo != null }

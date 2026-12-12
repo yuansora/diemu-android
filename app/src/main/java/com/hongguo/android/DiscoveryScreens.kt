@@ -38,6 +38,8 @@ import com.hongguo.android.ui.coui.CouiPageScaffold
 import com.hongguo.android.ui.coui.CouiTopBarStyle
 import com.hongguo.android.ui.coui.isWideWindow
 import com.hongguo.android.ui.coui.mergedWith
+import io.github.suqi8.coui.kmp.basic.ProgressIndicatorDefaults
+import io.github.suqi8.coui.kmp.basic.LinearProgressIndicator
 import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Card
@@ -246,9 +248,13 @@ internal fun WatchProgress(entry: LibraryEntry, modifier: Modifier = Modifier, t
     val fillColor = fill ?: colors.primary
     val total = entry.card.episodeCount
     val fraction = if (total > 0) (entry.episodeIndex.coerceAtLeast(1).toFloat() / total).coerceIn(.03f, 1f) else .05f
-    Box(modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(trackColor)) {
-        Box(Modifier.fillMaxWidth(fraction).height(3.dp).clip(RoundedCornerShape(2.dp)).background(fillColor))
-    }
+    // COUI 第十九轮：改用 COUI LinearProgressIndicator（3dp 胶囊轨道，颜色沿用调用处的 track/fill）。
+    LinearProgressIndicator(
+        progress = fraction,
+        modifier = modifier,
+        colors = ProgressIndicatorDefaults.progressIndicatorColors(foregroundColor = fillColor, backgroundColor = trackColor),
+        height = 3.dp,
+    )
 }
 
 /**

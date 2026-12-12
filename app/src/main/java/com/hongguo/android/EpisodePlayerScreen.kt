@@ -86,7 +86,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -118,8 +117,12 @@ import com.hongguo.account.AccountSessionStatus
 import com.hongguo.android.danmaku.DanmakuOverlay
 import com.hongguo.android.danmaku.DanmakuPrefs
 import androidx.media3.common.Player
-import android.widget.Toast
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import io.github.suqi8.coui.kmp.basic.Button
+import io.github.suqi8.coui.kmp.basic.SnackbarDuration
+import io.github.suqi8.coui.kmp.basic.SnackbarHost
+import io.github.suqi8.coui.kmp.basic.SnackbarHostState
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
 import io.github.suqi8.coui.kmp.basic.Icon
@@ -147,7 +150,7 @@ import java.util.Locale
 
 @Composable
 internal fun EpisodePlayerScreen(state: HongguoUiState, model: HongguoViewModel, accountModel: AccountViewModel? = null,
-                                 active: Boolean = true) {
+                                 active: Boolean = true, snackbarHostState: SnackbarHostState? = null) {
     val detail = state.detail ?: return
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val view = LocalView.current
@@ -198,7 +201,7 @@ internal fun EpisodePlayerScreen(state: HongguoUiState, model: HongguoViewModel,
         onDispose { activity.requestedOrientation = original }
     }
     CompositionLocalProvider(LocalPageActive provides active) {
-        key(detail.id) { EpisodePager(state, model, detail, accountModel, active) }
+        key(detail.id) { EpisodePager(state, model, detail, accountModel, active, snackbarHostState) }
     }
 }
 
@@ -240,7 +243,7 @@ internal fun rememberEpisodeLoadingAllowed(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail: DramaDetail, accountModel: AccountViewModel?,
-                         active: Boolean) {
+                         active: Boolean, snackbarHostState: SnackbarHostState?) {
     if (detail.episodes.isEmpty()) return
     val selected = state.episodePosition.coerceIn(detail.episodes.indices)
     val pager = rememberPagerState(initialPage = selected, pageCount = { detail.episodes.size })
@@ -371,7 +374,10 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         }
     }
     val activity = LocalActivity.current
-    val context = LocalContext.current
+    // COUI 第二十轮（B7）：播放器里的提示改 COUI Snackbar，宿主就在播放器里（压在视频上可见、
+    // 全屏横屏也在）；App 传入共用的宿主，让播放器打开时的其它提示（如更新提示）也显示在这里。
+    val playerSnackbar = snackbarHostState ?: remember { SnackbarHostState() }
+    val noticeScope = rememberCoroutineScope()
     // Landscape is full-screen viewing, whether 全屏观看 turned the screen or the user did: a tap shows or hides
     // the controls, and episodes change from the controls, the episode list or autoplay rather than by swiping.
     val configuration = LocalConfiguration.current
@@ -533,7 +539,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         if (video.requestId != pending.first) {
             pendingQualityNotice = null
             qualityFallbackNotice(pending.second, video.qualityLabel)?.let {
-                Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+                playerSnackbar.showSnackbar(it)
             }
         }
     }
@@ -732,7 +738,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 favorite = anyFavorite,
                 onFavorites = if (landscape) ({ if (!favoriteBusy) model.toggleFavorite(card) }) else null,
                 onPictureInPicture = if (pip.supported && activeVideo != null) {
-                    { if (!pip.enter()) Toast.makeText(context, "系统未允许小窗播放，可在系统设置中为本应用开启画中画", Toast.LENGTH_LONG).show() }
+                    { if (!pip.enter()) noticeScope.launch { playerSnackbar.showSnackbar("系统未允许小窗播放，可在系统设置中为本应用开启画中画", duration = SnackbarDuration.Long) } }
                 } else null,
                 showSystemStatus = landscape)
         }
@@ -862,6 +868,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 PlayerLockButton(locked = false, modifier = Modifier.align(Alignment.CenterStart), onClick = { lockRequested = true })
             }
         }
+        if (active && !inPip) SnackbarHost(playerSnackbar, Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+            .navigationBarsPadding().padding(bottom = 96.dp).testTag("player_snackbar"))
     }
 
     // Portrait keeps bottom sheets; full screen uses the side panels above.

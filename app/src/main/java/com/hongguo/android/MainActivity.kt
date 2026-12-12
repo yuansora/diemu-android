@@ -3,7 +3,6 @@ package com.hongguo.android
 import androidx.compose.foundation.isSystemInDarkTheme
 import android.content.res.Configuration
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -102,6 +101,9 @@ class MainActivity : ComponentActivity() {
                 updateState.downloadedFile != null ||
                 updateState.publishedRelease?.isNewerThan(BuildConfig.VERSION_CODE.toLong()) == true)
             val snackbar = remember { SnackbarHostState() }
+            // COUI 第二十轮（B7）：播放器打开时主页的 Snackbar 宿主被播放器盖住，提示改走播放器里的 COUI
+            // Snackbar 宿主（原为系统 Toast）。
+            val playerSnackbar = remember { SnackbarHostState() }
             // The style picks each page's layout; the mode picks light or dark colors for it.
             val layout = state.themeStyle
             val dark = resolveDark(state.themeMode, layout, isSystemInDarkTheme())
@@ -199,7 +201,7 @@ class MainActivity : ComponentActivity() {
                             val playerActive = transition.targetState == EnterExitState.Visible
                             if (playerShown) {
                                 HongguoTheme(layout, dark = true, applyToWindow = false) {
-                                    EpisodePlayerScreen(state, model, accountModel, active = playerActive)
+                                    EpisodePlayerScreen(state, model, accountModel, active = playerActive, snackbarHostState = playerSnackbar)
                                 }
                             } else {
                                 val showNav = state.selectedCard == null && state.tab.showsAppNavigation()
@@ -424,7 +426,7 @@ class MainActivity : ComponentActivity() {
                     val failed = updateState.error != null && !updateState.downloading
                     if (state.playerOpen) {
                         updateModel.consumeNotice()
-                        Toast.makeText(this@MainActivity, updateNotice, Toast.LENGTH_SHORT).show()
+                        playerSnackbar.showSnackbar(updateNotice)
                         return@LaunchedEffect
                     }
                     val result = snackbar.showSnackbar(

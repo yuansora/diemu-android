@@ -32,7 +32,16 @@ android {
         }
         debug {
             applicationIdSuffix = ".uipreview"
-            versionNameSuffix = "-fix6"
+            versionNameSuffix = "-perf2"
+        }
+        // 仅本地预览：与 release 同样的编译优化（不可调试、ART 正常 JIT/AOT、无 Live Literals），
+        // 用本机 debug 证书签名、.uipreview 包名，便于与正式版共存地测真实流畅度。不开 R8，代码与 release 一致。
+        create("preview") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".uipreview"
+            versionNameSuffix = "-perf2"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
         }
     }
     compileOptions {

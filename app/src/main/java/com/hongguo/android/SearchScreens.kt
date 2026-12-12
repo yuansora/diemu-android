@@ -82,6 +82,10 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, trendi
     BackHandler(enabled = LocalPageActive.current, onBack = close)
     val open: (DramaCard) -> Unit = { keyboard?.hide(); focus.clearFocus(); model.openDrama(it) }
     val list = rememberLazyListState()
+    // 上游 b9bd7f9：联想词插入列表顶部会让 LazyColumn 保持原锚点、内容看起来下移；出现时回到顶部。
+    LaunchedEffect(state.suggestions.isNotEmpty(), state.searching) {
+        if (state.suggestions.isNotEmpty() && !state.searching) list.scrollToItem(0)
+    }
     // 搜索后的内容列表离开搜索时要保住滚动位置，所以状态提到外面。
     val contentList = rememberLazyListState()
     var searching by rememberSaveable { mutableStateOf(false) }

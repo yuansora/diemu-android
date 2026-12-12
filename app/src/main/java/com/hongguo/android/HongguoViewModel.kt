@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.hongguo.account.AccountSection
 import com.hongguo.account.AccountSessionStatus
 import com.hongguo.android.comments.SeriesReviewApi
@@ -366,17 +367,25 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
                     AccountLibrary(it.profile?.id, it.history, it.favorites, it.historyError, it.favoritesError)
                 }.distinctUntilChanged()
                 combine(library.state, personal, accountLibrary) { device, scoped, account ->
+                    Triple(device, scoped, account)
+                }.collectLatest { (device, scoped, account) ->
                     if (account.owner == owner && accounts.state.value.profile?.id == owner) {
-                        val history = LibraryCodec.mergedHistory(device, scoped, account.history)
-                        val chaseFavorites = LibraryCodec.mergedFavorites(device.favorites, if (owner == null) emptyList() else account.favorites)
-                        mutableState.update {
-                            it.copy(favorites = device.favorites, chaseFavorites = chaseFavorites,
-                                chaseFavoritesError = account.favoritesError.takeIf { owner != null }, history = history,
-                                historyOwnerId = owner, historyError = account.historyError,
-                                libraryError = device.storageError ?: scoped?.storageError)
+                        // 性能第二轮（同上游 e8a7dd2 思路）：播放中每次落盘都会触发这里，合并历史/收藏要排序去重，
+                        // 放到 Default 线程算，主线程只做一次 state 更新；collectLatest 保证只采用最新一份。
+                        val (history, chaseFavorites) = withContext(Dispatchers.Default) {
+                            LibraryCodec.mergedHistory(device, scoped, account.history) to
+                                LibraryCodec.mergedFavorites(device.favorites, if (owner == null) emptyList() else account.favorites)
+                        }
+                        if (accounts.state.value.profile?.id == owner) {
+                            mutableState.update {
+                                it.copy(favorites = device.favorites, chaseFavorites = chaseFavorites,
+                                    chaseFavoritesError = account.favoritesError.takeIf { owner != null }, history = history,
+                                    historyOwnerId = owner, historyError = account.historyError,
+                                    libraryError = device.storageError ?: scoped?.storageError)
+                            }
                         }
                     }
-                }.collect {}
+                }
             }
         }
         viewModelScope.launch {

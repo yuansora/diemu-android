@@ -53,32 +53,47 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 /** 弹幕开关与设置的图标入口，尺寸刚好贴在倍速左边，横竖屏一致。 */
 @Composable
 internal fun DanmakuControl(enabled: Boolean, onToggle: () -> Unit, onSettings: () -> Unit, modifier: Modifier = Modifier) {
+    // COUI 第二十轮（B6）：两个入口改 COUI IconButton（扁平、无材质——COUI 默认的玻璃材质按页面底色
+    // 设计，压在视频上会发灰）。开关的 32dp 圆底色沿用原值；外圈 48dp 只接住擦边点击，不画按压。
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(48.dp).clip(CircleShape)
-            .clickable(onClickLabel = if (enabled) "关闭弹幕" else "开启弹幕", onClick = onToggle)
+        val toggleLabel = if (enabled) "关闭弹幕" else "开启弹幕"
+        Box(Modifier.size(48.dp)
+            .clickable(interactionSource = null, indication = null, onClickLabel = toggleLabel, role = Role.Button, onClick = onToggle)
             .testTag("player_danmaku")
-            .semantics { contentDescription = if (enabled) "关闭弹幕" else "开启弹幕" },
+            .semantics { contentDescription = toggleLabel },
             contentAlignment = Alignment.Center) {
-            Box(Modifier.size(32.dp).clip(CircleShape)
-                .background(if (enabled) COUITheme.colorScheme.primary.copy(alpha = .22f)
-                    else COUITheme.colorScheme.labelOnColor.copy(alpha = .10f)), contentAlignment = Alignment.Center) {
+            IconButton(
+                onClick = onToggle,
+                modifier = Modifier.size(32.dp).clearAndSetSemantics { },
+                material = false,
+                backgroundColor = if (enabled) COUITheme.colorScheme.primary.copy(alpha = .22f)
+                    else COUITheme.colorScheme.labelOnColor.copy(alpha = .10f),
+                cornerRadius = 16.dp,
+                minWidth = 32.dp,
+                minHeight = 32.dp,
+            ) {
                 DanmakuGlyph(enabled = enabled,
                     tint = if (enabled) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelOnColor.copy(alpha = .6f),
                     modifier = Modifier.size(19.dp))
             }
         }
-        Box(Modifier.size(48.dp).clip(CircleShape)
-            .clickable(onClickLabel = "弹幕设置", onClick = onSettings)
-            .testTag("player_danmaku_settings")
-            .semantics { contentDescription = "弹幕设置" },
-            contentAlignment = Alignment.Center) {
+        IconButton(
+            onClick = onSettings,
+            modifier = Modifier.size(48.dp)
+                .testTag("player_danmaku_settings")
+                .semantics { contentDescription = "弹幕设置" },
+            material = false,
+            cornerRadius = 24.dp,
+            minWidth = 48.dp,
+            minHeight = 48.dp,
+        ) {
             DanmakuGlyph(enabled = true, tint = COUITheme.colorScheme.labelOnColor.copy(alpha = .82f), settings = true,
                 modifier = Modifier.size(19.dp))
         }
     }
 }
 
-/** 弹幕设置在空间不足时换行，并在小屏幕上垂直滚动。 */
+/** 弹幕设置：每行一个 COUI 分段按钮，空间不足时分段换到标题下方，在小屏幕上垂直滚动。 */
 @Composable
 internal fun DanmakuSettingsPanel(
     settings: DanmakuSettings,

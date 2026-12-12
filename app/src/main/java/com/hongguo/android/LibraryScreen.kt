@@ -640,7 +640,10 @@ internal fun LocalClearDialog(history: Boolean, model: HongguoViewModel, onDismi
     ) {
         DialogButtonBar(
             negative = DialogButtonBarAction("取消", onClick = onDismiss),
-            positive = DialogButtonBarAction("确认清空", recommended = true) {
+            positive = null,
+            // COUI 第二十轮（B9）：清空是破坏性操作，按 COUI 规范放 neutral 槽（库画成错误红色），
+            // 不再用主色实心的 recommended 按钮。两个按钮仍并排。
+            neutral = DialogButtonBarAction("确认清空") {
                 onDismiss()
                 if (history) model.clearHistory() else model.clearFavorites()
             },

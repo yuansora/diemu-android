@@ -38,6 +38,7 @@ import com.hongguo.android.ui.coui.CouiPageScaffold
 import com.hongguo.android.ui.coui.CouiTopBarStyle
 import com.hongguo.android.ui.coui.isWideWindow
 import com.hongguo.android.ui.coui.mergedWith
+import io.github.suqi8.coui.kmp.basic.ExpandableGroupArrow
 import io.github.suqi8.coui.kmp.basic.ProgressIndicatorDefaults
 import io.github.suqi8.coui.kmp.basic.LinearProgressIndicator
 import io.github.suqi8.coui.kmp.basic.Button
@@ -193,16 +194,19 @@ private fun WarmContinueRail(entries: List<LibraryEntry>, onOpen: (LibraryEntry)
         PreferenceCategory(
             title = "继续观看",
             endWidget = {
-                // COUI TextButton 只接受纯文本，带箭头的“全部”改成可点击 Row。
-                Row(
-                    modifier = Modifier.testTag("home_continue_history")
-                        .clickable(role = Role.Button, onClick = onHistory)
-                        .heightIn(min = 48.dp)
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                // COUI 第十九轮：COUI 无底色 Button，内容 lambda 放「全部 + 箭头」；48dp 点击高度、内边距、颜色沿用原值。
+                Button(
+                    onClick = onHistory,
+                    modifier = Modifier.testTag("home_continue_history"),
+                    minWidth = 0.dp,
+                    minHeight = 48.dp,
+                    colors = ButtonDefaults.buttonColors(color = Color.Transparent, disabledColor = Color.Transparent,
+                        contentColor = COUITheme.colorScheme.labelSecondary),
+                    insideMargin = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    materialBackdrop = false,
                 ) {
                     Text("全部", color = COUITheme.colorScheme.labelSecondary, style = COUITheme.textStyles.bodyS)
+                    Spacer(Modifier.width(2.dp))
                     Icon(COUIIcons.ChevronForward, "查看观看历史", tint = COUITheme.colorScheme.labelSecondary,
                         modifier = Modifier.size(18.dp))
                 }
@@ -309,19 +313,22 @@ internal fun CategoryScreen(state: HongguoUiState, model: HongguoViewModel) {
                                         else if (selectedCount > 0) "已选 $selectedCount 项条件" else "按题材、排序等条件查找",
                                         style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
                                 }
-                                // COUI TextButton 只接受纯文本，带图标的筛选开关改成可点击 Row。
-                                Row(
-                                    modifier = Modifier.testTag("toggle_filters")
-                                        .clickable(role = Role.Button) { expanded = !expanded }
-                                        .heightIn(min = 48.dp)
-                                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                // COUI 第十九轮：COUI 无底色 Button + ExpandableGroupArrow（展开时箭头旋转 180°，COUI 原生动画）；
+                                // 48dp 点击高度、内边距、字号、颜色、20dp 箭头尺寸沿用原值。
+                                Button(
+                                    onClick = { expanded = !expanded },
+                                    modifier = Modifier.testTag("toggle_filters"),
+                                    minWidth = 0.dp,
+                                    minHeight = 48.dp,
+                                    colors = ButtonDefaults.buttonColors(color = Color.Transparent, disabledColor = Color.Transparent,
+                                        contentColor = COUITheme.colorScheme.primaryText),
+                                    insideMargin = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    materialBackdrop = false,
                                 ) {
                                     Text(if (expanded) "收起" else "筛选", style = COUITheme.textStyles.bodyM,
                                         color = COUITheme.colorScheme.primaryText)
-                                    Icon(if (expanded) COUIIcons.ExpandLess else COUIIcons.ExpandMore, null,
-                                        modifier = Modifier.size(20.dp), tint = COUITheme.colorScheme.primaryText)
+                                    Spacer(Modifier.width(2.dp))
+                                    ExpandableGroupArrow(expanded = expanded, size = 20.dp, color = COUITheme.colorScheme.primaryText)
                                 }
                             }
                             if (expanded) {

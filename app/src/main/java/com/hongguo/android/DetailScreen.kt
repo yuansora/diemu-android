@@ -82,6 +82,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.hongguo.account.AccountViewModel
+import io.github.suqi8.coui.kmp.basic.TextButton
 import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.COUIScrollBehavior
@@ -755,14 +756,17 @@ private fun DetailSummary(
                 color = COUITheme.colorScheme.labelPrimary
             )
             if (summary.length > 68) {
-                Text(text = if (expanded) "收起" else "展开",
-                    style = COUITheme.textStyles.bodyXS.copy(fontWeight = FontWeight.Medium),
-                    color = COUITheme.colorScheme.primaryText,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable(onClick = onToggle)
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                        .testTag("detail_summary_toggle")
+                // COUI 第十九轮：COUI 无底色 TextButton，尺寸、内边距、字号、颜色沿用原手绘版本。
+                TextButton(
+                    text = if (expanded) "收起" else "展开",
+                    onClick = onToggle,
+                    modifier = Modifier.testTag("detail_summary_toggle"),
+                    minWidth = 0.dp,
+                    minHeight = 0.dp,
+                    colors = ButtonDefaults.textButtonColorsBorderless(textColor = COUITheme.colorScheme.primaryText),
+                    insideMargin = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                    textStyle = COUITheme.textStyles.bodyXS.copy(fontWeight = FontWeight.Medium),
+                    materialBackdrop = false,
                 )
             }
         }
@@ -837,16 +841,19 @@ private fun LazyListScope.detailEpisodes(
                 }
             }
             if (detail.episodes.size > 1) {
-                Row(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable(onClick = onToggleSort)
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                        .testTag("detail_episode_sort"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                // COUI 第十九轮：COUI 无底色 Button（内容 lambda 放图标 + 文字），尺寸、间距、颜色沿用原值。
+                Button(
+                    onClick = onToggleSort,
+                    modifier = Modifier.testTag("detail_episode_sort"),
+                    minWidth = 0.dp,
+                    minHeight = 0.dp,
+                    colors = ButtonDefaults.buttonColors(color = Color.Transparent, disabledColor = Color.Transparent,
+                        contentColor = COUITheme.colorScheme.labelSecondary),
+                    insideMargin = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    materialBackdrop = false,
                 ) {
                     Icon(COUIIcons.Sort, null, Modifier.size(14.dp), tint = COUITheme.colorScheme.labelSecondary)
+                    Spacer(Modifier.width(3.dp))
                     Text(if (reverseOrder) "倒序" else "正序",
                         style = COUITheme.textStyles.bodyXS,
                         color = COUITheme.colorScheme.labelSecondary

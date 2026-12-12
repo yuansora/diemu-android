@@ -13,7 +13,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -26,8 +25,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -43,6 +40,7 @@ import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.ProgressIndicatorDefaults
+import io.github.suqi8.coui.kmp.basic.SegmentButton
 import io.github.suqi8.coui.kmp.basic.Surface
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.TextButton
@@ -51,8 +49,6 @@ import io.github.suqi8.coui.kmp.basic.TextFieldDefaults
 import io.github.suqi8.coui.kmp.basic.TextFieldMode
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Close
-import io.github.suqi8.coui.kmp.icon.extended.Phone
-import io.github.suqi8.coui.kmp.icon.extended.Scan
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -69,8 +65,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentType
 import androidx.compose.ui.semantics.semantics
@@ -85,9 +79,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private enum class LoginMethod(val label: String, val tag: String, val icon: ImageVector) {
-    PHONE("手机验证码", "account_method_sms", COUIIcons.Phone),
-    QR("扫码登录", "account_method_qr", COUIIcons.Scan),
+private enum class LoginMethod(val label: String) {
+    PHONE("手机验证码"),
+    QR("扫码登录"),
 }
 
 private val MainlandMobile = Regex("1[3-9][0-9]{9}")
@@ -185,66 +179,22 @@ internal fun AccountLoginMethods(
     }
 }
 
+/**
+ * COUI 第二十轮（B1）：登录方式切换改用 COUI [SegmentButton]（ColorOS 分段按钮，自带滑块拖动、
+ * 按压形变与触感）。COUI SegmentButton 只收文字，原胶囊里的 16dp 图标随之去掉；窄屏 / 大字体
+ * 不再改竖排，而是按 COUI 的 `calculateChildrenWidths` 在给定宽度里分配两段宽度。
+ */
 @Composable
 private fun LoginMethodPicker(method: LoginMethod, onSelect: (LoginMethod) -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val track = Modifier
-            .fillMaxWidth()
-            .padding(4.dp)
-            .selectableGroup()
-        if (maxWidth >= 232.dp * LocalDensity.current.fontScale) {
-            val tabs = rememberTabIndicator()
-            Row(
-                Modifier.clip(CircleShape).background(COUITheme.colorScheme.backgroundWithCard)
-                    .then(track).slidingPill(tabs, method, COUITheme.colorScheme.cardBackground),
-            ) {
-                LoginMethod.entries.forEach { entry ->
-                    LoginMethodTab(entry, method == entry, Modifier.weight(1f).tabAnchor(tabs, entry)) { onSelect(entry) }
-                }
-            }
-        } else {
-            Column(
-                Modifier.background(COUITheme.colorScheme.backgroundWithCard, RoundedCornerShape(16.dp)).then(track),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                LoginMethod.entries.forEach { entry ->
-                    val selected = method == entry
-                    LoginMethodTab(
-                        entry = entry,
-                        selected = selected,
-                        modifier = Modifier.fillMaxWidth().background(
-                            if (selected) COUITheme.colorScheme.cardBackground else Color.Transparent,
-                            CircleShape,
-                        ),
-                    ) { onSelect(entry) }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LoginMethodTab(entry: LoginMethod, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val labelColor by animatedTabColor(selected, COUITheme.colorScheme.labelPrimary, COUITheme.colorScheme.labelSecondary)
-    val iconColor by animatedTabColor(selected, COUITheme.colorScheme.primaryText, COUITheme.colorScheme.labelSecondary)
-    Row(
-        modifier = modifier
-            .heightIn(min = 48.dp)
-            .quietSelectable(selected, onClick = onClick)
-            .testTag(entry.tag)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(entry.icon, null, modifier = Modifier.size(16.dp), tint = iconColor)
-        Text(
-            text = entry.label,
-            color = labelColor,
-            style = COUITheme.textStyles.bodyM,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            textAlign = TextAlign.Center,
-        )
-    }
+    val labels = remember { LoginMethod.entries.map { it.label } }
+    SegmentButton(
+        items = labels,
+        selectedIndex = method.ordinal,
+        onSelectedIndexChange = { onSelect(LoginMethod.entries[it]) },
+        modifier = Modifier.fillMaxWidth().testTag("account_method_picker"),
+        // 选择在 onSelect 里已打一次 AppHaptic.Tap，关掉库的拖动 tick 免得一次切换震两下。
+        hapticFeedbackEnabled = false,
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)

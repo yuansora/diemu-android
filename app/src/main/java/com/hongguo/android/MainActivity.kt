@@ -61,9 +61,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hongguo.account.AccountSessionStatus
 import com.hongguo.account.AccountViewModel
 import com.hongguo.android.ui.AppMotion
-import com.hongguo.android.ui.coui.LocalPublishNavBackdrop
+import com.hongguo.android.ui.coui.rememberPageBackdrop
+import io.github.suqi8.coui.kmp.blur.layerBackdrop
 import com.hongguo.android.ui.coui.rememberMaterialBackdropProvider
-import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.effect.LocalMaterialBackdrop
 import com.hongguo.tv.TvMode
 import kotlin.math.roundToInt
@@ -210,25 +210,25 @@ class MainActivity : ComponentActivity() {
                                 var capsuleHeight by remember(density) { mutableStateOf(0.dp) }
                                 val navClearance = capsuleHeight.takeIf { it > 0.dp } ?: (72.dp + bottomSafe)
                                 val screenKey = state.selectedCard?.let { "detail_${it.id}" } ?: "tab_${state.tab.name}"
-                                // One shell-lifetime holder for the floating bar's backdrop (round 17).
-                                // It used to be remembered per screenKey, and every leaving page's
-                                // PublishNavBackdrop nulled it on dispose — so at the switch instant
-                                // the bar's material provider collapsed to null (or rebound to the
-                                // entering page's not-yet-recorded layer) and the capsule dropped
-                                // out of material rendering into COUI's opaque bar fill for a frame:
-                                // the black flash on tab switches. The holder now survives switches
-                                // and a dispose can no longer blank it (null publishes are ignored):
-                                // the bar keeps sampling the outgoing page's recording — cleared
-                                // over the same backgroundWithCard as every page backdrop — until
-                                // the entering page's first publish replaces it, which lands in
-                                // that page's first composition, ahead of the frame in which its
-                                // layerBackdrop node first records. This mirrors the COUI example
-                                // shell, whose MainBottomBar receives a single backdrop for the
-                                // pages under the bar rather than a per-page swap.
-                                val navBackdrop = remember { mutableStateOf<LayerBackdrop?>(null) }
-                                val publishNavBackdrop = remember(navBackdrop) {
-                                    { layer: LayerBackdrop? -> if (layer != null) navBackdrop.value = layer }
-                                }
+                                // The floating bar's backdrop is ONE shell-level recording of the whole
+                                // page container (round 18), the COUI example shell's construction: its
+                                // MainBottomBar samples a single backdrop recorded around the pager, not
+                                // a per-page layer handed over on every switch. Round 17 kept sampling
+                                // the outgoing page's own layer until the entering page published — which
+                                // still (a) left the capsule sampling only the one sliding page, so the
+                                // part of the capsule past that page's moving edge showed the cleared
+                                // surface (the hard vertical seam in the capsule mid-switch), (b) kept a
+                                // disposed page's GraphicsLayer referenced, and (c) never got a publish
+                                // from pages that don't go through CouiPage / CouiScreenHost (the
+                                // immersive home), so the capsule froze on the previous tab's picture.
+                                // Recording the AnimatedContent container instead covers both pages of
+                                // every transition, never goes null while the shell lives, and the bar
+                                // sits outside the recording (no self-sampling). Recorded on every narrow
+                                // layout (not only while the bar shows) so the bar keeps its material
+                                // through its own exit/enter slide into a detail page and back. Each page's own layer
+                                // is drawn into it as a layer reference, so this costs no re-render of
+                                // page content.
+                                val navBackdrop = rememberPageBackdrop()
                                 Row(Modifier.fillMaxSize()) {
                                 // The rail used to pop in and out with the page state; it now slides from
                                 // the start edge on the shared spring, so the content column breathes
@@ -257,7 +257,8 @@ class MainActivity : ComponentActivity() {
                                     )
 
                                     Box(Modifier.fillMaxSize().padding(pagePadding).consumeWindowInsets(pagePadding).semantics { testTagsAsResourceId = true }) {
-                                    AnimatedContent(targetState = screenKey, label = "page_transition", modifier = Modifier.fillMaxSize().clipToBounds(),
+                                    AnimatedContent(targetState = screenKey, label = "page_transition", modifier = Modifier.fillMaxSize().clipToBounds()
+                                        .then(if (navBackdrop != null && !wide) Modifier.layerBackdrop(navBackdrop) else Modifier),
                                         transitionSpec = { pageTransition(initialState, targetState, direction) }) { key ->
                                     val pageActive = playerActive && transition.targetState == EnterExitState.Visible
                                     val keyTab = if (key.startsWith("detail_")) null else AppTab.valueOf(key.removePrefix("tab_"))
@@ -266,7 +267,6 @@ class MainActivity : ComponentActivity() {
                                     CompositionLocalProvider(
                                         LocalPageActive provides (pageActive && !updateCoversPage),
                                         LocalNavClearance provides if (pageHasFloatingNav) navClearance else 0.dp,
-                                        LocalPublishNavBackdrop provides publishNavBackdrop.takeIf { floatingNav && pageActive && key == screenKey },
                                     ) {
                                     pageStates.SaveableStateProvider(key) {
                                     // COUI scaffolds own their insets. Full-bleed pages reserve only the bottom controls area here.
@@ -378,7 +378,7 @@ class MainActivity : ComponentActivity() {
                                         exit = slideOutVertically(AppMotion.offsetSpring()) { it } + fadeOut(AppMotion.fadeSpec()),
                                     ) {
                                         HongguoTheme(layout, dark = dark || feedDark, applyToWindow = false) {
-                                            val material = rememberMaterialBackdropProvider(navBackdrop.value.takeIf { playerActive })
+                                            val material = rememberMaterialBackdropProvider(navBackdrop.takeIf { playerActive })
                                             CompositionLocalProvider(LocalMaterialBackdrop provides material) {
                                                 AppNavigation(state.tab, model::selectTab,
                                                     Modifier.onSizeChanged {

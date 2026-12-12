@@ -19,11 +19,10 @@ import io.github.suqi8.coui.kmp.basic.SnackbarResult
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -31,8 +30,9 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.animation.togetherWith
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -60,11 +60,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hongguo.account.AccountSessionStatus
 import com.hongguo.account.AccountViewModel
+import com.hongguo.android.ui.AppMotion
 import com.hongguo.android.ui.coui.LocalPublishNavBackdrop
 import com.hongguo.android.ui.coui.rememberMaterialBackdropProvider
 import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.effect.LocalMaterialBackdrop
 import com.hongguo.tv.TvMode
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -142,214 +144,279 @@ class MainActivity : ComponentActivity() {
                 }
                 // This host outlives page/player transitions, and draws global dialogs above app navigation.
                 AppOverlayHost {
-                if (!showMain) {
-                    if (startupRoute == StartupLoginRoute.LOGIN) {
-                        AccountScreen(
+                AnimatedContent(
+                    targetState = startupRoute,
+                    label = "startup_route",
+                    transitionSpec = {
+                        // The three startup states used to swap by conditional composition —
+                        // a hard cut for the app's very first impression. They swap on the
+                        // shared route tier (AppMotion), opaque-first since round 15: the
+                        // incoming state stays fully opaque and only settles in with the
+                        // slight scale; the outgoing one fades underneath it, visible
+                        // only in the ~1% rim the scale leaves uncovered — never two
+                        // translucent pages at once (the old fadeIn+fadeOut doubled).
+                        scaleIn(AppMotion.routeSpec(), initialScale = AppMotion.RouteScaleFrom)
+                            .togetherWith(fadeOut(AppMotion.routeSpec()))
+                    },
+                ) { route ->
+                    when (route) {
+                        StartupLoginRoute.LOGIN -> AccountScreen(
                             accountModel = accountModel,
                             onBack = completeStartup,
                             onOpenLibrary = {},
                             onOpenHistory = {},
                             startup = true,
                         )
-                    } else {
-                        Box(
+                        StartupLoginRoute.LOADING -> Box(
                             Modifier.fillMaxSize().background(COUITheme.colorScheme.backgroundWithCard),
                             contentAlignment = Alignment.Center,
                         ) { CircularProgressIndicator(size = 24.dp) }
-                    }
-                    return@AppOverlayHost
-                }
-                Box(Modifier.fillMaxSize().clipToBounds()) {
-                Box(if (updateCoversPage) Modifier.fillMaxSize().clearAndSetSemantics { hideFromAccessibility() }
-                    .pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
-                        }
-                    }
-                    else Modifier.fillMaxSize()) {
-                // The player rises over the detail page and fades away when closed.
-                AnimatedContent(targetState = state.playerOpen && state.detail != null, label = "player_transition",
-                    transitionSpec = {
-                        if (targetState) (slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it / 8 } + fadeIn(tween(220)))
-                            .togetherWith(fadeOut(tween(180)))
-                        else fadeIn(tween(220)).togetherWith(slideOutVertically(tween(260)) { it / 10 } + fadeOut(tween(200)))
-                    }) { playerShown ->
-                // False as soon as the player starts closing (or the page starts leaving), not when the fade ends.
-                val playerActive = transition.targetState == EnterExitState.Visible
-                if (playerShown) {
-                    HongguoTheme(layout, dark = true, applyToWindow = false) {
-                        EpisodePlayerScreen(state, model, accountModel, active = playerActive)
-                    }
-                } else {
-                    val showNav = state.selectedCard == null && state.tab.showsAppNavigation()
-                    val wide = isWideLayout()
-                    val floatingNav = showNav && !wide
-                    val density = LocalDensity.current
-                    val bottomSafe = WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
-                    var capsuleHeight by remember(density) { mutableStateOf(0.dp) }
-                    val navClearance = capsuleHeight.takeIf { it > 0.dp } ?: (72.dp + bottomSafe)
-                    val screenKey = state.selectedCard?.let { "detail_${it.id}" } ?: "tab_${state.tab.name}"
-                    val navBackdrop = remember(screenKey, floatingNav) { mutableStateOf<LayerBackdrop?>(null) }
-                    val publishNavBackdrop = remember(navBackdrop) { { layer: LayerBackdrop? -> navBackdrop.value = layer } }
-                    Row(Modifier.fillMaxSize()) {
-                    if (wide && showNav) {
-                        HongguoTheme(layout, dark = dark || feedDark, applyToWindow = false) {
-                            AppNavigationRail(state.tab, model::selectTab, layout)
-                        }
-                    }
-                    Box(Modifier.weight(1f).fillMaxHeight()) {
-                    Scaffold(
-                        containerColor = COUITheme.colorScheme.backgroundWithCard,
-                        // Snackbar's own Scaffold offset already includes the system navigation bar.
-                        snackbarHost = { if (!updateCoversPage) SnackbarHost(snackbar, Modifier.testTag("app_snackbar")
-                            .padding(bottom = if (floatingNav) (navClearance - bottomSafe).coerceAtLeast(0.dp) else 0.dp)) },
-                    ) { insets ->
-                        val direction = LocalLayoutDirection.current
-                        val pagePadding = PaddingValues(
-                            start = insets.calculateStartPadding(direction),
-                            end = insets.calculateEndPadding(direction),
-                        )
+                        StartupLoginRoute.HOME -> {
+                            Box(Modifier.fillMaxSize().clipToBounds()) {
+                            Box(if (updateCoversPage) Modifier.fillMaxSize().clearAndSetSemantics { hideFromAccessibility() }
+                                .pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                                    }
+                                }
+                                else Modifier.fillMaxSize()) {
+                            // The player rises over the detail page and fades away when closed.
+                            AnimatedContent(targetState = state.playerOpen && state.detail != null, label = "player_transition",
+                                transitionSpec = {
+                                    // Full-screen tier of the shared spec (AppMotion): the same spring and the
+                                    // same rise fraction in both directions — opening and closing mirror each
+                                    // other instead of the old 300/260ms, 1/8 vs 1/10 pair. Opaque-first since
+                                    // round 15: neither side fades. The player rises fully opaque over the
+                                    // page, which simply stays put underneath (ExitTransition.None); closing
+                                    // mirrors it — the page is already fully there (EnterTransition.None)
+                                    // while the player sinks away. The old +fadeIn/+fadeOut pair made the
+                                    // video and the page translucent over each other for the whole fade.
+                                    if (targetState) slideInVertically(AppMotion.offsetSpring()) { it / AppMotion.OverlayRiseDivisor }
+                                        .togetherWith(ExitTransition.None)
+                                    else EnterTransition.None.togetherWith(slideOutVertically(AppMotion.offsetSpring()) { it / AppMotion.OverlayRiseDivisor })
+                                }) { playerShown ->
+                            // False as soon as the player starts closing (or the page starts leaving), not when the fade ends.
+                            val playerActive = transition.targetState == EnterExitState.Visible
+                            if (playerShown) {
+                                HongguoTheme(layout, dark = true, applyToWindow = false) {
+                                    EpisodePlayerScreen(state, model, accountModel, active = playerActive)
+                                }
+                            } else {
+                                val showNav = state.selectedCard == null && state.tab.showsAppNavigation()
+                                val wide = isWideLayout()
+                                val floatingNav = showNav && !wide
+                                val density = LocalDensity.current
+                                val bottomSafe = WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
+                                var capsuleHeight by remember(density) { mutableStateOf(0.dp) }
+                                val navClearance = capsuleHeight.takeIf { it > 0.dp } ?: (72.dp + bottomSafe)
+                                val screenKey = state.selectedCard?.let { "detail_${it.id}" } ?: "tab_${state.tab.name}"
+                                // One shell-lifetime holder for the floating bar's backdrop (round 17).
+                                // It used to be remembered per screenKey, and every leaving page's
+                                // PublishNavBackdrop nulled it on dispose — so at the switch instant
+                                // the bar's material provider collapsed to null (or rebound to the
+                                // entering page's not-yet-recorded layer) and the capsule dropped
+                                // out of material rendering into COUI's opaque bar fill for a frame:
+                                // the black flash on tab switches. The holder now survives switches
+                                // and a dispose can no longer blank it (null publishes are ignored):
+                                // the bar keeps sampling the outgoing page's recording — cleared
+                                // over the same backgroundWithCard as every page backdrop — until
+                                // the entering page's first publish replaces it, which lands in
+                                // that page's first composition, ahead of the frame in which its
+                                // layerBackdrop node first records. This mirrors the COUI example
+                                // shell, whose MainBottomBar receives a single backdrop for the
+                                // pages under the bar rather than a per-page swap.
+                                val navBackdrop = remember { mutableStateOf<LayerBackdrop?>(null) }
+                                val publishNavBackdrop = remember(navBackdrop) {
+                                    { layer: LayerBackdrop? -> if (layer != null) navBackdrop.value = layer }
+                                }
+                                Row(Modifier.fillMaxSize()) {
+                                // The rail used to pop in and out with the page state; it now slides from
+                                // the start edge on the shared spring, so the content column breathes
+                                // with it instead of jumping (twelfth round, AppMotion).
+                                val railSlideSign = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
+                                AnimatedVisibility(
+                                    visible = wide && showNav,
+                                    enter = slideInHorizontally(AppMotion.offsetSpring()) { -railSlideSign * it } + fadeIn(AppMotion.fadeSpec()),
+                                    exit = slideOutHorizontally(AppMotion.offsetSpring()) { -railSlideSign * it } + fadeOut(AppMotion.fadeSpec()),
+                                ) {
+                                    HongguoTheme(layout, dark = dark || feedDark, applyToWindow = false) {
+                                        AppNavigationRail(state.tab, model::selectTab, layout)
+                                    }
+                                }
+                                Box(Modifier.weight(1f).fillMaxHeight()) {
+                                Scaffold(
+                                    containerColor = COUITheme.colorScheme.backgroundWithCard,
+                                    // Snackbar's own Scaffold offset already includes the system navigation bar.
+                                    snackbarHost = { if (!updateCoversPage) SnackbarHost(snackbar, Modifier.testTag("app_snackbar")
+                                        .padding(bottom = if (floatingNav) (navClearance - bottomSafe).coerceAtLeast(0.dp) else 0.dp)) },
+                                ) { insets ->
+                                    val direction = LocalLayoutDirection.current
+                                    val pagePadding = PaddingValues(
+                                        start = insets.calculateStartPadding(direction),
+                                        end = insets.calculateEndPadding(direction),
+                                    )
 
-                        Box(Modifier.fillMaxSize().padding(pagePadding).consumeWindowInsets(pagePadding).semantics { testTagsAsResourceId = true }) {
-                        AnimatedContent(targetState = screenKey, label = "page_transition", modifier = Modifier.fillMaxSize().clipToBounds(),
-                            transitionSpec = { pageTransition(initialState, targetState, direction) }) { key ->
-                        val pageActive = playerActive && transition.targetState == EnterExitState.Visible
-                        val keyTab = if (key.startsWith("detail_")) null else AppTab.valueOf(key.removePrefix("tab_"))
-                        // Keep the leaving page's inset until its transition finishes.
-                        val pageHasFloatingNav = !wide && keyTab?.showsAppNavigation() == true
-                        CompositionLocalProvider(
-                            LocalPageActive provides (pageActive && !updateCoversPage),
-                            LocalNavClearance provides if (pageHasFloatingNav) navClearance else 0.dp,
-                            LocalPublishNavBackdrop provides publishNavBackdrop.takeIf { floatingNav && pageActive && key == screenKey },
-                        ) {
-                        pageStates.SaveableStateProvider(key) {
-                        // COUI scaffolds own their insets. Full-bleed pages reserve only the bottom controls area here.
-                        val fullBleed = keyTab == null || keyTab == AppTab.ACCOUNT ||
-                            (layout == AppThemeStyle.IMMERSIVE && keyTab == AppTab.HOME)
-                        Box(Modifier.fillMaxSize().then(if (fullBleed && !pageHasFloatingNav) {
-                            Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Bottom))
-                        } else Modifier)) {
-                        Column(Modifier.fillMaxSize().background(COUITheme.colorScheme.backgroundWithCard)) {
-                            // AnimatedContent can keep several outgoing details alive at once.
-                            val detailState = if (keyTab == null) {
-                                val snapshot = remember(key) { DetailSnapshot() }
-                                val current = state.takeIf { key == screenKey }
-                                if (current != null) SideEffect { snapshot.state = current }
-                                current ?: snapshot.state
-                            } else null
-                            if (detailState != null) when (layout) {
-                                AppThemeStyle.IMMERSIVE -> ImmersiveDetail(detailState, model, accountModel)
-                                AppThemeStyle.CARDS -> CardsDetail(detailState, model, accountModel)
-                                AppThemeStyle.WARM -> DetailScreen(detailState, model, accountModel)
-                            }
-                            else if (keyTab != null) {
-                            val tabState = if (state.tab == keyTab) state else state.copy(tab = keyTab)
-                            when (keyTab) {
-                                AppTab.HOME -> when (layout) {
-                                    AppThemeStyle.IMMERSIVE -> HongguoTheme(layout, dark = true, applyToWindow = false) {
-                                        ImmersiveHome(state, model)
+                                    Box(Modifier.fillMaxSize().padding(pagePadding).consumeWindowInsets(pagePadding).semantics { testTagsAsResourceId = true }) {
+                                    AnimatedContent(targetState = screenKey, label = "page_transition", modifier = Modifier.fillMaxSize().clipToBounds(),
+                                        transitionSpec = { pageTransition(initialState, targetState, direction) }) { key ->
+                                    val pageActive = playerActive && transition.targetState == EnterExitState.Visible
+                                    val keyTab = if (key.startsWith("detail_")) null else AppTab.valueOf(key.removePrefix("tab_"))
+                                    // Keep the leaving page's inset until its transition finishes.
+                                    val pageHasFloatingNav = !wide && keyTab?.showsAppNavigation() == true
+                                    CompositionLocalProvider(
+                                        LocalPageActive provides (pageActive && !updateCoversPage),
+                                        LocalNavClearance provides if (pageHasFloatingNav) navClearance else 0.dp,
+                                        LocalPublishNavBackdrop provides publishNavBackdrop.takeIf { floatingNav && pageActive && key == screenKey },
+                                    ) {
+                                    pageStates.SaveableStateProvider(key) {
+                                    // COUI scaffolds own their insets. Full-bleed pages reserve only the bottom controls area here.
+                                    val fullBleed = keyTab == null || keyTab == AppTab.ACCOUNT ||
+                                        (layout == AppThemeStyle.IMMERSIVE && keyTab == AppTab.HOME)
+                                    Box(Modifier.fillMaxSize().then(if (fullBleed && !pageHasFloatingNav) {
+                                        Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Bottom))
+                                    } else Modifier)) {
+                                    Column(Modifier.fillMaxSize().background(COUITheme.colorScheme.backgroundWithCard)) {
+                                        // AnimatedContent can keep several outgoing details alive at once.
+                                        val detailState = if (keyTab == null) {
+                                            val snapshot = remember(key) { DetailSnapshot() }
+                                            val current = state.takeIf { key == screenKey }
+                                            if (current != null) SideEffect { snapshot.state = current }
+                                            current ?: snapshot.state
+                                        } else null
+                                        if (detailState != null) when (layout) {
+                                            AppThemeStyle.IMMERSIVE -> ImmersiveDetail(detailState, model, accountModel)
+                                            AppThemeStyle.CARDS -> CardsDetail(detailState, model, accountModel)
+                                            AppThemeStyle.WARM -> DetailScreen(detailState, model, accountModel)
+                                        }
+                                        else if (keyTab != null) {
+                                        val tabState = if (state.tab == keyTab) state else state.copy(tab = keyTab)
+                                        when (keyTab) {
+                                            AppTab.HOME -> when (layout) {
+                                                AppThemeStyle.IMMERSIVE -> HongguoTheme(layout, dark = true, applyToWindow = false) {
+                                                    ImmersiveHome(state, model)
+                                                }
+                                                AppThemeStyle.CARDS -> CardsHome(state, model)
+                                                AppThemeStyle.WARM -> {
+                                                    // 首页不再画品牌头：大标题就是 CouiPageScaffold 的“首页”
+                                                    // 大标题，搜索胶囊挂在顶栏下方，导航/搜索功能都在 HomeScreen 里。
+                                                    HomeScreen(state, model)
+                                                }
+                                            }
+                                            AppTab.CATEGORY -> when (layout) {
+                                                AppThemeStyle.IMMERSIVE -> ImmersiveTheater(state, model)
+                                                AppThemeStyle.CARDS -> CardsDiscover(state, model)
+                                                AppThemeStyle.WARM -> CategoryScreen(state, model)
+                                            }
+                                            AppTab.RANK -> RankScreen(state, model)
+                                            AppTab.SEARCH -> SearchScreen(state, model,
+                                                trending = if (layout == AppThemeStyle.CARDS) state.home.items.take(10) else emptyList())
+                                            AppTab.FAVORITES, AppTab.HISTORY -> when (layout) {
+                                                AppThemeStyle.IMMERSIVE -> ImmersiveLibrary(tabState, model, accountModel)
+                                                AppThemeStyle.CARDS -> CardsLibrary(tabState, model, accountModel)
+                                                AppThemeStyle.WARM -> LibraryScreen(tabState, model, accountModel)
+                                            }
+                                            AppTab.MINE -> MyScreen(state, model, updateModel,
+                                                accountName = if (accountState.sessionStatus == AccountSessionStatus.WEBSITE_ONLY)
+                                                    accountState.websiteProfile?.nickname ?: "官网登录已保存" else accountState.profile?.nickname,
+                                                accountAvatar = if (accountState.sessionStatus == AccountSessionStatus.WEBSITE_ONLY)
+                                                    accountState.websiteProfile?.avatarUrl else accountState.profile?.avatarUrl,
+                                                accountStatus = when (accountState.sessionStatus) {
+                                                    AccountSessionStatus.WEBSITE_ONLY -> "官网已登录，手机云账号未接通"
+                                                    AccountSessionStatus.LOGGED_IN -> if (accountState.syncEnabled) "观看进度同步已开启" else "观看进度同步已关闭"
+                                                    AccountSessionStatus.NEEDS_VERIFICATION -> "已保存账号，等待重新验证"
+                                                    else -> "登录后查看收藏、历史与预约"
+                                                },
+                                                accountSignedIn = signedIn,
+                                                onOpenAccountSection = model::openAccountSection)
+                                            AppTab.ACCOUNT -> AccountScreen(accountModel, onBack = model::closeAccount, accountPageVisit = state.accountPageVisit,
+                                                onOpenHistory = model::openPlayHistory,
+                                                onOpenLibrary = model::openLibrary,
+                                                onRemoveFavorite = model::removeFavorite,
+                                                onAccountSettings = { model.selectTab(AppTab.ACCOUNT_SETTINGS) },
+                                                latestHistory = state.history.firstOrNull(),
+                                                historyCount = state.history.size)
+                                            AppTab.SETTINGS -> SystemSettingsScreen(tabState,
+                                                accountState = accountState,
+                                                onAppearance = { model.selectTab(AppTab.THEME_STYLE) },
+                                                onPlayback = { model.selectTab(AppTab.PLAYBACK_SETTINGS) },
+                                                onAccount = { model.selectTab(AppTab.ACCOUNT_SETTINGS) },
+                                                onStorage = { model.selectTab(AppTab.STORAGE_SETTINGS) },
+                                                onBack = model::closeSettings)
+                                            AppTab.THEME_STYLE -> ThemeStyleScreen(tabState, model, model::closeThemeStyle)
+                                            AppTab.PLAYBACK_SETTINGS -> PlaybackSettingsScreen(tabState, model, model::closePlaybackSettings)
+                                            AppTab.ACCOUNT_SETTINGS -> AccountSettingsScreen(accountModel,
+                                                historyCount = state.history.size,
+                                                favoriteCount = state.chaseFavorites.size,
+                                                onOpenHistory = model::openPlayHistory,
+                                                onOpenAccount = { model.selectTab(AppTab.ACCOUNT) },
+                                                onBack = model::closeAccountSettings)
+                                            AppTab.STORAGE_SETTINGS -> StorageSettingsScreen(updateState, updateModel, model::closeStorageSettings)
+                                            AppTab.PLAY_HISTORY -> PlayHistoryScreen(tabState, model)
+                                            AppTab.LOCAL_FAVORITES -> LocalFavoritesScreen(tabState, model)
+                                        }
+                                        }
                                     }
-                                    AppThemeStyle.CARDS -> CardsHome(state, model)
-                                    AppThemeStyle.WARM -> {
-                                        // 首页不再画品牌头：大标题就是 CouiPageScaffold 的“首页”
-                                        // 大标题，搜索胶囊挂在顶栏下方，导航/搜索功能都在 HomeScreen 里。
-                                        HomeScreen(state, model)
+                                    // A leaving page still shows for a moment; block its outgoing overlay from taking taps.
+                                    if (!pageActive) Box(Modifier.matchParentSize().pointerInput(Unit) {
+                                        awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
+                                    })
+                                    }
+                                    }
+                                    }
+                                    }
+                                    // The floating bar used to vanish the instant a page started sliding
+                                    // (audit: "the page is still sliding, the bar is already gone"). It now
+                                    // sinks/rises over its own height on the shared spring + fade, in step
+                                    // with the page transition it accompanies (twelfth round, AppMotion).
+                                    // Fully qualified: this call sits deep inside the wide-layout Row's lambda,
+                                    // so the plain name resolves to the RowScope overload whose implicit
+                                    // receiver is out of scope here; the top-level function is the one meant.
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = floatingNav,
+                                        modifier = Modifier.align(Alignment.BottomCenter),
+                                        enter = slideInVertically(AppMotion.offsetSpring()) { it } + fadeIn(AppMotion.fadeSpec()),
+                                        exit = slideOutVertically(AppMotion.offsetSpring()) { it } + fadeOut(AppMotion.fadeSpec()),
+                                    ) {
+                                        HongguoTheme(layout, dark = dark || feedDark, applyToWindow = false) {
+                                            val material = rememberMaterialBackdropProvider(navBackdrop.value.takeIf { playerActive })
+                                            CompositionLocalProvider(LocalMaterialBackdrop provides material) {
+                                                AppNavigation(state.tab, model::selectTab,
+                                                    Modifier.onSizeChanged {
+                                                        capsuleHeight = with(density) { it.height.toDp() }
+                                                    })
+                                            }
+                                        }
+                                    }
                                     }
                                 }
-                                AppTab.CATEGORY -> when (layout) {
-                                    AppThemeStyle.IMMERSIVE -> ImmersiveTheater(state, model)
-                                    AppThemeStyle.CARDS -> CardsDiscover(state, model)
-                                    AppThemeStyle.WARM -> CategoryScreen(state, model)
                                 }
-                                AppTab.RANK -> RankScreen(state, model)
-                                AppTab.SEARCH -> SearchScreen(state, model,
-                                    trending = if (layout == AppThemeStyle.CARDS) state.home.items.take(10) else emptyList())
-                                AppTab.FAVORITES, AppTab.HISTORY -> when (layout) {
-                                    AppThemeStyle.IMMERSIVE -> ImmersiveLibrary(tabState, model, accountModel)
-                                    AppThemeStyle.CARDS -> CardsLibrary(tabState, model, accountModel)
-                                    AppThemeStyle.WARM -> LibraryScreen(tabState, model, accountModel)
                                 }
-                                AppTab.MINE -> MyScreen(state, model, updateModel,
-                                    accountName = if (accountState.sessionStatus == AccountSessionStatus.WEBSITE_ONLY)
-                                        accountState.websiteProfile?.nickname ?: "官网登录已保存" else accountState.profile?.nickname,
-                                    accountAvatar = if (accountState.sessionStatus == AccountSessionStatus.WEBSITE_ONLY)
-                                        accountState.websiteProfile?.avatarUrl else accountState.profile?.avatarUrl,
-                                    accountStatus = when (accountState.sessionStatus) {
-                                        AccountSessionStatus.WEBSITE_ONLY -> "官网已登录，手机云账号未接通"
-                                        AccountSessionStatus.LOGGED_IN -> if (accountState.syncEnabled) "观看进度同步已开启" else "观看进度同步已关闭"
-                                        AccountSessionStatus.NEEDS_VERIFICATION -> "已保存账号，等待重新验证"
-                                        else -> "登录后查看收藏、历史与预约"
-                                    },
-                                    accountSignedIn = signedIn,
-                                    onOpenAccountSection = model::openAccountSection)
-                                AppTab.ACCOUNT -> AccountScreen(accountModel, onBack = model::closeAccount, accountPageVisit = state.accountPageVisit,
-                                    onOpenHistory = model::openPlayHistory,
-                                    onOpenLibrary = model::openLibrary,
-                                    onRemoveFavorite = model::removeFavorite,
-                                    onAccountSettings = { model.selectTab(AppTab.ACCOUNT_SETTINGS) },
-                                    latestHistory = state.history.firstOrNull(),
-                                    historyCount = state.history.size)
-                                AppTab.SETTINGS -> SystemSettingsScreen(tabState,
-                                    accountState = accountState,
-                                    onAppearance = { model.selectTab(AppTab.THEME_STYLE) },
-                                    onPlayback = { model.selectTab(AppTab.PLAYBACK_SETTINGS) },
-                                    onAccount = { model.selectTab(AppTab.ACCOUNT_SETTINGS) },
-                                    onStorage = { model.selectTab(AppTab.STORAGE_SETTINGS) },
-                                    onBack = model::closeSettings)
-                                AppTab.THEME_STYLE -> ThemeStyleScreen(tabState, model, model::closeThemeStyle)
-                                AppTab.PLAYBACK_SETTINGS -> PlaybackSettingsScreen(tabState, model, model::closePlaybackSettings)
-                                AppTab.ACCOUNT_SETTINGS -> AccountSettingsScreen(accountModel,
-                                    historyCount = state.history.size,
-                                    favoriteCount = state.chaseFavorites.size,
-                                    onOpenHistory = model::openPlayHistory,
-                                    onOpenAccount = { model.selectTab(AppTab.ACCOUNT) },
-                                    onBack = model::closeAccountSettings)
-                                AppTab.STORAGE_SETTINGS -> StorageSettingsScreen(updateState, updateModel, model::closeStorageSettings)
-                                AppTab.PLAY_HISTORY -> PlayHistoryScreen(tabState, model)
-                                AppTab.LOCAL_FAVORITES -> LocalFavoritesScreen(tabState, model)
+                            }
+                            }
+                            }
+                            val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
+                            // Keep a quick second Back from falling through to the Activity while the page exits.
+                            BackHandler(enabled = updateCoversPage && !showUpdate) { }
+                            updateTransition.AnimatedVisibility(
+                                visible = { it },
+                                // The COUI page switch, same as a pushed sub-page (round 16,
+                                // NavTransitions.COUIDefault): full-width slide on the 350ms
+                                // COUI tween, fully opaque, no fade on either side. Rounds 12–15
+                                // ran this host on a 1/6-width StiffnessMediumLow spring slide,
+                                // which took over a second each way with the two pages side by
+                                // side on screen — the About page's "drawn twice" window in the
+                                // round-15 acceptance recording.
+                                enter = slideInHorizontally(AppMotion.pageSpec()) { direction * it },
+                                exit = slideOutHorizontally(AppMotion.pageSpec()) { direction * it },
+                            ) {
+                                Box(Modifier.fillMaxSize()) {
+                                    UpdatePage(updateState, updateModel, this@MainActivity,
+                                        snackbarHostState = snackbar, active = transition.targetState == EnterExitState.Visible)
+                                }
                             }
                             }
                         }
-                        // A leaving page still shows for a moment; block its outgoing overlay from taking taps.
-                        if (!pageActive) Box(Modifier.matchParentSize().pointerInput(Unit) {
-                            awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
-                        })
-                        }
-                        }
-                        }
-                        }
-                        if (floatingNav) {
-                            HongguoTheme(layout, dark = dark || feedDark, applyToWindow = false) {
-                                val material = rememberMaterialBackdropProvider(navBackdrop.value.takeIf { playerActive })
-                                CompositionLocalProvider(LocalMaterialBackdrop provides material) {
-                                    AppNavigation(state.tab, model::selectTab,
-                                        Modifier.align(Alignment.BottomCenter).onSizeChanged {
-                                            capsuleHeight = with(density) { it.height.toDp() }
-                                        })
-                                }
-                            }
-                        }
-                        }
                     }
-                    }
-                    }
-                }
-                }
-                }
-                val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
-                val openUpdateMotion = tween<IntOffset>(280, easing = FastOutSlowInEasing)
-                // Keep a quick second Back from falling through to the Activity while the page exits.
-                BackHandler(enabled = updateCoversPage && !showUpdate) { }
-                updateTransition.AnimatedVisibility(
-                    visible = { it },
-                    enter = slideInHorizontally(openUpdateMotion) { direction * it / 5 } + fadeIn(tween(220)),
-                    exit = slideOutHorizontally(openUpdateMotion) { direction * it / 5 } + fadeOut(tween(190)),
-                ) {
-                    Box(Modifier.fillMaxSize()) {
-                        UpdatePage(updateState, updateModel, this@MainActivity,
-                            snackbarHostState = snackbar, active = transition.targetState == EnterExitState.Visible)
-                    }
-                }
                 }
                 val updateNotice = updateState.notice.takeIf { showMain }
                 LaunchedEffect(updateNotice, state.playerOpen) {
@@ -402,7 +469,31 @@ private fun AppTab.showsAppNavigation(): Boolean = when (this) {
     else -> false
 }
 
-/** Pages opened on top (detail, 搜索, 账号, 设置, 主题样式) slide in from the right and back out; switching tabs cross-fades. */
+/**
+ * The one page-transition language of the app: COUI's own page switch, adopted
+ * wholesale in round 16 (the self-invented compositions of rounds 12–15 — fade
+ * cross-dissolves, then 1/6-travel spring slides with a 0.98 scale settle and a
+ * 90ms quick-fade — were rejected on device as double-exposure disasters).
+ *
+ * The reference is the COUI library itself: `NavTransitions.COUIDefault` in
+ * coui-nav, whose geometry and timing are transcribed from `Animation.COUI.
+ * Activity` (`coui_open_slide_*` / `coui_close_slide_*`), and the official
+ * example app, which switches pages with exactly that preset (AppNavHost's
+ * NavDisplay) and top-level tabs with a HorizontalPager (MainShell). Mapped
+ * onto this AnimatedContent host:
+ * - Push: the entering page slides the FULL width in from the trailing edge on
+ *   [AppMotion.pageSpec] (350ms, the COUI curve); the covered page shifts
+ *   [AppMotion.CoveredShiftFraction] (30%) toward the leading edge. Neither
+ *   page ever changes alpha. (COUI additionally dims the covered page with a
+ *   black scrim from its nav effects layer; this host has no scrim slot, so
+ *   the covered page simply stays opaque — no substitute fade is introduced.)
+ * - Pop: the exact mirror — the revealed page returns from the 30% shift
+ *   underneath (zIndex -1) while the leaving page slides the full width out.
+ * - Tab switch: the pager's geometry — the two pages sit side by side and
+ *   slide a full width together in the direction of the tab order, both fully
+ *   opaque, no scale, no fade.
+ * Depth only decides which of the three shapes applies, never private numbers.
+ */
 private fun pageTransition(from: String, to: String, direction: LayoutDirection): ContentTransform {
     fun depth(key: String) = when {
         key.startsWith("detail_") -> 3
@@ -414,16 +505,37 @@ private fun pageTransition(from: String, to: String, direction: LayoutDirection)
             key == "tab_${AppTab.PLAY_HISTORY.name}" || key == "tab_${AppTab.LOCAL_FAVORITES.name}" -> 1
         else -> 0
     }
+    // Bottom-bar order (AppNavigation's AppNavTabs); HISTORY shares FAVORITES'
+    // bar slot, exactly as the bar itself maps it.
+    fun tabOrder(key: String) = when (key.removePrefix("tab_")) {
+        AppTab.HOME.name -> 0
+        AppTab.CATEGORY.name -> 1
+        AppTab.FAVORITES.name, AppTab.HISTORY.name -> 2
+        AppTab.MINE.name -> 3
+        else -> 0
+    }
     val depthChange = depth(to) - depth(from)
     val end = if (direction == LayoutDirection.Ltr) 1 else -1
-    val slide = tween<IntOffset>(260, easing = FastOutSlowInEasing)
+    val spec = AppMotion.pageSpec()
     return when {
-        depthChange > 0 -> (slideInHorizontally(slide) { end * it / 6 } + fadeIn(tween(200)))
-            .togetherWith(slideOutHorizontally(slide) { -end * it / 18 } + fadeOut(tween(220)))
-        depthChange < 0 -> (slideInHorizontally(slide) { -end * it / 18 } + fadeIn(tween(220)))
-            .togetherWith(slideOutHorizontally(slide) { end * it / 6 } + fadeOut(tween(200)))
+        // Push (COUI coui_open_slide_*): full-width opaque slide-in; the covered
+        // page only parallax-shifts 30% underneath, equally opaque.
+        depthChange > 0 -> slideInHorizontally(spec) { end * it }
+            .togetherWith(slideOutHorizontally(spec) { -end * (it * AppMotion.CoveredShiftFraction).roundToInt() })
+        // Pop (COUI coui_close_slide_*), the exact mirror: the revealed page
+        // slides back from the 30% covered shift underneath (zIndex -1) while
+        // the leaving page slides the full width out over it.
+        depthChange < 0 -> slideInHorizontally(spec) { -end * (it * AppMotion.CoveredShiftFraction).roundToInt() }
+            .togetherWith(slideOutHorizontally(spec) { end * it })
             .apply { targetContentZIndex = -1f }
-        else -> fadeIn(tween(180)).togetherWith(fadeOut(tween(180)))
+        // Tab switch: the COUI example shell's pager geometry — adjacent pages,
+        // one full-width slide in the tab-order direction, both pages opaque
+        // from the first frame to the last, no scale settle, no fade.
+        else -> {
+            val side = if (tabOrder(to) >= tabOrder(from)) end else -end
+            slideInHorizontally(spec) { side * it }
+                .togetherWith(slideOutHorizontally(spec) { -side * it })
+        }
     }
 }
 

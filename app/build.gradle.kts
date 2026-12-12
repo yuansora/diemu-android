@@ -30,6 +30,10 @@ android {
         release {
             isMinifyEnabled = false
         }
+        debug {
+            applicationIdSuffix = ".uipreview"
+            versionNameSuffix = "-fix6"
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

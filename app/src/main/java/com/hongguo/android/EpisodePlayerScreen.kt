@@ -376,6 +376,13 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     // the controls, and episodes change from the controls, the episode list or autoplay rather than by swiping.
     val configuration = LocalConfiguration.current
     val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    var keepCleanOnPause by remember(activeVideo?.requestId, landscape) { mutableStateOf(false) }
+    // 上游 ddaf1a0（#88）：横屏清屏时双击画面暂停，保持清屏，不弹出控件。
+    val togglePlaybackFromVideo = {
+        keepCleanOnPause = landscape && cleanScreen &&
+            playback.player?.let { it.playWhenReady && it.playbackState != Player.STATE_ENDED } == true
+        togglePlayback()
+    }
     val compactControls = configuration.screenWidthDp < 360 || LocalDensity.current.fontScale > 1.2f
     var lockRequested by rememberSaveable(detail.id, landscape) { mutableStateOf(false) }
     val touchLocked = landscape && lockRequested
@@ -422,7 +429,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     // ending with nothing playing next. Pinching while already paused stays clean, since this only runs on a change.
     val endedForGood = playback.ended && !(state.autoPlayNext && selected + 1 < detail.episodes.size)
     LaunchedEffect(playback.playWhenReady, endedForGood, state.playbackError) {
-        if (!playback.playWhenReady || endedForGood || state.playbackError != null) cleanScreen = false
+        if ((!playback.playWhenReady && !keepCleanOnPause) || endedForGood || state.playbackError != null) cleanScreen = false
+        keepCleanOnPause = false
     }
     LaunchedEffect(activeVideo?.requestId, playback.playWhenReady, playback.ended, sheetOpen) {
         if (activeVideo == null || !playback.playWhenReady || playback.ended || sheetOpen) doubleSpeedHeld = false
@@ -600,12 +608,12 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     // when enabled. Once a long press starts, moving keeps the temporary speed until release.
                     if (!touchLocked) PlayerInteractionLayer(modifier = Modifier.fillMaxSize().testTag("player_toggle"),
                         enabled = !sheetOpen && !inPip, onTap = { cleanScreen = !cleanScreen },
-                        onDoubleTap = { togglePlayback() },
+                        onDoubleTap = { togglePlaybackFromVideo() },
                         onHoldSpeedChange = { holding ->
                             // Holding a paused video must not resume it or change the saved speed.
                             doubleSpeedHeld = holding && playback.isPlaying && !sheetOpen
                         }, tapLabel = if (playback.playWhenReady && !playback.ended) "暂停" else "播放",
-                        onAccessibilityClick = togglePlayback,
+                        onAccessibilityClick = togglePlaybackFromVideo,
                         accessibilityActions = listOf(
                             (if (cleanScreen) "显示控制栏" else "隐藏控制栏") to { cleanScreen = !cleanScreen },
                         ), onSeekDrag = seekDrag,

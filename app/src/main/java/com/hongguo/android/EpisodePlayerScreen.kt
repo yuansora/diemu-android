@@ -671,7 +671,10 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     }
     val waitingForEpisode = changedEpisode && !frameReady && !failed
     val switching = dragging || waitingForEpisode
-    val keepPicture = showingAdoptedPicture || (hasPicture && (changedEpisode || state.lastTransitionAutomatic))
+    // 第二十五轮：手动切集不再保留上一集的画面（上游 #97）。滑动中新页是黑底 +「第 N 集」，松手后若露出上一集
+    // 的最后一帧，这行字就叠在旧画面上直到新首帧出来，看起来像「视频出来了字还挂着」。改回 sync1 前的行为：
+    // 手动切集保持黑底等首帧（首帧出来字立即消失、黑底按原 240ms 淡出）；自动连播仍保留上一帧无缝衔接。
+    val keepPicture = showingAdoptedPicture || (hasPicture && state.lastTransitionAutomatic)
     val showBlackCover = failed || (!frameReady && !keepPicture)
     val pictureCover = animateFloatAsState(
         targetValue = if (showBlackCover) 1f else 0f,
@@ -971,7 +974,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                         // While dragging, the incoming page has no decoder yet. Once settled, keep
                         // the previous frame and delay the spinner for fast switches (upstream e2557e7).
                         !isVideoPage -> if (dragging) EpisodePlaceholder(detail.episodes[page].index, detail.title)
-                        waitingForEpisode -> if (loadingAllowed) EpisodePlaceholder(detail.episodes[page].index, detail.title)
+                        // 集号只画在黑底上：与滑动中的新页一致，不因 loadingAllowed 的 300ms 延迟先消失再出现。
+                        waitingForEpisode -> if (showBlackCover) EpisodePlaceholder(detail.episodes[page].index, detail.title)
                         dragging || seeking -> Unit
                         // Only the picture while it can show; loading with no picture and errors still appear.
                         chromeHidden && !state.preparing && activeVideo != null && playback.player != null && state.playbackError == null -> Unit

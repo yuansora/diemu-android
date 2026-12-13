@@ -1,5 +1,7 @@
 package com.hongguo.android
 
+import io.github.suqi8.coui.kmp.anim.COUIMoveEaseEasing
+import io.github.suqi8.coui.kmp.anim.COUIEaseEasing
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -98,14 +100,14 @@ internal fun PlayerSidePanel(visible: Boolean, onDismiss: () -> Unit, tag: Strin
         // dim = false keeps the picture at full brightness; the transparent layer still closes on a tap.
         // The dim itself is black over the video (a video scrim, not UI chrome), so it stays black
         // in both themes; only the panel behind it follows the theme / blur.
-        AnimatedVisibility(presented, enter = fadeIn(tween(200)), exit = fadeOut(tween(180))) {
+        AnimatedVisibility(presented, enter = fadeIn(tween(200, easing = COUIEaseEasing)), exit = fadeOut(tween(180, easing = COUIEaseEasing))) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (dim) .38f else 0f))
                 .testTag("${tag}_scrim")
                 .pointerInput(onDismiss) { detectTapGestures { onDismiss() } })
         }
         val offscreen: (Int) -> Int = if (fromStart) { width -> -width } else { width -> width }
         AnimatedVisibility(presented, Modifier.align(if (fromStart) Alignment.CenterStart else Alignment.CenterEnd),
-            enter = slideInHorizontally(tween(240), offscreen), exit = slideOutHorizontally(tween(200), offscreen)) {
+            enter = slideInHorizontally(tween(240, easing = COUIMoveEaseEasing), offscreen), exit = slideOutHorizontally(tween(200, easing = COUIMoveEaseEasing), offscreen)) {
             Column(Modifier.width(panelWidth).fillMaxHeight().testTag(tag)
                 .clip(if (fromStart) RoundedCornerShape(topEnd = PlayerPanelRadius, bottomEnd = PlayerPanelRadius)
                     else RoundedCornerShape(topStart = PlayerPanelRadius, bottomStart = PlayerPanelRadius))

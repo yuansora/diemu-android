@@ -1,5 +1,7 @@
 package com.hongguo.android
 
+import io.github.suqi8.coui.kmp.anim.COUIMoveEaseEasing
+import io.github.suqi8.coui.kmp.anim.COUIEaseEasing
 import com.hongguo.android.ui.AnimatedIconSwap
 import com.hongguo.android.ui.AppHaptic
 import com.hongguo.android.ui.AppMotion
@@ -16,7 +18,6 @@ import androidx.compose.animation.fadeOut
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.LocalActivity
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.graphicsLayer
@@ -147,6 +148,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import java.util.Locale
+
+/** 动画第六轮：播放器控件层显隐 180ms（COUI 无对应时长，保留）、曲线 COUIEaseEasing（coui-ui anim/COUIEaseInterpolators.kt:9）。 */
+private val PlayerChromeFade = tween<Float>(180, easing = COUIEaseEasing)
 
 @Composable
 internal fun EpisodePlayerScreen(state: HongguoUiState, model: HongguoViewModel, accountModel: AccountViewModel? = null,
@@ -286,7 +290,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             // animateScrollToPage itself jumps close first when the target is several pages away.
             try {
                 if (instant) pager.scrollToPage(selected)
-                else pager.animateScrollToPage(selected, animationSpec = tween(EpisodeSlideMillis, easing = FastOutSlowInEasing))
+                else pager.animateScrollToPage(selected, animationSpec = tween(EpisodeSlideMillis, easing = COUIMoveEaseEasing))
             } finally {
                 animatingSync = null
                 scrollSyncing = null
@@ -461,7 +465,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     val showBlackCover = !state.firstFrameRendered && !(state.lastTransitionAutomatic && hasRenderedInDrama)
     val pictureCover = animateFloatAsState(
         targetValue = if (showBlackCover) 1f else 0f,
-        animationSpec = tween(if (showBlackCover || state.lastTransitionAutomatic) 0 else 240),
+        animationSpec = tween(if (showBlackCover || state.lastTransitionAutomatic) 0 else 240, easing = COUIEaseEasing),
         label = "first_frame_fade",
     )
     // During an instant automatic advance, keep the currently visible page transparent for the single frame
@@ -693,14 +697,14 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         AnimatedVisibility(
             visible = gestureHud != null && landscape && !touchLocked && !inPip && dragFrom == null,
             modifier = Modifier.align(Alignment.Center),
-            enter = fadeIn(tween(120)),
-            exit = fadeOut(tween(180)),
+            enter = fadeIn(tween(120, easing = COUIEaseEasing)),
+            exit = fadeOut(tween(180, easing = COUIEaseEasing)),
         ) {
             renderedGestureHud?.let { (kind, level) -> PlayerGestureHud(kind, level) }
         }
         // Holding plays at 2× with the controls gone; the pill says so until release.
         AnimatedVisibility(temporaryDoubleSpeed, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp),
-            enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
+            enter = fadeIn(PlayerChromeFade), exit = fadeOut(PlayerChromeFade)) {
             Row(Modifier.clip(RoundedCornerShape(50)).background(PlayerPanelColor.copy(alpha = .85f))
                 .padding(horizontal = 13.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(COUIIcons.Redo, null, Modifier.size(16.dp), tint = COUITheme.colorScheme.labelOnColor)
@@ -713,7 +717,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
 
         // The status icons still need contrast on bright frames when portrait playback hides its controls.
         if (!landscape && !inPip) {
-            AnimatedVisibility(chromeHidden, Modifier.align(Alignment.TopCenter), enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
+            AnimatedVisibility(chromeHidden, Modifier.align(Alignment.TopCenter), enter = fadeIn(PlayerChromeFade), exit = fadeOut(PlayerChromeFade)) {
                 Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(
                     0f to Color.Black.copy(alpha = .6f), .65f to Color.Black.copy(alpha = .38f), 1f to Color.Transparent,
                 ))) {
@@ -722,7 +726,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 }
             }
         }
-        if (!touchLocked) AnimatedVisibility(!chromeHidden, Modifier.align(Alignment.TopCenter), enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
+        if (!touchLocked) AnimatedVisibility(!chromeHidden, Modifier.align(Alignment.TopCenter), enter = fadeIn(PlayerChromeFade), exit = fadeOut(PlayerChromeFade)) {
             PlayerTopBar(episodeIndex = visibleEpisode.index, episodeCount = detail.episodes.size,
                 modifier = Modifier.onSizeChanged { topChromeHeightPx = it.height },
                 // Full screen hides the status bar; keeping its height there pushed the title down. A bar swiped in
@@ -754,7 +758,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         }
 
         // Keep the middle and subtitle area clear. Controls occupy only the lower edge of the frame.
-        if (!touchLocked) AnimatedVisibility(!chromeHidden, Modifier.align(Alignment.BottomCenter), enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
+        if (!touchLocked) AnimatedVisibility(!chromeHidden, Modifier.align(Alignment.BottomCenter), enter = fadeIn(PlayerChromeFade), exit = fadeOut(PlayerChromeFade)) {
         Column(Modifier.fillMaxWidth()
             .onSizeChanged { bottomChromeHeightPx = it.height }
             .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .74f))))

@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import com.hongguo.android.ui.AppMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -460,7 +461,7 @@ private fun CatalogGrid(
                 item(span = { GridItemSpan(maxLineSpan) }) { EmptyPrompt(emptyTitle, emptyHint) }
             }
             itemsIndexed(feed.items.drop(skipLeading), key = { _, card -> card.id }) { index, card ->
-                CatalogPoster(card, "${tagPrefix}_result_$index", tall = resultColumns >= 3, Modifier.animateItem()) { onOpen(card) }
+                CatalogPoster(card, "${tagPrefix}_result_$index", tall = resultColumns >= 3, Modifier.animateItem(fadeInSpec = AppMotion.fadeSpec(), placementSpec = AppMotion.offsetSpring(), fadeOutSpec = AppMotion.fadeSpec())) { onOpen(card) }
             }
             feed.error?.let { error ->
                 item(span = { GridItemSpan(maxLineSpan) }) {

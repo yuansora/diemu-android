@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import com.hongguo.android.ui.AppMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -211,7 +212,7 @@ private fun CardsHomeGrid(state: HongguoUiState, model: HongguoViewModel,
         }
         staggeredItemsIndexed(rest, key = { _, card -> card.id }) { index, card ->
             WaterfallCard(card, "cards_result_${index + 5}",
-                Modifier.animateItem()) { model.openDrama(card) }
+                Modifier.animateItem(fadeInSpec = AppMotion.fadeSpec(), placementSpec = AppMotion.offsetSpring(), fadeOutSpec = AppMotion.fadeSpec())) { model.openDrama(card) }
         }
         state.home.error?.let { error -> item(span = StaggeredGridItemSpan.FullLine) {
             FailurePanel(error, if (items.isNotEmpty() && state.home.hasMore) model::loadMoreHome else model::retryHome, "cards_retry")
@@ -445,7 +446,7 @@ private fun CardsDiscoverList(state: HongguoUiState, model: HongguoViewModel, li
             item { EmptyPrompt("没有符合条件的剧集", "试试减少筛选条件，或切换类型。") }
         itemsIndexed(items, key = { _, card -> card.id }) { index, card ->
             Card(onClick = { model.openDrama(card) },
-                modifier = Modifier.fillMaxWidth().animateItem().testTag("cards_discover_$index"),
+                modifier = Modifier.fillMaxWidth().animateItem(fadeInSpec = AppMotion.fadeSpec(), placementSpec = AppMotion.offsetSpring(), fadeOutSpec = AppMotion.fadeSpec()).testTag("cards_discover_$index"),
                 cornerRadius = 16.dp) {
                 Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Cover(card.cover, Modifier.width(73.dp).height(104.dp))

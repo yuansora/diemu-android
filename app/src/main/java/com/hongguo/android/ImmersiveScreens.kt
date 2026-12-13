@@ -993,7 +993,7 @@ private fun TheaterGrid(state: HongguoUiState, model: HongguoViewModel, grid: an
                 modifier = Modifier.padding(top = 4.dp))
         }
         itemsIndexed(items.subList(featuredCount, items.size), key = { _, card -> card.id }) { index, card ->
-            Column(Modifier.animateItem().clickable(role = Role.Button) { model.openDrama(card) }.testTag("theater_result_${index + featuredCount}"),
+            Column(Modifier.animateItem(fadeInSpec = AppMotion.fadeSpec(), placementSpec = AppMotion.offsetSpring(), fadeOutSpec = AppMotion.fadeSpec()).clickable(role = Role.Button) { model.openDrama(card) }.testTag("theater_result_${index + featuredCount}"),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Cover(card.cover, Modifier.fillMaxWidth().aspectRatio(DramaPosterRatio))
                 Text(card.title, color = colors.labelPrimary, style = styles.bodyS,

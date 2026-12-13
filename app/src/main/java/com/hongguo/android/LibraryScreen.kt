@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import com.hongguo.android.ui.AppMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -292,7 +293,7 @@ internal fun CinemaChaseScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .animateItem()
+                        .animateItem(fadeInSpec = AppMotion.fadeSpec(), placementSpec = AppMotion.offsetSpring(), fadeOutSpec = AppMotion.fadeSpec())
                         .padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -616,7 +617,7 @@ internal fun LocalLibraryList(
             )
         }
         itemsIndexed(entries.chunked(columns), key = { _, row -> row.first().card.id }) { rowIndex, row ->
-            Row(Modifier.fillMaxWidth().animateItem().padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth().animateItem(fadeInSpec = AppMotion.fadeSpec(), placementSpec = AppMotion.offsetSpring(), fadeOutSpec = AppMotion.fadeSpec()).padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 row.forEachIndexed { column, entry ->
                     val index = rowIndex * columns + column
                     LibraryPosterCell(

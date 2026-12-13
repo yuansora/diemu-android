@@ -145,6 +145,8 @@ import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.layout.DialogDefaults
 import io.github.suqi8.coui.kmp.overlay.OverlayDialog
+import io.github.suqi8.coui.kmp.preference.ArrowPreference
+import io.github.suqi8.coui.kmp.preference.PagerFooterPreference
 import io.github.suqi8.coui.kmp.preference.MarkPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.preference.RadioButtonPreference
@@ -570,7 +572,8 @@ private fun DownloadPageScaffold(
 }
 
 /** COUI 卡片的页面边距（技能规范：左右 16dp，卡片间 12dp 与 fork 的 SettingsGroup 一致）。 */
-private val CardInset = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)
+// 第二十三轮：组间距 12→16dp，同 COUI example 设置页（page/SettingsPage.kt:123）与 ColorOS 实拍。
+private val CardInset = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)
 
 @Composable
 internal fun DownloadManagerScreen(
@@ -1781,7 +1784,6 @@ internal fun DownloadSettingsScreen(manager: OfflineDownloadManager, onBack: () 
                                 title = "仅 Wi-Fi 下载",
                                 modifier = Modifier.testTag("download_wifi_only"),
                                 summary = "使用移动网络时自动暂停任务，避免消耗流量",
-                                startAction = { Icon(AppIcons.Wifi, null, Modifier.size(24.dp), tint = colors.primary) },
                             )
                         }
                     }
@@ -1804,7 +1806,7 @@ internal fun DownloadSettingsScreen(manager: OfflineDownloadManager, onBack: () 
                 }
 
                 PreferenceCategory(title = "默认下载画质")
-                Card(CardInset) {
+                Card(Modifier.padding(horizontal = 16.dp)) {
                     CardListGroup {
                         DownloadQualityOptions.forEach { option ->
                             item {
@@ -1818,12 +1820,8 @@ internal fun DownloadSettingsScreen(manager: OfflineDownloadManager, onBack: () 
                         }
                     }
                 }
-                Text(
-                    "选集缓存时默认选用该画质，也可在选集面板临时调整",
-                    modifier = Modifier.padding(horizontal = 28.dp).padding(bottom = 12.dp),
-                    style = styles.bodyXS,
-                    color = colors.labelSecondary,
-                )
+                // 卡片下方说明：COUI 页脚说明样式，不再自定字号/边距。
+                PagerFooterPreference(summary = "选集缓存时默认选用该画质，也可在选集面板临时调整", withExtraMarginBottom = false)
 
                 PreferenceCategory(title = "保存目录")
                 Card(CardInset) {
@@ -1835,7 +1833,6 @@ internal fun DownloadSettingsScreen(manager: OfflineDownloadManager, onBack: () 
                                 title = settings.directoryName,
                                 summary = spaceText,
                                 modifier = Modifier.testTag("download_directory_name"),
-                                startAction = { Icon(COUIIcons.Folder, null, Modifier.size(24.dp), tint = colors.primary) },
                             )
                         }
                         item {
@@ -1874,14 +1871,12 @@ internal fun DownloadSettingsScreen(manager: OfflineDownloadManager, onBack: () 
                 Card(CardInset) {
                     CardListGroup {
                         item {
-                            BasicComponent(
+                            // 弹窗选择用带值文本的 ArrowPreference（COUI ArrowPreferenceDemo 的 dialog 变体）。
+                            ArrowPreference(
                                 title = "封装格式",
                                 summary = "推荐使用 MP4，兼容全部画质与设备播放器",
                                 modifier = Modifier.testTag("download_choose_format"),
-                                role = Role.Button,
-                                endActions = {
-                                    Text(settings.format.label, style = styles.bodyM, color = colors.labelTertiary)
-                                },
+                                endActions = { SettingsValueText(settings.format.label) },
                                 onClick = { formatError = null; formatOpen = true },
                             )
                         }

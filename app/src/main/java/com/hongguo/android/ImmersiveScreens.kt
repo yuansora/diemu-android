@@ -4,7 +4,6 @@ import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import io.github.suqi8.coui.kmp.anim.COUIMoveEaseEasing
@@ -546,8 +545,9 @@ private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, wat
         // keep their own clicks and a vertical drag still belongs to the pager.
         if (playing != null) PlayerInteractionLayer(Modifier.fillMaxSize().testTag("immersive_preview_$page"),
             onTap = { preview.toggle() }, onHoldSpeedChange = preview.hold)
+        // COUI 第二十二轮：原为 Compose 默认淡入淡出（FastOutSlowIn / 弹簧），改用 COUI 淡入淡出规范。
         AnimatedVisibility(preview?.holding == true, Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 64.dp),
-            enter = fadeIn(), exit = fadeOut()) {
+            enter = fadeIn(AppMotion.fadeSpec()), exit = fadeOut(AppMotion.fadeSpec())) {
             Row(Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = .58f))
                 .border(0.75.dp, Color.White.copy(alpha = .18f), RoundedCornerShape(50))
                 .padding(horizontal = 13.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -743,7 +743,8 @@ private fun FeedPlayButton(card: DramaCard, page: Int, preview: FeedPreviewUi?, 
     val targetProgress = preview?.progress?.coerceIn(0f, 1f) ?: 0f
     val animatedProgress by animateFloatAsState(
         targetValue = targetProgress,
-        animationSpec = tween(260, easing = LinearEasing),
+        // COUI 第二十二轮：进度跟随统一走 AppMotion.progressSpec（COUI 进度条同款线性 300ms）。
+        animationSpec = AppMotion.progressSpec(),
         label = "immersive_play_progress",
     )
     val shape = SquircleShape(16.dp)
@@ -785,7 +786,9 @@ private fun FeedPlayButton(card: DramaCard, page: Int, preview: FeedPreviewUi?, 
                 )
             }
             AnimatedContent(targetEpisode, transitionSpec = {
-                (slideInVertically { it } + fadeIn()).togetherWith(slideOutVertically { -it } + fadeOut())
+                // COUI 第二十二轮：原为 Compose 默认弹簧 / 淡入，改用 COUI 弹簧（response 0.3）+ COUI 淡入淡出。
+                (slideInVertically(AppMotion.offsetSpring()) { it } + fadeIn(AppMotion.fadeSpec()))
+                    .togetherWith(slideOutVertically(AppMotion.offsetSpring()) { -it } + fadeOut(AppMotion.fadeSpec()))
             }, label = "immersive_play_label") { target ->
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp),

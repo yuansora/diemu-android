@@ -8,6 +8,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Locale
 import java.util.TimeZone
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.VolumeOff
+import io.github.suqi8.coui.kmp.icon.extended.VolumeUp
 
 class PlayerGesturesTest {
     @Test fun defaultsAndKeyParsingFallBackSafely() {
@@ -209,9 +212,9 @@ class PlayerGesturesTest {
 
         // Adaptive icon selection for brightness and volume levels.
         assertEquals(AppIcons.Brightness, levelControlIcon(PlayerLevelControl.BRIGHTNESS, 0f, active = true))
-        assertEquals(AppIcons.VolumeUp, levelControlIcon(PlayerLevelControl.VOLUME, 0f, active = false))
-        assertEquals(AppIcons.VolumeOff, levelControlIcon(PlayerLevelControl.VOLUME, 0f, active = true))
-        assertEquals(AppIcons.VolumeDown, levelControlIcon(PlayerLevelControl.VOLUME, 0.35f, active = true))
-        assertEquals(AppIcons.VolumeUp, levelControlIcon(PlayerLevelControl.VOLUME, 0.75f, active = true))
+        assertEquals(COUIIcons.VolumeUp, levelControlIcon(PlayerLevelControl.VOLUME, 0f, active = false))
+        assertEquals(COUIIcons.VolumeOff, levelControlIcon(PlayerLevelControl.VOLUME, 0f, active = true))
+        assertEquals(COUIIcons.VolumeUp, levelControlIcon(PlayerLevelControl.VOLUME, 0.35f, active = true))
+        assertEquals(COUIIcons.VolumeUp, levelControlIcon(PlayerLevelControl.VOLUME, 0.75f, active = true))
     }
 }

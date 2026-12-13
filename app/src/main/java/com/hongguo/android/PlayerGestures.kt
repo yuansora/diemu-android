@@ -399,15 +399,13 @@ internal fun dampedOverdragOffsetPx(overdragPx: Float, maxVisualPx: Float): Floa
 internal fun levelControlIcon(control: PlayerLevelControl, level: Float, active: Boolean): ImageVector =
     when (control) {
         PlayerLevelControl.BRIGHTNESS -> AppIcons.Brightness
+        // COUI 第二十二轮：音量改用 COUI 图标；COUI 只有 VolumeUp / VolumeOff，没有「低音量」档，
+        // 低于 50% 也显示 VolumeUp。亮度 COUI 没有对应图标，保留 AppIcons.Brightness。
         PlayerLevelControl.VOLUME -> if (!active) {
-            AppIcons.VolumeUp
+            COUIIcons.VolumeUp
         } else {
             val percent = (level.coerceIn(0f, 1f) * 100f).roundToInt()
-            when {
-                percent == 0 -> AppIcons.VolumeOff
-                percent < 50 -> AppIcons.VolumeDown
-                else -> AppIcons.VolumeUp
-            }
+            if (percent == 0) COUIIcons.VolumeOff else COUIIcons.VolumeUp
         }
     }
 

@@ -19,7 +19,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.hongguo.android.danmaku.DanmakuSettings
 import java.io.File
-import kotlin.math.abs
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -32,7 +31,7 @@ import org.junit.runner.RunWith
 class EpisodeSwitchFrameTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun manualJumpKeepsThePictureUntilReplacementOrError() {
+    @Test fun manualJumpShowsBlackCoverUntilReplacementOrError() {
         val file = File.createTempFile("episode-switch", ".mp4", compose.activity.cacheDir)
         try {
             writeDownloadFixtureMp4(file)
@@ -66,9 +65,12 @@ class EpisodeSwitchFrameTest {
                 compose.waitUntil(5_000) { compose.onNodeWithTag("episode_placeholder_${position + 1}").isDisplayed() }
                 compose.onNodeWithTag("player_episode_label").assertDoesNotExist()
                 compose.onNodeWithTag("media_status").assertDoesNotExist()
-                compose.onNodeWithText("第 ${position + 1} 集").assertDoesNotExist()
+                // Round 25: a manual switch shows the episode label on a black cover
+                // until the new first frame, instead of holding the previous picture
+                // (which left the label sitting on the old episode's frame).
+                compose.onNodeWithText("第 ${position + 1} 集").assertIsDisplayed()
                 val held = pictureLevel()
-                assertTrue("Previous picture must remain on screen: $before vs $held", abs(before - held) < 15)
+                assertTrue("Manual switch must cover the previous picture with black: $before vs $held", held < 15)
             }
 
             startSwitch(63)

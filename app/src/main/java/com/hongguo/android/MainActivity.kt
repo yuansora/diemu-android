@@ -428,19 +428,16 @@ class MainActivity : ComponentActivity() {
                                                 onOpenAccount = { model.selectTab(AppTab.ACCOUNT) },
                                                 onBack = model::closeAccountSettings)
                                             AppTab.STORAGE_SETTINGS -> StorageSettingsScreen(updateState, updateModel, model, model::closeStorageSettings)
-                                            // Upstream's download and stats pages (still Material3) expect the shell to clear the status bar.
-                                            AppTab.DOWNLOADS -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
-                                                DownloadManagerScreen(
-                                                    manager = model.downloadManager,
-                                                    activeDownloadId = state.activeDownloadId,
-                                                    onPlay = model::playDownload,
-                                                    onOpenSettings = model::openDownloadSettings,
-                                                    onBack = model::closeDownloadManager,
-                                                )
-                                            }
-                                            AppTab.DOWNLOAD_SETTINGS -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
-                                                DownloadSettingsScreen(model.downloadManager, model::closeDownloadSettings)
-                                            }
+                                            // 下载两页已是 COUI 页面（自带 Scaffold 与状态栏内边距），不再由外壳垫状态栏。
+                                            AppTab.DOWNLOADS -> DownloadManagerScreen(
+                                                manager = model.downloadManager,
+                                                activeDownloadId = state.activeDownloadId,
+                                                onPlay = model::playDownload,
+                                                onOpenSettings = model::openDownloadSettings,
+                                                onBack = model::closeDownloadManager,
+                                            )
+                                            AppTab.DOWNLOAD_SETTINGS -> DownloadSettingsScreen(model.downloadManager, model::closeDownloadSettings)
+                                            // Upstream's stats page (still Material3) expects the shell to clear the status bar.
                                             AppTab.WATCH_STATS -> Box(Modifier.fillMaxSize().statusBarsPadding()) {
                                                 WatchStatsScreen(model.watchStats, model::closeWatchStats)
                                             }

@@ -1129,7 +1129,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 sleepBadge = state.sleepTimer.badgeText.takeIf { landscape },
                 onSleepBadge = null,
                 backgroundPlayback = false,
-                onMore = { openMore(PlayerMoreSubview.MAIN) })
+                onMore = { openMore(PlayerMoreSubview.MAIN) },
+                flatButtons = !landscape)
         }
 
         // Portrait floating time preview while scrubbing the seek bar (upstream e2557e7).
@@ -1763,6 +1764,8 @@ internal fun PlayerTopBar(
     backgroundPlayback: Boolean = false,
     /** 顶栏的「选集」按钮；第二十三轮起播放页传 false（竖屏选集条 / 横屏底栏「选集」）。 */
     showEpisodePicker: Boolean = true,
+    /** 第二十六轮：竖屏顶栏图标按钮扁平叠在视频上（material = false）；横屏保持原样。 */
+    flatButtons: Boolean = false,
 ) {
     val safeInsets = statusBarInsets.union(cutoutInsets).only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
     // 第二十三轮播放页重构：顶部渐变减轻到 .42→0（只为状态栏和返回键可读）。竖屏只留返回 + 更多；
@@ -1823,6 +1826,7 @@ internal fun PlayerTopBar(
             }
             if (onMore != null) IconButton(
                 onClick = onMore,
+                material = if (flatButtons) false else LocalCOUIMaterialEffectEnabled.current,
                 modifier = Modifier.testTag("player_more").semantics { contentDescription = "更多设置" },
             ) {
                 Icon(COUIIcons.More, null, tint = COUITheme.colorScheme.labelOnColor, modifier = Modifier.size(PlayerIconSize))
@@ -1907,8 +1911,11 @@ private fun RailItem(
     icon: @Composable () -> Unit,
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        IconButton(onClick = onClick, enabled = enabled,
-            modifier = Modifier.size(48.dp).testTag(tag).semantics { contentDescription = description }) { icon() }
+        // 第二十六轮：叠在视频上的扁平图标按钮（COUI IconButton material = false，示例 SearchBarDemo.kt:233–241）。
+        // 原先默认 material 面板在视频上没有背景可模糊，退成深色方圆块；48dp 正方 + 24dp 圆角 = 圆形触摸区，只有按压反馈。
+        IconButton(onClick = onClick, enabled = enabled, material = false,
+            minWidth = 48.dp, minHeight = 48.dp, cornerRadius = 24.dp,
+            modifier = Modifier.testTag(tag).semantics { contentDescription = description }) { icon() }
         Text(label, style = COUITheme.textStyles.bodyXS, color = labelColor, maxLines = 1,
             modifier = Modifier.clearAndSetSemantics { })
     }
@@ -1921,8 +1928,11 @@ private fun PortraitEpisodeStrip(episodeCount: Int, episodeIndex: Int, onClick: 
     Box(Modifier.fillMaxWidth().testTag("player_chapters")) {
         Button(onClick = onClick,
             modifier = Modifier.fillMaxWidth().testTag("player_episode_picker").semantics { contentDescription = "选集，当前第 $episodeIndex 集" },
-            colors = ButtonDefaults.buttonColors(color = PlayerFilledControlColor, contentColor = onColor),
-            cornerRadius = 12.dp, minHeight = 44.dp, insideMargin = PaddingValues(horizontal = 16.dp, vertical = 10.dp)) {
+            // 第二十六轮：COUI 叠在图片 / 视频上的透明按钮（buttonColorsTransparent + ButtonMaterial.Transparent，
+            // 示例 ButtonDemo.kt:395–400、AboutPage.kt:239–246）；圆角用 COUI 默认胶囊（不再传 12dp 方圆角）。
+            colors = ButtonDefaults.buttonColorsTransparent(), material = ButtonMaterial.Transparent,
+            materialBackdrop = false, pressScaleEnabled = false,
+            minWidth = 0.dp, minHeight = ButtonDefaults.MinHeight, insideMargin = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
             Icon(COUIIcons.Playlist, null, tint = onColor, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(10.dp))
             Text("选集 · 全 $episodeCount 集", style = COUITheme.textStyles.bodyM, color = onColor, maxLines = 1,
@@ -2264,7 +2274,5 @@ private const val PlayerSecondaryAlpha = .7f
 private const val PlayerDisabledAlpha = .4f
 private val PlayerTextButtonStyle: TextStyle
     @Composable get() = COUITheme.textStyles.bodyM.copy(fontWeight = FontWeight.Medium)
-private val PlayerFilledControlColor: Color
-    @Composable get() = COUITheme.colorScheme.labelOnColor.copy(alpha = .14f)
 /** 画面上的圆底控件（暂停时播放键、锁定）：与亮度 / 音量收起态同一黑色 .56（PlayerGestures backgroundAlpha）。 */
 internal val PlayerRoundControlColor = Color.Black.copy(alpha = .56f)

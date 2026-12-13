@@ -68,15 +68,16 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlin.math.roundToInt
 
 /**
- * 播放器侧边面板 / 底部弹窗的底色：视频面上常暗的暖黑。COUI 没有“在深浅主题下都保持深色”的
- * surface 槽位（cardBackground / surface 在浅色主题下是白色，盖在黑色视频面上会闪白），所以
- * 这个值保留写死色；panelBlur 能拿到页面 backdrop 时面板走模糊 + 透明底色，这里只是回落底色。
+ * 播放器侧边面板 / 浮层胶囊的底色。第二十五轮：取 COUI 的 surface（播放器固定深色主题下为不透明 #1E1E1E，
+ * 与 BottomSheetDefaults.backgroundColor() 同一个槽位）。原来取 cardBackground——深色主题里它是
+ * 0x1AFFFFFF（10% 白），直接用时几乎全透明，`.copy(alpha = .9f)` 又把它变成 90% 白，拖动预览、提示、
+ * 横屏侧面板因此成了白底白字。
  */
 internal val PlayerPopoverShape = SquircleShape(20.dp)
 internal val PlayerPanelRadius = 24.dp
 
 internal val PlayerPanelColor: Color
-    @Composable get() = COUITheme.colorScheme.cardBackground
+    @Composable get() = COUITheme.colorScheme.surface
 
 /**
  * Full screen: 选集 and 收藏 slide in from the right edge over half the picture, and the drama's details from the

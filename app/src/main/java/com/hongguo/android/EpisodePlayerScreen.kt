@@ -1354,7 +1354,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     // 的窗口行为一致，包括会透出系统栏）。播放器也没有录进背景层的祖先，模糊接线退回
     // 不透明底色 PlayerPanelColor；Window 变体本来就不能用页面背景层模糊。
     WindowBottomSheet(show = active && showEpisodes && !landscape, onDismissRequest = { showEpisodes = false },
-        backgroundColor = PlayerPanelColor, showDragHandle = true) {
+        showDragHandle = true) {
         CompositionLocalProvider(LocalContentColor provides COUITheme.colorScheme.labelOnColor) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
                 EpisodeChooser(detail, selected, maxGridHeight = (LocalConfiguration.current.screenHeightDp * .52f).dp,
@@ -1369,7 +1369,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
 
     // 原来 scrimColor = Transparent：弹幕设置时画面不压暗。WindowBottomSheet 用 enableWindowDim = false 对应。
     WindowBottomSheet(show = active && showDanmaku && !landscape, onDismissRequest = { showDanmaku = false },
-        backgroundColor = PlayerPanelColor, enableWindowDim = false, showDragHandle = true) {
+        enableWindowDim = false, showDragHandle = true) {
         CompositionLocalProvider(LocalContentColor provides COUITheme.colorScheme.labelOnColor) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
                 DanmakuSettingsPanel(state.danmaku, model::setDanmaku)
@@ -1380,7 +1380,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
 
     // 「更多」面板（上游 PlayerMoreSheet 的内容，外壳用 COUI WindowBottomSheet；调弹幕时不压暗画面）。
     WindowBottomSheet(show = active && showMore && !landscape, onDismissRequest = dismissMore,
-        backgroundColor = PlayerPanelColor, enableWindowDim = moreSubview != PlayerMoreSubview.DANMAKU, showDragHandle = true) {
+        enableWindowDim = moreSubview != PlayerMoreSubview.DANMAKU, showDragHandle = true) {
         CompositionLocalProvider(LocalContentColor provides COUITheme.colorScheme.labelOnColor) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding()) {
                 PlayerMoreContent(

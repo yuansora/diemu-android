@@ -150,9 +150,12 @@ import io.github.suqi8.coui.kmp.basic.SnackbarDuration
 import io.github.suqi8.coui.kmp.basic.SnackbarHost
 import io.github.suqi8.coui.kmp.basic.SnackbarHostState
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
+import io.github.suqi8.coui.kmp.basic.ButtonMaterial
+import io.github.suqi8.coui.kmp.effect.LocalCOUIMaterialEffectEnabled
 import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.IconButton
+import io.github.suqi8.coui.kmp.basic.IntentSliderPlaybackState
 import io.github.suqi8.coui.kmp.basic.ProgressIndicatorDefaults
 import io.github.suqi8.coui.kmp.basic.Surface
 import io.github.suqi8.coui.kmp.basic.Text
@@ -2166,7 +2169,17 @@ private fun PlayerTransportControls(
             cancelScrub()
         }
     }
+    // 第二十六轮：竖屏进度条换 COUI IntentSlider（媒体进度条），播放状态驱动它的圆点 / 缓冲扫光；横屏不变。
+    val mediaState = if (landscape) null else when {
+        playback.isBuffering && playback.playWhenReady -> IntentSliderPlaybackState.LoadingBuffering
+        playback.playWhenReady && !playback.ended -> IntentSliderPlaybackState.Playing
+        else -> IntentSliderPlaybackState.Paused
+    }
+    // 拖动时整条进度条的橡皮筋位移，时间文字跟着走（示例 MediaIntentSlider 的 label）；只在 graphicsLayer 里读，不触发重组。
+    val dragOffset = remember { mutableFloatStateOf(0f) }
     val seekBar: @Composable (Modifier) -> Unit = { barModifier -> PlayerSeekBar(value = fraction, bufferedFraction = bufferedFraction,
+        mediaPlaybackState = mediaState,
+        onDragHorizontalOffsetChange = if (landscape) null else ({ dragOffset.floatValue = it }),
         onValueChange = { value ->
             onSeekingChange(true); onSeekFractionChange(value)
             if (player != null && activeVideo != null && duration > 0 && playback.matchesRequest(activeVideo.requestId)) {
@@ -2247,26 +2260,29 @@ private fun PlayerTransportControls(
         } else {
             Text("${playerTime(displayedPosition)} / $durationLabel",
                 style = COUITheme.textStyles.bodyXS,
-                modifier = Modifier.weight(1f).padding(end = 4.dp).testTag("player_time"),
+                modifier = Modifier.weight(1f).padding(end = 4.dp).graphicsLayer { translationX = dragOffset.floatValue }
+                    .testTag("player_time"),
                 color = onColor.copy(alpha = PlayerSecondaryAlpha),
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            // 倍速胶囊：与选集条同一种半透明填充按钮。
+            // 倍速：第二十六轮改 COUI 小号透明按钮（SmallTextButton 尺寸档 + buttonColorsTransparent，
+            // 示例 ButtonDemo.kt:395–400 / 516–535），默认胶囊圆角，不再是 16dp 方圆块。
             Button(onClick = onSpeedClick, modifier = Modifier.testTag("player_speed")
                 .onGloballyPositioned { onSpeedAnchor(it.boundsInRoot()) }
                 .semantics { contentDescription = "播放速度，当前${playbackSpeedLabel(playbackSpeed)}" },
-                colors = ButtonDefaults.buttonColors(color = PlayerFilledControlColor, contentColor = onColor),
-                cornerRadius = 16.dp, minWidth = 56.dp, minHeight = 32.dp,
-                insideMargin = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
-                Text(playbackSpeedLabel(playbackSpeed), style = COUITheme.textStyles.bodyS.copy(fontWeight = FontWeight.Medium),
-                    color = onColor, maxLines = 1)
+                colors = ButtonDefaults.buttonColorsTransparent(), material = ButtonMaterial.Transparent,
+                materialBackdrop = false,
+                minWidth = ButtonDefaults.MinWidthSmall, minHeight = ButtonDefaults.MinHeightSmall,
+                insideMargin = ButtonDefaults.InsideMarginSmall) {
+                Text(playbackSpeedLabel(playbackSpeed), style = ButtonDefaults.textStyleSmall(),
+                    color = COUITheme.colorScheme.onTransparentButton, maxLines = 1)
             }
         }
     }
 }
 
 // 第二十三轮播放页重构：统一的尺寸 / 透明度 / 按钮样式。按钮只有两种：裸图标或文字（PlayerTextButton / IconButton），
-// 以及半透明填充（选集条、倍速胶囊、圆底控件）。
+// 以及半透明填充（选集条、倍速胶囊、圆底控件）。第二十六轮起选集条 / 倍速改 COUI 透明按钮（buttonColorsTransparent）。
 private val PlayerIconSize = 24.dp
 private val PlayerRailIconSize = 28.dp
 private val PlayerInlineIconSize = 14.dp

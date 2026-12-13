@@ -127,6 +127,7 @@ import io.github.suqi8.coui.kmp.blur.layerBackdrop
 import io.github.suqi8.coui.kmp.effect.LocalMaterialBackdrop
 import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
 import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Ok
 import io.github.suqi8.coui.kmp.icon.extended.Add
 import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
 import io.github.suqi8.coui.kmp.icon.extended.Close
@@ -480,7 +481,7 @@ private fun PickerEpisodeTile(
                     else -> null
                 }
                 if (completed) {
-                    Icon(AppIcons.DownloadDone, null, Modifier.size(11.dp), tint = colors.success)
+                    Icon(COUIIcons.Ok, null, Modifier.size(11.dp), tint = colors.success)
                 } else if (note != null) {
                     Text(note.first, style = styles.caption, color = note.second, maxLines = 1)
                 }
@@ -1300,7 +1301,7 @@ private fun StorageSummaryFooter(
     Card(CardInset) {
         BasicComponent(
             title = label,
-            startAction = { Icon(AppIcons.Storage, null, Modifier.size(24.dp), tint = colors.labelSecondary) },
+            startAction = { Icon(COUIIcons.Folder, null, Modifier.size(24.dp), tint = colors.labelSecondary) },
             bottomAction = if (ratio != null && cachedBytes > 0L) {
                 { LinearProgressIndicator(progress = ratio, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) }
             } else null,
@@ -1501,7 +1502,7 @@ private fun CompletedEpisodeRow(
                     background = if (isPlaying) colors.primary else colors.container4,
                 ) {
                     if (isPlaying) {
-                        Icon(AppIcons.PlayFilled, contentDescription = "正在播放", tint = colors.onPrimary, modifier = Modifier.size(18.dp))
+                        Icon(COUIIcons.Play, contentDescription = "正在播放", tint = colors.onPrimary, modifier = Modifier.size(18.dp))
                     } else {
                         Text(item.episode.index.toString().padStart(2, '0'), style = styles.bodyM, color = colors.labelPrimary, fontWeight = FontWeight.Bold)
                     }

@@ -53,6 +53,7 @@ import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.TextButton
 import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Pin
 import io.github.suqi8.coui.kmp.icon.extended.Refresh
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
@@ -392,7 +393,7 @@ private fun OfficialUpcomingRow(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
-                                Icon(AppIcons.Bookmark, contentDescription = null, tint = colors.labelSecondary, modifier = Modifier.size(12.dp))
+                                Icon(COUIIcons.Pin, contentDescription = null, tint = colors.labelSecondary, modifier = Modifier.size(12.dp))
                                 Text(
                                     entry.subscribeText,
                                     color = colors.labelSecondary,

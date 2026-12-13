@@ -82,7 +82,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
@@ -110,7 +109,6 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -124,6 +122,7 @@ import com.hongguo.android.ui.coui.rememberMaterialBackdropProvider
 import com.hongguo.android.ui.coui.rememberPageBackdrop
 import com.hongguo.android.ui.coui.rememberPopupMaterialBlur
 import io.github.suqi8.coui.kmp.basic.Button
+import io.github.suqi8.coui.kmp.basic.RollingNumber
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.COUIScrollBehavior
 import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
@@ -157,8 +156,6 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.CouiHapticEffect
 import io.github.suqi8.coui.kmp.utils.rememberCouiHaptic
 import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.sin
 import kotlinx.coroutines.delay
 
 /** One inline run of note text; [bold] comes from a `**…**` span in the source. */
@@ -969,68 +966,26 @@ private fun UpdateStatusPill(state: UpdateUiState, hasTarget: Boolean, onAction:
 }
 
 /**
- * One digit of the hero number. When its character changes it flips over — the old digit
- * rotates away around the horizontal axis, the new one rotates in — while
- * [MorphVersionText]'s liquid pulse softens the whole number, approximating the
- * reference's blob morph from primitives the project already uses.
+ * 主卡上的版本号。COUI 第二十二轮：原来逐位自绘的「翻牌」（rotationX ±86°）+ 整体液态脉动（放大 + 模糊）
+ * 换成 COUI 的 RollingNumber（相机连拍计数 RollingNumView 的移植：变化的数位 200ms 滚动、倾斜 45° 淡出淡入，
+ * 每位等宽不跳宽）。版本号按「.」分段，每段一个 RollingNumber，点号是静态文字；段数变化（如 0.9 → 0.9.1）时
+ * 新段直接出现。解析不出纯数字段（理论上 updateHeroVersion 已只留数字和点）时退回普通文字。
  */
 @Composable
-private fun FlipDigit(digit: Char, fontSize: TextUnit, color: Color) {
-    var shown by remember { mutableStateOf(digit) }
-    val rotation = remember { Animatable(0f) }
-    LaunchedEffect(digit) {
-        if (digit != shown) {
-            rotation.animateTo(86f, tween(180, easing = COUIMoveEaseEasing))
-            shown = digit
-            rotation.snapTo(-86f)
-            rotation.animateTo(0f, tween(280, easing = COUIMoveEaseEasing))
-        }
-    }
+private fun MorphVersionText(version: String, fontSize: TextUnit, color: Color, modifier: Modifier = Modifier) {
     val style = COUITheme.textStyles.headlineL.copy(
         fontSize = fontSize, lineHeight = fontSize * 1.12f, fontWeight = FontWeight.Bold,
     )
-    val measurer = rememberTextMeasurer()
-    val cellWidth = with(LocalDensity.current) {
-        measurer.measure(AnnotatedString(if (digit == '.') "." else "0"), style).size.width.toDp()
-    }
-    Box(Modifier.width(cellWidth), contentAlignment = Alignment.Center) {
-        Text(
-            shown.toString(), style = style, color = color,
-            modifier = Modifier.graphicsLayer { rotationX = rotation.value; cameraDistance = 9f * density },
-        )
-    }
-}
-
-@Composable
-private fun MorphVersionText(version: String, fontSize: TextUnit, color: Color, modifier: Modifier = Modifier) {
-    // A liquid pulse rides the digit flips: while any digit turns over, the whole number
-    // swells slightly and softens (blur), then settles — one continuous motion with the
-    // version-string transition below the card, which shares the tween family.
-    val pulse = remember { Animatable(0f) }
-    var seen by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(version) {
-        if (seen != null && seen != version) {
-            pulse.snapTo(0f)
-            pulse.animateTo(1f, tween(640, easing = COUIEaseEasing))
-        }
-        seen = version
-    }
-    val wave = sin(pulse.value * PI).toFloat().coerceAtLeast(0f)
-    Row(
-        modifier = modifier
-            .graphicsLayer {
-                val scale = 1f + 0.025f * wave
-                scaleX = scale
-                scaleY = scale
+    val segments = remember(version) { version.split('.').map { it.length to it.toIntOrNull() } }
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        if (segments.any { it.second == null }) {
+            Text(version, style = style, color = color, maxLines = 1)
+        } else {
+            segments.forEachIndexed { index, (digits, value) ->
+                if (index > 0) Text(".", style = style, color = color)
+                RollingNumber(value = value!!, rollOnesDigit = true, minDigits = digits, color = color, style = style)
             }
-            // The pulse stays a hint, not a smear (round 10): at the old 5dp
-            // peak the flipping digits blurred into their successors and read
-            // on recordings as the old and new numbers ghosting through each
-            // other. 2dp softens the flip without doubling the glyphs.
-            .blur((2f * wave).dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        version.forEach { ch -> FlipDigit(ch, fontSize, color) }
+        }
     }
 }
 

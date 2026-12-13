@@ -115,6 +115,28 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.graphics.Matrix
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.runtime.Stable
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.platform.LocalContext
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
+import android.view.Surface
+import android.view.TextureView
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.flow.first
+import kotlin.math.max
+import kotlin.math.roundToInt
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -340,52 +362,66 @@ private fun UpdatePageContent(
     val artwork = rememberPageBackdrop()
     val page = rememberPageBackdrop()
     val popupMaterial = rememberPopupMaterialBlur(page)
-    // The aurora artwork's Ken Burns drift, shared by the inset card's picture and
-    // the full-bleed layer it hands over to, so the two crops move as one.
-    val artworkDrift = rememberAuroraDriftModifier()
+    // COUI 第二十四轮：卡片的极光图 + 代码扫光换成一段 4s 视频（res/raw/update_hero.mp4），每次进入页面静音播一次。
+    // 首帧 / 尾帧图只解码一次，卡片里的占位、播完后的定格和全屏背景共用同一份。
+    val heroVideo = remember { HeroVideoState() }
+    val firstFrame = painterResource(R.drawable.update_hero_first_frame)
+    val lastFrame = painterResource(R.drawable.update_hero_last_frame)
+    // 卡片里的视频层放大到整页时要知道“整页”在哪：记下页面容器的坐标（非状态，只在放置阶段读）。
+    val pageCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
 
-    // Presentation phases, sequenced the way the ColorOS page presents a found update:
-    // 0 = State 1 (inset aurora card, checking / up-to-date), 1 = the morph inside the
-    // still-inset card (digits flip, artwork treatment shifts, the version string turns),
-    // 2 = the card expands to full-bleed and the bar turns white, 3 = the frosted
-    // changelog card and the bottom action have risen in. A page reopened with a download
-    // already running or finished skips straight to the settled presentation.
+    // Presentation phases (round 24, the user's rule: a found update waits in the card
+    // until it is tapped):
+    // 0 = State 1 (card, checking / up-to-date), 1 = the card rests on the found release
+    // (digits turned to the new version, pill reads 发现新版本，点按查看), 2 = the card has
+    // been tapped and grows to full screen while the hero video keeps playing, 3 = the
+    // video has finished: the changelog card and the bottom action come in. A page reopened
+    // with a download already running or finished skips straight to the settled presentation.
     var phase by remember { mutableIntStateOf(0) }
-    // Set when the user backs out of the expanded presentation (round 10): the
-    // phase machine then runs the expansion choreography in reverse — same
-    // stages, same springs — instead of leaving the page. A fresh check (or a
-    // different target) clears it, so a later find expands again.
-    var collapsed by remember { mutableStateOf(false) }
-    LaunchedEffect(state.checking) { if (state.checking) collapsed = false }
-    LaunchedEffect(target?.versionCode, state.downloading, state.downloadedFile != null, collapsed) {
+    // True once the user taps the found-update card (or a download is already under way);
+    // back / collapse clears it and the phases run in reverse to the card (phase 1).
+    var expandRequested by remember { mutableStateOf(false) }
+    LaunchedEffect(state.checking) { if (state.checking) expandRequested = false }
+    LaunchedEffect(Unit) {
+        if (state.downloading || state.downloadedFile != null) {
+            heroVideo.finish()
+            expandRequested = true
+        }
+    }
+    val expansionAnim = animateFloatAsState(
+        if (phase >= 2) 1f else 0f,
+        AppMotion.springSpec(), label = "update expansion",
+    )
+    val videoDone = heroVideo.status == HeroVideoStatus.Done
+    LaunchedEffect(target?.versionCode, expandRequested, videoDone) {
         when {
             target == null -> {
                 phase = 0
-                collapsed = false
+                expandRequested = false
             }
-            collapsed -> {
-                // The expansion, reversed stage by stage: the changelog card
-                // settles back down (its exit slide), the hero contracts on the
-                // expansion spring while the artwork treatment crossfades home,
-                // then the digits flip back to the installed version as State
-                // 1's own elements fade back in. No stage is an instant cut.
+            !expandRequested -> {
+                // The expansion, reversed stage by stage, ending on the card (phase 1),
+                // which keeps showing the found release and its last video frame.
                 if (phase >= 3) {
                     phase = 2
                     delay(360)
                 }
-                if (phase >= 2) {
-                    phase = 1
-                    delay(540)
-                }
-                phase = 0
+                if (phase >= 2) phase = 1
+                if (phase == 0) phase = 1
             }
-            state.downloading || state.downloadedFile != null -> phase = 3
-            phase == 0 -> {
-                phase = 1
-                delay(720)
-                phase = 2
-                delay(560)
-                phase = 3
+            (state.downloading || state.downloadedFile != null) && phase == 0 -> phase = 3
+            else -> {
+                if (phase < 1) {
+                    phase = 1
+                    delay(720)
+                }
+                if (phase < 2) phase = 2
+                // The update content waits for the video: it comes in only once the card has
+                // reached full screen AND the video has played out (or was already done).
+                if (videoDone && phase == 2) {
+                    snapshotFlow { expansionAnim.value }.first { it >= .995f }
+                    phase = 3
+                }
             }
         }
     }
@@ -400,10 +436,7 @@ private fun UpdatePageContent(
     // each stage starts; the springs decide HOW each stage moves, in both
     // directions — the collapse reuses the same values, so it settles with
     // the same physics instead of rewinding a tween.
-    val expansion by animateFloatAsState(
-        if (expanded) 1f else 0f,
-        AppMotion.springSpec(), label = "update expansion",
-    )
+    val expansion by expansionAnim
     val showFooter = !state.checking && (state.error != null || state.downloading || state.downloadedFile != null ||
         state.installPermissionRequired || (phase >= 3 && state.update != null))
     val topInsets = WindowInsets.statusBars.union(WindowInsets.displayCutout)
@@ -422,7 +455,7 @@ private fun UpdatePageContent(
     fun handleBack() {
         when {
             showMenu -> closeMenu()
-            phase >= 2 -> collapsed = true
+            phase >= 2 -> expandRequested = false
             else -> onDismiss()
         }
     }
@@ -512,6 +545,7 @@ private fun UpdatePageContent(
             // the full-bleed aurora still extend underneath the transparent bar.
             val headerSpace = innerPadding.calculateTopPadding()
             val heroExpandedHeight = (maxHeight * .44f).coerceIn(250.dp, 430.dp)
+            val pageSize = IntSize(constraints.maxWidth, constraints.maxHeight)
             val heroHeight by animateDpAsState(
                 if (expanded) heroExpandedHeight else 300.dp,
                 AppMotion.springSpec(), label = "update hero height",
@@ -548,20 +582,18 @@ private fun UpdatePageContent(
             // The page backdrop records from the first frame, not only once the page is
             // scrolled or the menu opens: the toolbar glow and the menu's popup blur both
             // sample it, and a layer that starts recording late shows an empty first frame.
-            Box(Modifier.fillMaxSize().then(if (page != null) Modifier.layerBackdrop(page) else Modifier)) {
-                // State 2's full-bleed aurora fades and settles in while the inset card
-                // expands over it; it also feeds the frosted changelog card's view blur.
+            Box(Modifier.fillMaxSize().onPlaced { pageCoords[0] = it }.then(if (page != null) Modifier.layerBackdrop(page) else Modifier)) {
+                // Round 24: once the video has played out at full screen (phase 3), its last
+                // frame takes over as the page's static full-bleed background — the same
+                // crop the card's video layer ends on, so the handover is invisible. It also
+                // feeds the frosted changelog card's view blur. Kept composed (alpha 0) so the
+                // switch never waits on a decode.
+                val fullBleedStill = phase >= 3 && videoDone
                 Image(
-                    painterResource(R.drawable.update_aurora), contentDescription = null,
-                    contentScale = ContentScale.FillBounds,
-                    modifier = Modifier.fillMaxSize().alpha(expansion)
-                        .graphicsLayer {
-                            val settle = 1.1f - 0.1f * expansion
-                            scaleX = settle
-                            scaleY = settle
-                        }
-                        .then(artworkDrift)
-                        .then(if (artwork != null && expanded) Modifier.layerBackdrop(artwork) else Modifier),
+                    lastFrame, contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().alpha(if (fullBleedStill) 1f else 0f)
+                        .then(if (artwork != null && fullBleedStill) Modifier.layerBackdrop(artwork) else Modifier),
                 )
                 Column(
                     modifier = Modifier.align(Alignment.TopCenter).fillMaxSize().windowInsetsPadding(horizontalInsets)
@@ -571,7 +603,12 @@ private fun UpdatePageContent(
                         .padding(top = headerSpace, bottom = bottomSpace + 14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    UpdateHeroCard(state, target, phase, expansion, heroHeight, heroInset, heroRadius, heroShift, artworkDrift, model::checkForUpdates, model::downloadUpdate)
+                    UpdateHeroCard(
+                        state, target, phase, expansion, heroHeight, heroInset, heroRadius, heroShift,
+                        heroVideo, firstFrame, lastFrame, active,
+                        { pageCoords[0] }, pageSize,
+                        model::checkForUpdates, { expandRequested = true },
+                    )
                     AnimatedVisibility(
                         visible = phase <= 1,
                         enter = fadeIn(tween(200, easing = COUIEaseEasing)),
@@ -581,8 +618,10 @@ private fun UpdatePageContent(
                     }
                     AnimatedVisibility(
                         visible = phase >= 3 && displayedRelease != null,
-                        enter = slideInVertically(AppMotion.offsetSpring()) { it / 3 } + fadeIn(tween(320, easing = COUIEaseEasing)),
-                        exit = slideOutVertically(AppMotion.offsetSpring()) { it / 3 } + fadeOut(tween(160, easing = COUIEaseEasing)),
+                        // 第二十四轮：更新内容在视频播完后出场，照 COUI 示例 app 的写法
+                        // （example/.../demo/preference/SwitchPreferenceDemo.kt:155–156：fadeIn() + expandVertically()，库默认参数）。
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically(),
                     ) {
                         Box(Modifier.offset(y = (-16).dp)) {
                             UpdateInfoPanel(state, displayedRelease, sections, model, artwork, blurHeightLimit)
@@ -599,7 +638,7 @@ private fun UpdatePageContent(
                     // settled expanded state it is not composed at all: no
                     // leftover sheet, no blank rounded block.
                     AnimatedVisibility(
-                        visible = phase == 0,
+                        visible = phase <= 1,
                         enter = fadeIn(tween(200, easing = COUIEaseEasing)),
                         exit = fadeOut(tween(260, easing = COUIEaseEasing)),
                     ) {
@@ -649,9 +688,14 @@ private fun UpdateHeroCard(
     inset: Dp,
     radius: Dp,
     shift: Dp,
-    artworkDrift: Modifier,
+    video: HeroVideoState,
+    firstFrame: Painter,
+    lastFrame: Painter,
+    pageActive: Boolean,
+    pageCoords: () -> LayoutCoordinates?,
+    pageSize: IntSize,
     onCheck: () -> Unit,
-    onDownload: () -> Unit,
+    onExpand: () -> Unit,
 ) {
     // The morph's two ends are both data: the installed version while State 1 rests, the
     // found release's version from phase 1 on — flipped inside the still-inset card.
@@ -670,8 +714,15 @@ private fun UpdateHeroCard(
     )
     // In State 1 the inset card is the page's check-for-updates surface: tapping it
     // runs the same check as the menu's 重新检查更新 item, with COUI haptic feedback.
-    // Once the morph has started (phase >= 1) or a check is already running the
-    // card is inert.
+    // Round 24: once a release is found the card rests (phase 1) and a tap opens the
+    // full-screen presentation instead — never on its own. While checking, or once the
+    // card has started expanding, it is inert.
+    val cardAction: (() -> Unit)? = when {
+        state.checking -> null
+        phase == 0 -> onCheck
+        phase == 1 && target != null -> onExpand
+        else -> null
+    }
     val haptic = rememberCouiHaptic()
     val pressSource = remember { MutableInteractionSource() }
     val pressed by pressSource.collectIsPressedAsState()
@@ -686,17 +737,32 @@ private fun UpdateHeroCard(
         // 光晕弹簧改写成 COUI 弹簧参数（response 0.45 / bounce 0.4，≈ 原 dampingRatio 0.58、StiffnessLow 的手感）。
         couiSpring(response = .45f, bounce = .4f), label = "update hero press bloom",
     )
-    // The status pill's glass base: a recording of this card's artwork stack
-    // alone (the picture, its treatment washes and the flowing light — the
-    // wrapped stack below), handed to the pill through LocalMaterialBackdrop.
-    // The pill and everything above the artwork stay out of the recording, so
-    // the glass under the pill is the picture itself, in the artwork's current
-    // Ken Burns frame — never a copy of the pill.
-    val pillBackdrop = rememberLayerBackdrop()
-    val pillMaterialBackdrop = rememberMaterialBackdropProvider(pillBackdrop)
+    // The video layer follows the card's press sink (SinkFeedback's own spring(0.8, 600) and
+    // depth), since it now sits behind the card instead of inside its scaled clip.
+    val mediaSink by animateFloatAsState(if (pressed) .985f else 1f, spring(.8f, 600f), label = "update hero media sink")
     Box(
         Modifier.widthIn(max = UpdateWidth).fillMaxWidth().padding(horizontal = inset).padding(top = 6.dp),
     ) {
+        // Round 24: the card's picture is the hero video. It is laid out as a sibling BEHIND
+        // the card (outside the card's clip) so that, when the card is tapped, the very same
+        // TextureView simply grows from the card's bounds to the whole page — no second
+        // player, no new Surface, no jump back to the first frame.
+        HeroMedia(
+            video = video,
+            firstFrame = firstFrame,
+            lastFrame = lastFrame,
+            canPlay = pageActive,
+            // At phase 3 with the video done the page's full-bleed still has taken over.
+            hidden = phase >= 3 && video.status == HeroVideoStatus.Done,
+            modifier = Modifier
+                .heroMediaBounds(height, expansion, pageCoords, pageSize)
+                .graphicsLayer {
+                    scaleX = mediaSink
+                    scaleY = mediaSink
+                    shape = RoundedCornerShape(radius)
+                    clip = true
+                },
+        )
         Box(
             Modifier.fillMaxWidth().height(height)
                 // clickable 放在 clip 之前：SinkFeedback 缩放的是它之后的整张卡（含圆角裁剪），与原 graphicsLayer 位置一致。
@@ -704,49 +770,30 @@ private fun UpdateHeroCard(
                     interactionSource = pressSource,
                     indication = HeroSinkFeedback,
                     role = Role.Button,
-                    enabled = phase == 0 && !state.checking,
+                    enabled = cardAction != null,
                 ) {
                     haptic(CouiHapticEffect.Switch)
-                    onCheck()
+                    cardAction?.invoke()
                 }
                 .clip(RoundedCornerShape(radius)),
         ) {
-            // The artwork stack, recorded on its own for the status pill's glass
-            // base (see pillBackdrop above): picture, treatment washes and the
-            // flowing light — everything the pill's glass may show, and nothing
-            // above it (no bloom, no digits, no pill).
-            Box(Modifier.fillMaxSize().layerBackdrop(pillBackdrop)) {
-                // The card's own artwork hands over to the full-bleed layer as the expansion
-                // completes, so the hero zone ends up showing one continuous crop. Both
-                // crops carry the same Ken Burns drift (artworkDrift), so the handover
-                // never jumps.
-                Image(
-                    painterResource(R.drawable.update_aurora), contentDescription = null,
-                    contentScale = ContentScale.FillBounds,
-                    modifier = Modifier.fillMaxSize().alpha(1f - expansion).then(artworkDrift),
-                )
-                // One artwork, two treatments: the installed version's warm wash crossfades
-                // into the found release's deeper night treatment during the in-card morph.
-                Box(
-                    Modifier.fillMaxSize().alpha(1f - expansion).background(
-                        Brush.verticalGradient(
-                            listOf(UpdateDigitWarm.copy(alpha = .16f * (1f - treatment)), Color.Transparent),
-                        ),
+            // Readability washes over the video: the installed version's warm wash at the
+            // top crossfades into the found release's night wash at the bottom (behind the
+            // digits and the pill). Both fade out as the card reaches full screen.
+            Box(
+                Modifier.fillMaxSize().alpha(1f - expansion).background(
+                    Brush.verticalGradient(
+                        listOf(UpdateDigitWarm.copy(alpha = .16f * (1f - treatment)), Color.Transparent),
                     ),
-                )
-                Box(
-                    Modifier.fillMaxSize().alpha(1f - expansion).background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, UpdateNight.copy(alpha = .34f * treatment)),
-                        ),
+                ),
+            )
+            Box(
+                Modifier.fillMaxSize().alpha(1f - expansion).background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, UpdateNight.copy(alpha = .34f * treatment)),
                     ),
-                )
-                // The flowing light rides ABOVE the treatment washes: at rest in State 1
-                // the washes are the morph's endpoints (the night wash is fully off, the
-                // warm wash only tints the top), and the drift must read as moving light
-                // over the picture, never as a tint buried under them.
-                UpdateAuroraDrift(Modifier.fillMaxSize().alpha(1f - expansion))
-            }
+                ),
+            )
             // The press bloom: a warm swell of light that grows out of the artwork
             // while the finger is down and settles back as it lifts — the second
             // half of the press response, paired with the card's spring scale. The
@@ -789,104 +836,189 @@ private fun UpdateHeroCard(
                 // release starts the download flow (the same call the State 2
                 // bottom button makes); every other resting state re-checks;
                 // while checking, or once the morph has started, it is inert.
-                val pillAction: (() -> Unit)? = when {
-                    phase != 0 || state.checking -> null
-                    target != null -> onDownload
-                    else -> onCheck
-                }
-                // Only the pill receives the material backdrop provider, fed by
-                // the card's artwork-only recording: its COUI Button then fills
-                // itself with the library's backdrop-blur glass (the transparent
-                // preset) — the picture under the pill, nothing of the pill.
-                CompositionLocalProvider(LocalMaterialBackdrop provides pillMaterialBackdrop) {
-                    UpdateStatusPill(state, target != null, pillAction)
+                // Round 24: the pill acts like the card (check, or open the found release).
+                // The picture under it is now a TextureView, which a Compose backdrop
+                // recording cannot sample, so the pill runs COUI's own non-blur
+                // transparent fill instead of the backdrop glass (provider cleared
+                // explicitly so no outer recording is picked up).
+                CompositionLocalProvider(LocalMaterialBackdrop provides null) {
+                    UpdateStatusPill(state, target != null, cardAction)
                 }
             }
         }
     }
 }
 
+internal enum class HeroVideoStatus { Waiting, Playing, Done }
+
 /**
- * The Ken Burns drift of the aurora artwork itself: the picture slowly scales and
- * wanders, so the light in it visibly moves even before any overlay is considered.
- * A 14 s reverse loop scales 1.05 → 1.13 (never below 1.05, so the crop always
- * overscans the frame by at least 2.5% per side) while a 19 s reverse loop walks
- * the translation ±1.5% of the width / ±1% of the height — inside the overscan,
- * so no edge ever shows. Both values are read only inside the graphicsLayer
- * block (layer phase): the infinite transition invalidates the layer's draw,
- * never the composition of the scrolling column around it.
+ * Round 24: the update card's hero video, played once per visit to the page. [status] goes
+ * Waiting → Playing → Done and never back; Done covers played out, paused / left mid-play,
+ * and failed — every one of them rests on the last frame.
  */
-@Composable
-private fun rememberAuroraDriftModifier(): Modifier {
-    // COUI 第二十二轮：COUI 没有极光 / Ken Burns 这类装饰循环动效，循环本身保留；曲线由线性改为 COUIEase，
-    // 往返掉头处由「硬折返」变成缓入缓出（节奏时长不变，仍只在图层阶段读取）。
-    val transition = rememberInfiniteTransition(label = "update aurora ken burns")
-    val scale = transition.animateFloat(
-        initialValue = 1.05f, targetValue = 1.13f,
-        animationSpec = infiniteRepeatable(tween(14_000, easing = COUIEaseEasing), RepeatMode.Reverse),
-        label = "update aurora ken burns scale",
-    )
-    val drift = transition.animateFloat(
-        initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(19_000, easing = COUIEaseEasing), RepeatMode.Reverse),
-        label = "update aurora ken burns drift",
-    )
-    return Modifier.graphicsLayer {
-        val s = scale.value
-        scaleX = s
-        scaleY = s
-        translationX = (drift.value - .5f) * size.width * .03f
-        translationY = (drift.value - .5f) * size.height * .02f
+@Stable
+internal class HeroVideoState {
+    var status by mutableStateOf(HeroVideoStatus.Waiting)
+    /** True from the player's first rendered frame (MEDIA_INFO_VIDEO_RENDERING_START). */
+    var renderingStarted by mutableStateOf(false)
+
+    fun finish() {
+        status = HeroVideoStatus.Done
     }
 }
 
 /**
- * The flowing light over the State 1 artwork: two aurora hues (a warm amber and
- * a violet) drift diagonally across the card on independent, seconds-long loops —
- * an 11 s sweep and a 7.3 s breathing of the hues' strength. Their peak alphas
- * (0.30 / 0.26, breathed between 55% and 100%) are strong enough to read as
- * moving light over the saturated picture, not as a static tint — the round-5
- * peaks (0.13 / 0.11) were imperceptible on a real device. The animated values
- * are read only in the draw phase (drawWithContent), so the loops cost no
- * recomposition of the page. The layer is artwork, not chrome (its hues are
- * artwork colors in the UpdateNight family, not UI tokens), and callers fade it
- * out with the rest of the card's layers as the expansion hands over to the
- * full-bleed aurora.
+ * Sizes and places the hero media between the card's own bounds (expansion 0) and the whole
+ * page (expansion 1). The node itself still reports the card's size to the column, so
+ * nothing around the card moves; the child is measured larger and placed back by the card's
+ * offset inside the page, read from the placement scope's coordinates.
+ */
+private fun Modifier.heroMediaBounds(
+    cardHeight: Dp,
+    expansion: Float,
+    pageCoords: () -> LayoutCoordinates?,
+    pageSize: IntSize,
+): Modifier = layout { measurable, constraints ->
+    val cardW = constraints.maxWidth
+    val cardH = cardHeight.roundToPx()
+    val e = expansion.coerceIn(0f, 1f)
+    val w = (cardW + (pageSize.width - cardW) * e).roundToInt().coerceAtLeast(1)
+    val h = (cardH + (pageSize.height - cardH) * e).roundToInt().coerceAtLeast(1)
+    val placeable = measurable.measure(Constraints.fixed(w, h))
+    layout(cardW, cardH) {
+        val page = pageCoords()
+        val self = coordinates
+        val origin = if (e > 0f && page != null && self != null && page.isAttached && self.isAttached) {
+            page.localPositionOf(self, Offset.Zero)
+        } else Offset.Zero
+        placeable.place((-origin.x * e).roundToInt(), (-origin.y * e).roundToInt())
+    }
+}
+
+/**
+ * The hero picture: first frame until the video's first frame renders, the playing video,
+ * then its last frame. Played muted, once, only while the page is active and RESUMED.
  */
 @Composable
-private fun UpdateAuroraDrift(modifier: Modifier = Modifier) {
-    // COUI 第二十二轮：同上，扫光 / 呼吸循环曲线改用 COUIEase。
-    val transition = rememberInfiniteTransition(label = "update aurora drift")
-    val sweep = transition.animateFloat(
-        initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(11_000, easing = COUIEaseEasing), RepeatMode.Reverse),
-        label = "update aurora sweep",
-    )
-    val breathe = transition.animateFloat(
-        initialValue = .55f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(7_300, easing = COUIEaseEasing), RepeatMode.Reverse),
-        label = "update aurora breathe",
-    )
-    Box(
-        modifier.drawWithContent {
-            drawContent()
-            val s = sweep.value
-            val b = breathe.value
-            drawRect(
-                Brush.linearGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        Color(0xFFFF8A3D).copy(alpha = .30f * b),
-                        Color(0xFF8A6CFF).copy(alpha = .26f * b),
-                        Color.Transparent,
-                    ),
-                    start = Offset(-320f + 560f * s, -80f),
-                    end = Offset(240f + 560f * s, 420f),
-                ),
-            )
+private fun HeroMedia(
+    video: HeroVideoState,
+    firstFrame: Painter,
+    lastFrame: Painter,
+    canPlay: Boolean,
+    hidden: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier.alpha(if (hidden) 0f else 1f).background(UpdateNight)) {
+        if (video.status != HeroVideoStatus.Done) {
+            HeroVideoSurface(video, canPlay, Modifier.fillMaxSize())
+            if (!video.renderingStarted) {
+                Image(firstFrame, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            }
+        } else {
+            Image(lastFrame, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
+    }
+}
+
+@Composable
+private fun HeroVideoSurface(video: HeroVideoState, canPlay: Boolean, modifier: Modifier) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var resumed by remember { mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { owner, _ ->
+            resumed = owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    var surface by remember { mutableStateOf<Surface?>(null) }
+    val play = surface != null && resumed && canPlay && video.status != HeroVideoStatus.Done
+    // One player for the whole visit. It is created when the surface, the RESUMED state and
+    // the page's activity all line up, and released when any of them goes away: paused,
+    // leaving the page or a lost surface all end the play on the last frame (no replay).
+    DisposableEffect(play) {
+        if (!play || video.status != HeroVideoStatus.Waiting) return@DisposableEffect onDispose { }
+        val target = surface!!
+        val player = MediaPlayer()
+        var released = false
+        fun release() {
+            if (released) return
+            released = true
+            runCatching { player.release() }
+        }
+        try {
+            context.resources.openRawResourceFd(R.raw.update_hero).use { afd ->
+                player.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+            }
+            player.setSurface(target)
+            player.setVolume(0f, 0f)
+            player.isLooping = false
+            player.setOnInfoListener { _, what, _ ->
+                if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) video.renderingStarted = true
+                false
+            }
+            player.setOnCompletionListener {
+                video.finish()
+                release()
+            }
+            player.setOnErrorListener { _, _, _ ->
+                video.finish()
+                release()
+                true
+            }
+            player.setOnPreparedListener { if (!released) it.start() }
+            video.status = HeroVideoStatus.Playing
+            player.prepareAsync()
+        } catch (_: Exception) {
+            video.finish()
+            release()
+        }
+        onDispose {
+            if (video.status == HeroVideoStatus.Playing) video.finish()
+            release()
+        }
+    }
+    AndroidView(
+        factory = { ctx ->
+            TextureView(ctx).apply {
+                isOpaque = false
+                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                    override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+                        applyHeroCrop(this@apply, width, height)
+                        surface = Surface(texture)
+                    }
+
+                    override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {
+                        applyHeroCrop(this@apply, width, height)
+                    }
+
+                    override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+                        surface?.release()
+                        surface = null
+                        return true
+                    }
+
+                    override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+                }
+            }
         },
+        modifier = modifier,
     )
 }
+
+/** Centre-crop the square 1080² video into the view, matching ContentScale.Crop on the stills. */
+private fun applyHeroCrop(view: TextureView, width: Int, height: Int) {
+    if (width <= 0 || height <= 0) return
+    val videoW = HeroVideoSize
+    val videoH = HeroVideoSize
+    val scale = max(width / videoW, height / videoH)
+    val matrix = Matrix()
+    matrix.setScale(videoW * scale / width, videoH * scale / height, width / 2f, height / 2f)
+    view.setTransform(matrix)
+}
+
+private const val HeroVideoSize = 1080f
 
 /**
  * The glass pill inside the hero card: checking, found, up-to-date — the State 1
@@ -926,7 +1058,7 @@ private fun UpdateAuroraDrift(modifier: Modifier = Modifier) {
 private fun UpdateStatusPill(state: UpdateUiState, hasTarget: Boolean, onAction: (() -> Unit)?) {
     val text = when {
         state.checking -> stringResource(R.string.update_detecting)
-        hasTarget -> stringResource(R.string.update_found_new)
+        hasTarget -> stringResource(R.string.update_found_tap)
         state.error != null -> stringResource(R.string.update_failed)
         state.publishedRelease != null -> stringResource(R.string.update_latest)
         else -> stringResource(R.string.update_not_checked)

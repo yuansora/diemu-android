@@ -6,6 +6,7 @@
     <string name="update_detecting">正在检测更新</string>
     <string name="update_latest">已是最新版本</string>
     <string name="update_found_new">发现新版本</string>
+    <string name="update_found_tap">发现新版本，点按查看</string>
     <string name="update_not_checked">尚未检查更新</string>
     <string name="update_published_version">最新正式版</string>
     <string name="update_published_preview_notice">当前安装的是独立预览版（%1$s）。正式版的发布信息可查看，安装包不能覆盖此预览版。</string>

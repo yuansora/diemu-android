@@ -46,7 +46,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.BasicComponentDefaults
 import io.github.suqi8.coui.kmp.basic.CardListPosition
+import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.IconButton
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Messages
+import io.github.suqi8.coui.kmp.icon.extended.Tune
 import io.github.suqi8.coui.kmp.basic.SegmentButton
 import io.github.suqi8.coui.kmp.basic.SegmentButtonDefaults
 import io.github.suqi8.coui.kmp.preference.WindowDropdownPreference
@@ -94,7 +98,9 @@ internal fun DanmakuControl(enabled: Boolean, onToggle: () -> Unit, onSettings: 
                 minWidth = 32.dp,
                 minHeight = 32.dp,
             ) {
-                DanmakuGlyph(enabled = enabled,
+                // COUI 第二十二轮：自绘「弹」字气泡换成 COUI Messages；开 / 关仍由主题色底 + 图标色区分
+                // （COUI 没有带斜杠的关闭态图标）。
+                Icon(COUIIcons.Messages, contentDescription = null,
                     tint = if (enabled) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelOnColor.copy(alpha = .6f),
                     modifier = Modifier.size(19.dp))
             }
@@ -109,7 +115,7 @@ internal fun DanmakuControl(enabled: Boolean, onToggle: () -> Unit, onSettings: 
             minWidth = 48.dp,
             minHeight = 48.dp,
         ) {
-            DanmakuGlyph(enabled = true, tint = COUITheme.colorScheme.labelOnColor.copy(alpha = .82f), settings = true,
+            Icon(COUIIcons.Tune, contentDescription = null, tint = COUITheme.colorScheme.labelOnColor.copy(alpha = .82f),
                 modifier = Modifier.size(19.dp))
         }
     }

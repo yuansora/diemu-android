@@ -1633,7 +1633,8 @@ private fun UpdateButton(label: String, tag: String, modifier: Modifier = Modifi
         onClick = onClick,
         minHeight = 48.dp,
         colors = if (primary) {
-            ButtonDefaults.buttonColorsPrimary(color = UpdateButtonBlue, contentColor = Color.White)
+            // 第二十七轮：默认蓝时保持原来的更新按钮蓝；选了别的主题色就跟主题色走。
+            ButtonDefaults.buttonColorsPrimary(color = if (LocalThemeAccent.current == null) UpdateButtonBlue else colors.primary, contentColor = Color.White)
         } else if (dark) {
             ButtonDefaults.buttonColorsTransparent()
         } else {

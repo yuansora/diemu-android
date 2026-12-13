@@ -1031,11 +1031,10 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         }
 
         val dragFrom = dragSeekFrom
-        val dragFraction = seekFraction
         val uiDuration = playback.ui.durationMs
-        if (dragFrom != null && dragFraction != null && uiDuration > 0) {
-            val target = (uiDuration * dragFraction).toLong()
-            SeekDragBadge(target, uiDuration, target - dragFrom, Modifier.align(Alignment.Center))
+        // 第二十五轮：拖动值只在小作用域里读（lambda 传入），整页播放器不再随每个拖动事件重组。
+        if (dragFrom != null && uiDuration > 0) {
+            SeekDragBadgeHost({ seekFraction }, dragFrom, uiDuration, Modifier.align(Alignment.Center))
         }
         AnimatedVisibility(
             visible = gestureHud != null && landscape && !touchLocked && !inPip && dragFrom == null,
@@ -1129,22 +1128,9 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
 
         // Portrait floating time preview while scrubbing the seek bar (upstream e2557e7).
         if (!landscape && seeking && dragFrom == null && uiDuration > 0) {
-            val previewPos = seekFraction?.let { (uiDuration * it).toLong() } ?: playback.positionMs
-            Row(
-                Modifier
-                    .align(Alignment.Center)
-                    .clip(PlayerPopoverShape)
-                    .background(PlayerPanelColor.copy(alpha = .9f))
-                    .padding(horizontal = 16.dp, vertical = 9.dp)
-                    .testTag("player_seek_preview"),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(playerTime(previewPos), style = COUITheme.textStyles.headlineXS.copy(fontWeight = FontWeight.SemiBold),
-                    color = COUITheme.colorScheme.labelOnColor)
-                Text(" / ${playerTime(uiDuration)}", style = COUITheme.textStyles.bodyS,
-                    color = COUITheme.colorScheme.labelOnColor.copy(alpha = .55f))
-            }
+            SeekTimePreview({ seekFraction }, { playback.positionMs }, uiDuration, Modifier.align(Alignment.Center))
         }
+
 
         // Keep the middle and subtitle area clear. Controls occupy only the lower edge of the frame.
         if (!touchLocked) AnimatedVisibility(!chromeHidden, Modifier.align(Alignment.BottomCenter), enter = fadeIn(PlayerChromeFade), exit = fadeOut(PlayerChromeFade)) {
@@ -1200,7 +1186,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 playback = playback,
                 landscape = landscape,
                 compactControls = compactControls,
-                seekFraction = seekFraction,
+                seekFractionProvider = { seekFraction },
                 onSeekingChange = { seeking = it },
                 onSeekFractionChange = { seekFraction = it },
                 activeVideo = activeVideo,
@@ -1942,6 +1928,32 @@ private fun PortraitEpisodeStrip(episodeCount: Int, episodeIndex: Int, onClick: 
 }
 
 @Composable
+private fun SeekDragBadgeHost(fraction: () -> Float?, dragFrom: Long, durationMs: Long, modifier: Modifier = Modifier) {
+    val value = fraction() ?: return
+    val target = (durationMs * value).toLong()
+    SeekDragBadge(target, durationMs, target - dragFrom, modifier)
+}
+
+/** 竖屏拖进度条时画面中央的时间预览（上游 e2557e7）。深色 surface 胶囊 + 白字（第二十五轮）。 */
+@Composable
+private fun SeekTimePreview(fraction: () -> Float?, position: () -> Long, durationMs: Long, modifier: Modifier = Modifier) {
+    val previewPos = fraction()?.let { (durationMs * it).toLong() } ?: position()
+    Row(
+        modifier
+            .clip(PlayerPopoverShape)
+            .background(PlayerPanelColor.copy(alpha = .9f))
+            .padding(horizontal = 16.dp, vertical = 9.dp)
+            .testTag("player_seek_preview"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(playerTime(previewPos), style = COUITheme.textStyles.headlineXS.copy(fontWeight = FontWeight.SemiBold),
+            color = COUITheme.colorScheme.labelOnColor)
+        Text(" / ${playerTime(durationMs)}", style = COUITheme.textStyles.bodyS,
+            color = COUITheme.colorScheme.labelOnColor.copy(alpha = .55f))
+    }
+}
+
+@Composable
 private fun SeekDragBadge(targetMs: Long, durationMs: Long, deltaMs: Long, modifier: Modifier = Modifier) {
     Column(modifier.clip(PlayerPopoverShape).background(PlayerPanelColor.copy(alpha = .9f))
         .padding(horizontal = 20.dp, vertical = 12.dp).testTag("player_drag_seek"),
@@ -2082,7 +2094,7 @@ private fun PlayerTransportControls(
     playback: VideoPlaybackHandle,
     landscape: Boolean,
     compactControls: Boolean,
-    seekFraction: Float?,
+    seekFractionProvider: () -> Float?,
     onSeekingChange: (Boolean) -> Unit,
     onSeekFractionChange: (Float?) -> Unit,
     activeVideo: PreparedVideo?,
@@ -2112,6 +2124,7 @@ private fun PlayerTransportControls(
         animationSpec = AppMotion.progressSpec(),
         label = "playerPositionSmooth",
     )
+    val seekFraction = seekFractionProvider()
     val fraction = seekFraction ?: if (duration > 0) (smoothPositionMs / duration).coerceIn(0f, 1f) else 0f
     val displayedPosition = seekFraction?.let { (duration * it).toLong() }
         ?: smoothPositionMs.roundToLong().coerceIn(0, duration.coerceAtLeast(0))
@@ -2150,7 +2163,7 @@ private fun PlayerTransportControls(
             val video = activeVideo
             if (player != null && !player.isReleased && player.isScrubbingModeEnabled) player.setScrubbingModeEnabled(false)
             if (video != null && duration > 0 && playback.matchesRequest(video.requestId)) {
-                val target = ((seekFraction ?: fraction) * duration).toLong().coerceIn(0, duration)
+                val target = ((seekFractionProvider() ?: fraction) * duration).toLong().coerceIn(0, duration)
                 playback.player?.seekTo(target)
                 model.savePosition(video.episodeId, target, video.requestId, duration)
             }

@@ -3,6 +3,7 @@ package com.hongguo.android.ui
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
+import io.github.suqi8.coui.kmp.anim.COUIEaseEasing
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -47,7 +48,8 @@ fun PosterSkeletonGrid(
     val alpha by pulse.animateFloat(
         initialValue = 0.45f,
         targetValue = 0.9f,
-        animationSpec = infiniteRepeatable(tween(durationMillis = 900), RepeatMode.Reverse),
+        // COUI 第二十二轮：COUI 没有骨架屏组件，呼吸节奏保留 900ms，曲线由 Compose 默认的 FastOutSlowIn 换成 COUIEase。
+        animationSpec = infiniteRepeatable(tween(durationMillis = 900, easing = COUIEaseEasing), RepeatMode.Reverse),
         label = "skeletonAlpha",
     )
     Column(

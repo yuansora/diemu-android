@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.LinearProgressIndicator
+import io.github.suqi8.coui.kmp.basic.ProgressIndicatorDefaults
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Add
@@ -350,18 +352,17 @@ internal fun PlayerGestureHud(
                 style = TextStyle(fontFeatureSettings = "tnum"),
             )
         }
-        val accent = COUITheme.colorScheme.primary
-        Canvas(Modifier.width(126.dp).height(4.dp)) {
-            val radius = CornerRadius(size.height / 2f)
-            drawRoundRect(Color.White.copy(alpha = 0.24f), cornerRadius = radius)
-            if (clamped > 0f) {
-                drawRoundRect(
-                    color = accent,
-                    size = Size(size.width * clamped, size.height),
-                    cornerRadius = radius,
-                )
-            }
-        }
+        // COUI 第二十轮（C 类子控件）：亮度/音量 HUD 的进度条改 COUI LinearProgressIndicator（同 4dp 胶囊、
+        // 同主色填充与白 24% 轨道；组件直接按 progress 绘制、不做补间，跟手无延迟）。
+        LinearProgressIndicator(
+            progress = clamped,
+            modifier = Modifier.width(126.dp),
+            colors = ProgressIndicatorDefaults.progressIndicatorColors(
+                foregroundColor = COUITheme.colorScheme.primary,
+                backgroundColor = Color.White.copy(alpha = 0.24f),
+            ),
+            height = 4.dp,
+        )
     }
 }
 

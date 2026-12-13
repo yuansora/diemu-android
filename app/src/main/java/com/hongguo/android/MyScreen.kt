@@ -804,6 +804,18 @@ internal fun ThemeStyleScreen(state: HongguoUiState, model: HongguoViewModel, on
                     onSelectedIndexChange = { model.setThemeMode(ThemeMode.entries[it]) },
                 )
             }
+            // 第二十七轮：主题色。照 COUI 官方示例 app 设置页「Key color」的写法用 OverlayDropdownPreference
+            // （coui-src example/shared/.../page/SettingsPage.kt:146–163），选中即全应用生效并持久化。
+            item {
+                OverlayDropdownPreference(
+                    items = ThemeAccent.entries.map { it.label },
+                    selectedIndex = state.themeAccent.ordinal,
+                    title = stringResource(R.string.settings_theme_accent),
+                    summary = stringResource(R.string.settings_theme_accent_summary),
+                    modifier = Modifier.testTag("theme_accent"),
+                    onSelectedIndexChange = { model.setThemeAccent(ThemeAccent.entries[it]) },
+                )
+            }
             item {
                 OverlayDropdownPreference(
                     items = AppThemeStyle.entries.map { it.label },

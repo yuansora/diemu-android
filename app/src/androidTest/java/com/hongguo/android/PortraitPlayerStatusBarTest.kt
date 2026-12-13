@@ -74,7 +74,8 @@ class PortraitPlayerStatusBarTest {
         awaitOrientation(Configuration.ORIENTATION_LANDSCAPE)
         awaitSystemBars(statusBarVisible = false, navigationBarVisible = false)
 
-        compose.onNodeWithTag("player_exit_full_screen").assertIsDisplayed().performClick()
+        // 第二十三轮：横屏右下「退出全屏」已去掉，左上返回（横屏即退出全屏）覆盖同一功能。
+        compose.onNodeWithTag("player_back").assertIsDisplayed().performClick()
         awaitOrientation(Configuration.ORIENTATION_PORTRAIT)
         awaitSystemBars(statusBarVisible = false)
     }

@@ -45,6 +45,22 @@ internal object AppIcons {
         }
     }
 
+    /**
+     * 下一集（第二十三轮横屏底栏）：COUI 2.1.0 图标集没有 skip-next / 下一曲。照 COUIIcons.Play / Pause 的
+     * 实心写法（Play = `M8,5v14l11,-7z`，ColorOS 相册）画：实心三角 + 圆角竖条，同 24 视框。
+     */
+    val SkipNext: ImageVector by lazy {
+        icon("SkipNext", autoMirror = true) {
+            fillPath {
+                moveTo(6f, 5.5f)
+                lineTo(6f, 18.5f)
+                lineTo(15.5f, 12f)
+                close()
+            }
+            fillPath { roundRect(16.4f, 5.5f, 18.4f, 18.5f, 1f) }
+        }
+    }
+
     // ==================== TV 端（按 README 保留上游交互，TvActivity 侧栏仍用这五枚） ====================
 
     val Home: ImageVector by lazy {

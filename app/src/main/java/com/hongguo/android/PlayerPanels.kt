@@ -153,22 +153,32 @@ internal fun <T : Any> PlaybackOptionPicker(
             placeable.place((anchor.left - origin.x).roundToInt(), (anchor.top - origin.y).roundToInt())
         }
     }) {
+        // 第二十五轮：弹层画在根 Scaffold（浅色主题 HongguoTheme）的宿主里，播放器的深色 COUITheme 传不过去，
+        // 行文字成了浅色主题的深灰；根宿主又把 LocalPopupMaterialBlur 置空，材质模糊退成半透明浅灰底。
+        // 改为：底色在播放器这里取（ListPopupDefaults.backgroundColor() = 深色 backgroundTop，不透明），
+        // materialBlur = false 即示例 app ListPopupDemo「不透明弹层」写法；行内容包回播放器的深色配色。
+        val playerColors = COUITheme.colorScheme
+        val rows: @Composable () -> Unit = {
+            COUITheme(colors = playerColors) {
+                ListPopupColumn {
+                    options.forEachIndexed { index, option ->
+                        DropdownImpl(
+                            text = label(option),
+                            optionSize = options.size,
+                            isSelected = current == option,
+                            index = index,
+                            onSelectedIndexChange = { pickerHaptics(AppHaptic.Tap); onSelect(options[it]) },
+                        )
+                    }
+                }
+            }
+        }
         OverlayListPopup(
             show = show,
             popupModifier = Modifier.testTag("${tag}_list"),
             onDismissRequest = onDismiss,
-        ) {
-            ListPopupColumn {
-                options.forEachIndexed { index, option ->
-                    DropdownImpl(
-                        text = label(option),
-                        optionSize = options.size,
-                        isSelected = current == option,
-                        index = index,
-                        onSelectedIndexChange = { pickerHaptics(AppHaptic.Tap); onSelect(options[it]) },
-                    )
-                }
-            }
-        }
+            materialBlur = false,
+            content = rows,
+        )
     }
 }

@@ -9,33 +9,16 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
-import kotlin.math.cos
-import kotlin.math.sin
 
 /**
  * COUI 第二十二轮起只剩 COUI 2.1.0 图标集里找不到对应的几枚自绘图标（24×24 视框、圆头圆角描边）：
- * 亮度（播放器亮度手势）、画中画（「更多」面板小窗播放）、Wi‑Fi（离线下载「仅 Wi‑Fi」）。
+ * 画中画（「更多」面板小窗播放）、Wi‑Fi（离线下载「仅 Wi‑Fi」）。
  * 其余图标全部改用 COUIIcons；新增图标先查 COUIIcons，确实没有再加到这里。
  */
 internal object AppIcons {
     private const val VIEWPORT = 24f
     private const val STROKE = 1.72f
     private val InkBrush = SolidColor(Color.Black)
-
-    val Brightness: ImageVector by lazy {
-        icon("Brightness") {
-            strokePath {
-                circle(12f, 12f, 4.1f)
-                for (i in 0 until 8) {
-                    val rad = Math.toRadians(i * 45.0)
-                    val dx = cos(rad).toFloat()
-                    val dy = sin(rad).toFloat()
-                    moveTo(12f + dx * 6.9f, 12f + dy * 6.9f)
-                    lineTo(12f + dx * 9.0f, 12f + dy * 9.0f)
-                }
-            }
-        }
-    }
 
     val PictureInPicture: ImageVector by lazy {
         icon("PictureInPicture") {

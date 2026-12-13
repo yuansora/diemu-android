@@ -9,6 +9,7 @@ import org.junit.Test
 import java.util.Locale
 import java.util.TimeZone
 import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Tune
 import io.github.suqi8.coui.kmp.icon.extended.VolumeOff
 import io.github.suqi8.coui.kmp.icon.extended.VolumeUp
 
@@ -211,7 +212,7 @@ class PlayerGesturesTest {
         assertEquals(-pullUp, pullDown, 0.0001f)
 
         // Adaptive icon selection for brightness and volume levels.
-        assertEquals(AppIcons.Brightness, levelControlIcon(PlayerLevelControl.BRIGHTNESS, 0f, active = true))
+        assertEquals(COUIIcons.Tune, levelControlIcon(PlayerLevelControl.BRIGHTNESS, 0f, active = true))
         assertEquals(COUIIcons.VolumeUp, levelControlIcon(PlayerLevelControl.VOLUME, 0f, active = false))
         assertEquals(COUIIcons.VolumeOff, levelControlIcon(PlayerLevelControl.VOLUME, 0f, active = true))
         assertEquals(COUIIcons.VolumeUp, levelControlIcon(PlayerLevelControl.VOLUME, 0.35f, active = true))

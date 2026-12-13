@@ -398,9 +398,9 @@ internal fun dampedOverdragOffsetPx(overdragPx: Float, maxVisualPx: Float): Floa
 
 internal fun levelControlIcon(control: PlayerLevelControl, level: Float, active: Boolean): ImageVector =
     when (control) {
-        PlayerLevelControl.BRIGHTNESS -> AppIcons.Brightness
-        // COUI 第二十二轮：音量改用 COUI 图标；COUI 只有 VolumeUp / VolumeOff，没有「低音量」档，
-        // 低于 50% 也显示 VolumeUp。亮度 COUI 没有对应图标，保留 AppIcons.Brightness。
+        // COUI 第二十二轮：COUI 2.1.0 没有亮度（太阳）图标，与横屏手势 HUD（landscapeGestureIcon）一致改用
+        // COUIIcons.Tune。音量只有 VolumeUp / VolumeOff，没有「低音量」档，低于 50% 也显示 VolumeUp。
+        PlayerLevelControl.BRIGHTNESS -> COUIIcons.Tune
         PlayerLevelControl.VOLUME -> if (!active) {
             COUIIcons.VolumeUp
         } else {

@@ -997,7 +997,9 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                             )
                             if (!touchLocked) Button(onClick = model::retryPlayback, modifier = Modifier.testTag("retry_playback"),
                                 colors = ButtonDefaults.buttonColorsPrimary(color = COUITheme.colorScheme.primary, contentColor = COUITheme.colorScheme.onPrimary),
-                                cornerRadius = 13.dp, minWidth = ButtonDefaults.MinWidthSmall,
+                                // 第二十六轮：竖屏用 COUI 默认胶囊（不传圆角，示例 ButtonDemo.kt:516–535 SmallTextButton），
+                                // 原 13dp 是方圆角；横屏保持原样。
+                                cornerRadius = if (landscape) 13.dp else ButtonDefaults.CornerRadius, minWidth = ButtonDefaults.MinWidthSmall,
                                 minHeight = ButtonDefaults.MinHeightSmall) {
                                 Text("重新播放",
                                     style = COUITheme.textStyles.bodyM.copy(fontWeight = FontWeight.Medium)

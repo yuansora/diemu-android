@@ -862,6 +862,12 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         // One persistent surface across the drama; moves with the active page during manual drags and stays
         // completely untouched during automatic sequential连播.
         val viewportPlayer = playback.player
+        // 第二十六轮：竖屏铺满（VideoPlayer.kt PortraitFillState）；横屏、评论缩小画面、小窗保持 FIT。
+        val portraitFill = !landscape && !resizingForComments && !inPip
+        if (sharedSurface) {
+            SideEffect { if (active) surfaceHandoff.portraitFill = portraitFill }
+            DisposableEffect(surfaceHandoff) { onDispose { surfaceHandoff.portraitFill = false } }
+        }
         if (viewportPlayer != null) {
             val shouldTrackViewport = sharedSurface && active &&
                 (resizingForComments || pager.isScrollInProgress || pager.currentPage != videoPage)
@@ -878,7 +884,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 surfaceHandoff.updateSurfaceViewport(viewportPlayer, Rect(topLeft, bottomRight))
             } else Modifier)
             Box(placement) {
-                if (!sharedSurface) VideoSurface(playback.ui, Modifier.fillMaxSize(), keepContentOnReset = true)
+                if (!sharedSurface) VideoSurface(playback.ui, Modifier.fillMaxSize(), keepContentOnReset = true, fill = portraitFill)
                 Box(Modifier.fillMaxSize().graphicsLayer { alpha = pictureCover.value }.background(Color.Black))
             }
         }

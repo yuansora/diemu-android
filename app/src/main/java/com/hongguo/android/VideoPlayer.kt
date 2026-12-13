@@ -189,6 +189,8 @@ internal class ImmersivePlaybackHandoff {
     private var hostedView: WeakReference<PlayerView>? = null
     var hostBoundsInWindow by mutableStateOf(Rect.Zero)
         internal set
+    /** 第二十六轮：播放页竖屏铺满开关，由 EpisodePlayerScreen 写入，共享画面宿主读取（见 [PortraitFillState]）。 */
+    var portraitFill: Boolean by mutableStateOf(false)
     var surfaceViewport: Rect? by mutableStateOf(null)
         private set
 
@@ -1001,7 +1003,7 @@ internal fun ImmersiveVideoHost(handoff: ImmersivePlaybackHandoff, content: @Com
         Box(Modifier.fillMaxSize().background(Color.Black))
         if (player != null) {
             VideoSurface(VideoPlaybackUi(player = player, isPlaying = playing), placement, keepContentOnReset = true,
-                handoff = handoff)
+                handoff = handoff, fill = handoff.portraitFill)
         }
         CompositionLocalProvider(LocalImmersiveSurfaceHosted provides true, content = content)
     }
@@ -1010,7 +1012,9 @@ internal fun ImmersiveVideoHost(handoff: ImmersivePlaybackHandoff, content: @Com
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 internal fun VideoSurface(playback: VideoPlaybackUi, modifier: Modifier = Modifier, keepContentOnReset: Boolean = false,
-                          handoff: ImmersivePlaybackHandoff? = null) {
+                          handoff: ImmersivePlaybackHandoff? = null,
+                          /** 第二十六轮：竖屏播放页铺满（见 [PortraitFillState]）；其余场景 false = 原 FIT。 */
+                          fill: Boolean = false) {
     AndroidView(factory = { context ->
         PlayerView(context).apply {
             useController = false
@@ -1018,8 +1022,16 @@ internal fun VideoSurface(playback: VideoPlaybackUi, modifier: Modifier = Modifi
             setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
             setKeepContentOnPlayerReset(keepContentOnReset)
             player = playback.player
+            val fillState = PortraitFillState()
+            tag = fillState
+            // AspectRatioFrameLayout 在 onMeasure 后 post 回调（视频比例 / 视图比例），这里只记录并按需切换模式。
+            setAspectRatioListener { videoAspect, viewAspect, _ ->
+                fillState.videoAspect = videoAspect; fillState.viewAspect = viewAspect
+                fillState.apply(this)
+            }
         }
     }, update = { view ->
+        (view.tag as? PortraitFillState)?.let { it.fill = fill; it.apply(view) }
         view.setKeepContentOnPlayerReset(keepContentOnReset)
         if (view.player !== playback.player) view.player = playback.player
         handoff?.bindSurfaceView(view)
@@ -1029,4 +1041,34 @@ internal fun VideoSurface(playback: VideoPlaybackUi, modifier: Modifier = Modifi
         it.player = null
         it.keepScreenOn = false
     }, modifier = modifier.testTag("player_view"))
+}
+
+
+/**
+ * 第二十六轮：竖屏短剧铺满屏幕。原先固定 RESIZE_MODE_FIT，9:16 片源在 20:9 手机上上下各留约 10% 纯黑带，
+ * 顶栏和底部控件正好落在黑带里（用户截图「黑块」）。竖屏播放页允许时改 RESIZE_MODE_ZOOM（等比放大、
+ * 裁掉多出的部分），但只在竖版片源、每边裁切不超过 [MaxCropPerSide] 时才铺满；横版片源、比例差太多、
+ * 横屏、评论抽屉缩小画面、小窗都保持 FIT，不裁画面。只改 SurfaceView 的缩放，不多一层绘制。
+ */
+internal class PortraitFillState {
+    var fill = false
+    var videoAspect = 0f
+    var viewAspect = 0f
+
+    fun apply(view: PlayerView) {
+        val mode = if (fill && shouldFill(videoAspect, viewAspect)) AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            else AspectRatioFrameLayout.RESIZE_MODE_FIT
+        if (view.resizeMode != mode) view.resizeMode = mode
+    }
+
+    companion object {
+        const val MaxCropPerSide = .12f
+
+        fun shouldFill(videoAspect: Float, viewAspect: Float): Boolean {
+            if (videoAspect <= 0f || viewAspect <= 0f || videoAspect >= 1f) return false
+            val crop = if (videoAspect > viewAspect) (1f - viewAspect / videoAspect) / 2f
+                else (1f - videoAspect / viewAspect) / 2f
+            return crop <= MaxCropPerSide
+        }
+    }
 }

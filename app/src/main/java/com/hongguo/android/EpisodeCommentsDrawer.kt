@@ -100,6 +100,7 @@ import io.github.suqi8.coui.kmp.basic.TextField
 import io.github.suqi8.coui.kmp.basic.TextFieldDefaults
 import io.github.suqi8.coui.kmp.basic.TextFieldMode
 import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Contacts
 import io.github.suqi8.coui.kmp.icon.extended.Close
 import io.github.suqi8.coui.kmp.icon.extended.Messages
 import io.github.suqi8.coui.kmp.icon.extended.Refresh
@@ -606,7 +607,7 @@ private fun EpisodeCommentComposer(
                         modifier = Modifier.testTag("episodeComments.login"),
                         titleColor = BasicComponentDefaults.titleColor(color = COUITheme.colorScheme.primary),
                         startAction = {
-                            Icon(AppIcons.Person, contentDescription = null, tint = COUITheme.colorScheme.primary,
+                            Icon(COUIIcons.Contacts, contentDescription = null, tint = COUITheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp))
                         },
                         insideMargin = PaddingValues(horizontal = 12.dp, vertical = 8.dp),

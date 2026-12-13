@@ -45,6 +45,11 @@ import io.github.suqi8.coui.kmp.basic.Stepper
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.TextButton
 import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Redo
+import io.github.suqi8.coui.kmp.icon.extended.Hide
+import io.github.suqi8.coui.kmp.icon.extended.Messages
+import io.github.suqi8.coui.kmp.icon.extended.Music
+import io.github.suqi8.coui.kmp.icon.extended.Timer
 import io.github.suqi8.coui.kmp.icon.extended.Back
 import io.github.suqi8.coui.kmp.icon.extended.Close
 import io.github.suqi8.coui.kmp.icon.extended.Download
@@ -288,7 +293,7 @@ private fun MoreMainView(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MoreActionTile(
-                icon = AppIcons.Bedtime,
+                icon = COUIIcons.Timer,
                 label = state.sleepTimer.badgeText ?: "定时关闭",
                 active = state.sleepTimer.isActive,
                 tag = "player_more_sleep_timer",
@@ -296,7 +301,7 @@ private fun MoreMainView(
                 onClick = onOpenTimer,
             )
             MoreActionTile(
-                icon = AppIcons.Headphones,
+                icon = COUIIcons.Music,
                 label = if (state.backgroundPlayback) "后台已开" else "后台播放",
                 active = state.backgroundPlayback,
                 tag = "player_more_background_playback",
@@ -304,7 +309,7 @@ private fun MoreMainView(
                 onClick = onToggleBackgroundPlayback,
             )
             MoreActionTile(
-                icon = AppIcons.PictureInPicture,
+                icon = AppIcons.PictureInPicture, // COUI 2.1.0 没有画中画图标，保留
                 label = "小窗播放",
                 active = false,
                 enabled = pipSupported,
@@ -315,7 +320,7 @@ private fun MoreMainView(
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MoreActionTile(
-                icon = AppIcons.Subtitles,
+                icon = COUIIcons.Messages,
                 label = "弹幕设置",
                 active = false,
                 showDot = state.danmaku.enabled,
@@ -324,7 +329,7 @@ private fun MoreMainView(
                 onClick = onOpenDanmaku,
             )
             MoreActionTile(
-                icon = AppIcons.OpenInFull,
+                icon = COUIIcons.Hide,
                 label = if (isPortrait) (if (portraitImmersive) "退出沉浸" else "竖屏沉浸") else "清屏播放",
                 active = isPortrait && portraitImmersive,
                 tag = "player_more_clean_screen",
@@ -332,7 +337,7 @@ private fun MoreMainView(
                 onClick = { onDismiss(); onCleanScreen() },
             )
             MoreActionTile(
-                icon = AppIcons.Repeat,
+                icon = COUIIcons.Redo,
                 label = if (state.autoPlayNext) "自动连播" else "连播已关",
                 active = state.autoPlayNext,
                 tag = "player_more_auto_next",

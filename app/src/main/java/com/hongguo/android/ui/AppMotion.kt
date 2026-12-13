@@ -3,18 +3,18 @@ package com.hongguo.android.ui
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.TweenSpec
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import io.github.suqi8.coui.kmp.anim.COUIEaseEasing
+import io.github.suqi8.coui.kmp.anim.COUIMoveEaseEasing
+import io.github.suqi8.coui.kmp.anim.couiSpring
 
 /**
  * 全 App 统一动效规格（第十二轮立规，动画工程第一轮）。
@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.dp
  * 部分）留到下一轮，规格先在文件末尾预留。
  *
  * 曲线只有两个族：
- * - 主弹簧 [springSpec]：dampingRatio 0.9 + [Spring.StiffnessMediumLow]，即第十轮
+ * - 主弹簧 [springSpec]：（动画第六轮起为 COUI couiSpring(0.3, 0)，原为 dampingRatio 0.9 + StiffnessMediumLow）即第十轮
  *   更新页展开/收起编排已在真机验收过的那一族。近临界阻尼：收尾带一点活气但不
  *   回弹过冲，且被打断时速度连续（快速连点、半路返回都不会跳）。页内「位移 /
  *   尺寸」类动画——全屏页升起、弹窗内容尺寸变化、底栏滑入、卡片形变——都用它；
@@ -42,12 +42,16 @@ object AppMotion {
 
     // ---- 主弹簧：一切位移 / 尺寸动画 ----
 
-    const val SpringDampingRatio: Float = 0.9f
-    val SpringStiffness: Float = Spring.StiffnessMediumLow
+    // 动画第六轮：主弹簧改用 COUI 的 COUISpringForce 参数化（[couiSpring]，stiffness = (2π/response)²、
+    // damping = 1 − bounce）。取 response 0.3 / bounce 0：COUI 浮层收起弹簧
+    // （coui-ui basic/ListPopup.kt:1432 `ListPopupDefaults.FractionExitAnimationSpec` = damping 1 /
+    // stiffness 438.65）与开关拖动/状态弹簧（basic/Switch.kt:460/466 `TouchMotion.spring(0.3, 0)`）同档。
+    // 与旧值（0.9 / 400）几乎同速，临界阻尼、不过冲，被打断时速度连续。
+    const val SpringResponse: Float = 0.3f
+    const val SpringBounce: Float = 0f
 
     /** 主弹簧。滑动（[IntOffset]）、尺寸变化（[IntSize]）与一般数值动画共用同一族。 */
-    fun <T> springSpec(): SpringSpec<T> =
-        spring(dampingRatio = SpringDampingRatio, stiffness = SpringStiffness)
+    fun <T> springSpec(): SpringSpec<T> = couiSpring(response = SpringResponse, bounce = SpringBounce)
 
     /** 页面 / 覆盖层滑动的主弹簧（[springSpec] 的 IntOffset 便捷版）。 */
     fun offsetSpring(): SpringSpec<IntOffset> = springSpec()
@@ -59,7 +63,8 @@ object AppMotion {
 
     /** 淡入淡出的统一时长：进出同值，保证转场镜像对称（旧代码常见进入 220 / 退出 190 的不对称，一律收敛到此）。 */
     const val FadeMillis: Int = 200
-    val FadeEasing = FastOutSlowInEasing
+    /** 动画第六轮：COUI 通用缓动 `COUIEaseEasing`（0.33, 0, 0.67, 1；coui-ui anim/COUIEaseInterpolators.kt:9），取代 Material 的 FastOutSlowIn。 */
+    val FadeEasing: Easing = COUIEaseEasing
 
     fun fadeSpec(): TweenSpec<Float> = tween(durationMillis = FadeMillis, easing = FadeEasing)
 
@@ -69,6 +74,15 @@ object AppMotion {
      * 选中态底色/字色这类颜色补间从这里取，视觉与不透明度淡化严格同档。
      */
     fun colorSpec(): AnimationSpec<Color> = tween(durationMillis = FadeMillis, easing = FadeEasing)
+
+    /**
+     * 动画第六轮：选中态字色/底色的 COUI 规格——COUI TabRow 的文字颜色补间 300ms
+     * `COUIMoveEaseEasing`（0.3, 0, 0.1, 1；出处 coui-ui basic/TabRow.kt 文字色动画，曲线公开于
+     * anim/COUIEaseInterpolators.kt:15）。tab / 分段类的颜色切换用这一档。
+     */
+    const val SelectColorMillis: Int = 300
+
+    fun selectColorSpec(): AnimationSpec<Color> = tween(durationMillis = SelectColorMillis, easing = COUIMoveEaseEasing)
 
     // ---- 启动路由（加载 → 首启登录 → 首页）----
 
@@ -95,13 +109,24 @@ object AppMotion {
     // 共享实现见 StateSwap.kt（AnimatedIconSwap / AnimatedLoadingSwap），不许各处自写一份。
 
     /** 状态图标互换的淡化时长：比页面淡化短一档，手指高频碰到的切换要更利落。 */
-    const val StateFadeMillis: Int = 180
+    const val StateFadeMillis: Int = 180 // COUI 无「图标互换」专用时长，保留 180ms；曲线随 [FadeEasing] 换成 COUI
 
     fun stateFadeSpec(): TweenSpec<Float> = tween(durationMillis = StateFadeMillis, easing = FadeEasing)
 
-    /** 小元素状态切换的弹簧：比主弹簧跟手（刚度高一档、阻尼略低），用于图标缩放回弹与手势 HUD 数值追随。 */
-    fun <T> microSpringSpec(): SpringSpec<T> =
-        spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMedium)
+    /**
+     * 小元素状态切换的弹簧，用于图标缩放回弹与手势 HUD 数值追随。动画第六轮：改 COUI
+     * 小元素弹簧 response 0.35 / bounce 0.2（[couiSpring]；COUI 浮层弹出的路径/缩放弹簧同族，
+     * coui-ui basic/ListPopup.kt:1445–1448 `PathEnter` 0.29/0.13、`ScaleEnter` 0.4/0.2，开关吸附
+     * basic/Switch.kt:463 `AttachSpring` 0.4/0.2）。比旧值（0.8 / 1500）略柔，仍带一点回弹。
+     */
+    fun <T> microSpringSpec(): SpringSpec<T> = couiSpring(response = 0.35f, bounce = 0.2f)
+
+    /**
+     * 动画第六轮：跟手数值追随（手势 HUD）的 COUI 弹簧 response 0.2 / bounce 0——COUI 悬浮底栏
+     * 显隐的 alpha 弹簧（coui-ui basic/FloatingNavigationBar.kt:485，stiffness ≈ 987、临界阻尼）。
+     * 跟手值不能过冲（百分比会冲过 100% 再回落），所以不用带回弹的 [microSpringSpec]。
+     */
+    fun <T> followSpringSpec(): SpringSpec<T> = couiSpring(response = 0.2f, bounce = 0f)
 
     /**
      * 进度数值平滑：播放位置、下载进度这类「数据源跳格、眼睛要连续」的值统一过这一档
@@ -142,15 +167,19 @@ object AppMotion {
     //   ExitTransition.None + SizeTransform——内容瞬时替换、只有尺寸动，
     //   任一时刻只有一份内容存在（登录方式互换，见 AccountLoginMethods）。
 
-    /** COUI 页面切换时长：`Animation.COUI.Activity` 全部条目统一 350ms。 */
+    /**
+     * COUI 页面切换时长：`Animation.COUI.Activity` 全部条目统一 350ms。动画第六轮核对：与 coui-nav
+     * `nav/transition/NavTransitions.kt:37 COUI_PAGE_DURATION_MILLIS = 350` 一致。coui-nav 未作为依赖引入
+     * （会带进 navigationevent / serialization 等，release 未开 R8，包会变大），故保留本地同值常量。
+     */
     const val PageSwitchMillis: Int = 350
 
-    /** COUI 页面切换曲线：`coui_open_slide_enter_translate_interpolator`，cubic-bezier(0.3, 0.1, 0.3, 1)。 */
+    /** COUI 页面切换曲线：`coui_open_slide_enter_translate_interpolator`，cubic-bezier(0.3, 0.1, 0.3, 1)（= coui-nav NavTransitions.kt:60 `COUIPageEasing`）。 */
     val PageEasing: Easing = CubicBezierEasing(0.3f, 0.1f, 0.3f, 1f)
 
     /** 页面水平切换（推入 / 返回 / tab 互换 / 更新页宿主）的统一 tween。 */
     fun pageSpec(): TweenSpec<IntOffset> = tween(durationMillis = PageSwitchMillis, easing = PageEasing)
 
-    /** 被盖页的视差行程：幅宽的 30%（官方 `coui_open_slide_exit` 的 -29.999996%）。 */
+    /** 被盖页的视差行程：幅宽的 30%（官方 `coui_open_slide_exit` 的 -29.999996%；= coui-nav NavTransitions.kt:44 `COUI_COVERED_SHIFT_FRACTION`）。 */
     const val CoveredShiftFraction: Float = 0.3f
 }

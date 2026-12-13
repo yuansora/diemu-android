@@ -307,11 +307,11 @@ internal fun PlayerGestureHud(
     level: Float,
     modifier: Modifier = Modifier,
 ) {
-    // 手势给到的 level 是离散步进值，显示层过一层 microSpring 追随（第十三轮）：
+    // 手势给到的 level 是离散步进值，显示层过一层弹簧追随（第十三轮；动画第六轮改 COUI 跟手弹簧，不过冲）：
     // 百分比与条长共用平滑值；真实音量 / 亮度由手势层即时设定，不受显示平滑影响。
     val smoothLevel by animateFloatAsState(
         targetValue = level.coerceIn(0f, 1f),
-        animationSpec = AppMotion.microSpringSpec(),
+        animationSpec = AppMotion.followSpringSpec(),
         label = "gestureHudLevel",
     )
     val clamped = smoothLevel.coerceIn(0f, 1f)

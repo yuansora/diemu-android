@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import io.github.suqi8.coui.kmp.anim.COUIEaseEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -435,7 +436,7 @@ private fun nativeStyle(fontFamily: FontFamily, fontSize: TextUnit, lineHeight: 
 internal fun Modifier.quietSelectable(selected: Boolean, role: Role = Role.Tab, onClick: () -> Unit): Modifier = composed {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
-    val dim by animateFloatAsState(if (pressed) .55f else 1f, tween(if (pressed) 60 else 160), label = "tab_press")
+    val dim by animateFloatAsState(if (pressed) .55f else 1f, tween(if (pressed) 60 else 160, easing = COUIEaseEasing), label = "tab_press") // 动画第六轮：曲线改 COUIEase；按下 60ms 要跟手，COUI 无对应时长
     this.selectable(selected = selected, interactionSource = source, indication = null, role = role, onClick = onClick)
         .graphicsLayer { alpha = dim }
 }

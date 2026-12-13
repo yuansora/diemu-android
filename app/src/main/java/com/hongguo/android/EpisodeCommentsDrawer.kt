@@ -287,22 +287,18 @@ private fun EpisodeDrawerFrame(
 
 @Composable
 private fun DrawerIconButton(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    // COUI IconButton（44dp 点击区、COUI 按压反馈）；里面 30dp 的 container8 圆底沿用原外观，
-    // 与 CouiBackButton 同一构造。不开玻璃材质：视频上没有背景层可采样，开了会发灰。
+    // COUI 第二十三轮：圆底不再在按钮里自己画（原来 IconButton 里套一个 30dp container8 圆），
+    // 改用 COUI IconButton 自带的底色参数 backgroundColor，尺寸/圆角/图标全走库默认
+    // （IconButtonDefaults 40dp、圆角 20dp 正圆、24dp 图标）。不开玻璃材质：视频上没有背景层可采样。
     IconButton(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier.semantics { contentDescription = label },
         material = false,
-        cornerRadius = 22.dp,
-        minWidth = 44.dp,
-        minHeight = 44.dp,
+        backgroundColor = COUITheme.colorScheme.container8,
     ) {
-        Box(Modifier.size(30.dp).background(COUITheme.colorScheme.container8, CircleShape), contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null,
-                tint = if (enabled) COUITheme.colorScheme.labelSecondary else COUITheme.colorScheme.disabledNeutral,
-                modifier = Modifier.size(16.dp))
-        }
+        Icon(icon, contentDescription = null,
+            tint = if (enabled) COUITheme.colorScheme.labelSecondary else COUITheme.colorScheme.disabledNeutral)
     }
 }
 

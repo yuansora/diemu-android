@@ -76,6 +76,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hongguo.account.AccountSessionStatus
 import com.hongguo.account.AccountViewModel
 import com.hongguo.android.ui.AppMotion
+import com.hongguo.android.ui.couiPageSwitchDecor
 import com.hongguo.android.ui.coui.rememberPageBackdrop
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
 import com.hongguo.android.ui.coui.rememberMaterialBackdropProvider
@@ -334,7 +335,10 @@ class MainActivity : ComponentActivity() {
                                     )
 
                                     Box(Modifier.fillMaxSize().padding(pagePadding).consumeWindowInsets(pagePadding).semantics { testTagsAsResourceId = true }) {
-                                    AnimatedContent(targetState = screenKey, label = "page_transition", modifier = Modifier.fillMaxSize().clipToBounds()
+                                    // 第二十三轮：宿主 Transition 提到外面，页面内的 COUI 压暗 / 圆角
+                                    // （couiPageSwitchDecor）要读这一次切换的起止页来判断各页角色。
+                                    val pageHost = updateTransition(screenKey, label = "page_transition")
+                                    pageHost.AnimatedContent(modifier = Modifier.fillMaxSize().clipToBounds()
                                         .then(if (navBackdrop != null && !wide) Modifier.layerBackdrop(navBackdrop) else Modifier),
                                         transitionSpec = { pageTransition(initialState, targetState, direction) }) { key ->
                                     val pageActive = playerActive && transition.targetState == EnterExitState.Visible
@@ -349,7 +353,7 @@ class MainActivity : ComponentActivity() {
                                     // COUI scaffolds own their insets. Full-bleed pages reserve only the bottom controls area here.
                                     val fullBleed = keyTab == null || keyTab == AppTab.ACCOUNT ||
                                         (layout == AppThemeStyle.IMMERSIVE && keyTab == AppTab.HOME)
-                                    Box(Modifier.fillMaxSize().then(if (fullBleed && !pageHasFloatingNav) {
+                                    Box(Modifier.fillMaxSize().then(couiPageSwitchDecor(key, pageHost, ::pageDepth)).then(if (fullBleed && !pageHasFloatingNav) {
                                         Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Bottom))
                                     } else Modifier)) {
                                     val immersiveHomeKey = layout == AppThemeStyle.IMMERSIVE && keyTab == AppTab.HOME
@@ -608,6 +612,19 @@ private fun AppTab.showsAppNavigation(): Boolean = when (this) {
     else -> false
 }
 
+/** 页面层级：0 顶层 tab，1 一级页，2 二级页，3 详情页。决定切换是推入、返回还是 tab 互换。 */
+internal fun pageDepth(key: String): Int = when {
+    key.startsWith("detail_") -> 3
+    key == "tab_${AppTab.THEME_STYLE.name}" || key == "tab_${AppTab.PLAYBACK_SETTINGS.name}" ||
+        key == "tab_${AppTab.ACCOUNT_SETTINGS.name}" || key == "tab_${AppTab.STORAGE_SETTINGS.name}" ||
+        key == "tab_${AppTab.ACCOUNT.name}" || key == "tab_${AppTab.DOWNLOAD_SETTINGS.name}" -> 2
+    key == "tab_${AppTab.SEARCH.name}" || key == "tab_${AppTab.RANK.name}" ||
+        key == "tab_${AppTab.SETTINGS.name}" || key == "tab_${AppTab.NEW_DRAMA_CALENDAR.name}" ||
+        key == "tab_${AppTab.DOWNLOADS.name}" || key == "tab_${AppTab.WATCH_STATS.name}" ||
+        key == "tab_${AppTab.PLAY_HISTORY.name}" || key == "tab_${AppTab.LOCAL_FAVORITES.name}" -> 1
+    else -> 0
+}
+
 /**
  * The one page-transition language of the app: COUI's own page switch, adopted
  * wholesale in round 16 (the self-invented compositions of rounds 12–15 — fade
@@ -623,38 +640,19 @@ private fun AppTab.showsAppNavigation(): Boolean = when (this) {
  * - Push: the entering page slides the FULL width in from the trailing edge on
  *   [AppMotion.pageSpec] (350ms, the COUI curve); the covered page shifts
  *   [AppMotion.CoveredShiftFraction] (30%) toward the leading edge. Neither
- *   page ever changes alpha. (COUI additionally dims the covered page with a
- *   black scrim from its nav effects layer; this host has no scrim slot, so
- *   the covered page simply stays opaque — no substitute fade is introduced.)
+ *   page ever changes alpha; the covered page is darkened by COUI's black
+ *   scrim (round 23, drawn per page by couiPageSwitchDecor).
  * - Pop: the exact mirror — the revealed page returns from the 30% shift
  *   underneath (zIndex -1) while the leaving page slides the full width out.
- * - Tab switch: the pager's geometry — the two pages sit side by side and
- *   slide a full width together in the direction of the tab order, both fully
- *   opaque, no scale, no fade.
+ * - Tab switch (round 23): an instant swap, as COUI's bottom navigation does
+ *   (COUINavigationView_NoAnimation); the old full-width pager slide read as
+ *   heavy on device.
+ * - Round 23 also adds COUI's covered-page dim (0.5 black scrim) and the moving
+ *   page's screen-corner clip inside each page (ui/PageSwitchDecor.kt).
  * Depth only decides which of the three shapes applies, never private numbers.
  */
 internal fun pageTransition(from: String, to: String, direction: LayoutDirection): ContentTransform {
-    fun depth(key: String) = when {
-        key.startsWith("detail_") -> 3
-        key == "tab_${AppTab.THEME_STYLE.name}" || key == "tab_${AppTab.PLAYBACK_SETTINGS.name}" ||
-            key == "tab_${AppTab.ACCOUNT_SETTINGS.name}" || key == "tab_${AppTab.STORAGE_SETTINGS.name}" ||
-            key == "tab_${AppTab.ACCOUNT.name}" || key == "tab_${AppTab.DOWNLOAD_SETTINGS.name}" -> 2
-        key == "tab_${AppTab.SEARCH.name}" || key == "tab_${AppTab.RANK.name}" ||
-            key == "tab_${AppTab.SETTINGS.name}" || key == "tab_${AppTab.NEW_DRAMA_CALENDAR.name}" ||
-            key == "tab_${AppTab.DOWNLOADS.name}" || key == "tab_${AppTab.WATCH_STATS.name}" ||
-            key == "tab_${AppTab.PLAY_HISTORY.name}" || key == "tab_${AppTab.LOCAL_FAVORITES.name}" -> 1
-        else -> 0
-    }
-    // Bottom-bar order (AppNavigation's AppNavTabs); HISTORY shares FAVORITES'
-    // bar slot, exactly as the bar itself maps it.
-    fun tabOrder(key: String) = when (key.removePrefix("tab_")) {
-        AppTab.HOME.name -> 0
-        AppTab.CATEGORY.name -> 1
-        AppTab.FAVORITES.name, AppTab.HISTORY.name -> 2
-        AppTab.MINE.name -> 3
-        else -> 0
-    }
-    val depthChange = depth(to) - depth(from)
+    val depthChange = pageDepth(to) - pageDepth(from)
     val end = if (direction == LayoutDirection.Ltr) 1 else -1
     val spec = AppMotion.pageSpec()
     return when {
@@ -671,11 +669,13 @@ internal fun pageTransition(from: String, to: String, direction: LayoutDirection
         // Tab switch: the COUI example shell's pager geometry — adjacent pages,
         // one full-width slide in the tab-order direction, both pages opaque
         // from the first frame to the last, no scale settle, no fade.
-        else -> {
-            val side = if (tabOrder(to) >= tabOrder(from)) end else -end
-            slideInHorizontally(spec) { side * it }
-                .togetherWith(slideOutHorizontally(spec) { -side * it })
-        }
+        // 第二十三轮：点底栏切顶层页改为瞬切，不再整幅宽横滑。依据：COUI 底部导航
+        // （COUINavigationView）的 tab 型用 COUINavigationView_NoAnimation（motionDurationLong1 =
+        // durationLong = 0，coui-src docs/coui-source-verification.md:57，时钟 App 实证），
+        // FloatingNavigationBarItem 选中态也是瞬时切换（docs/components/floatingnavigationbar.md:48）；
+        // ColorOS 系统 App 点底栏是 Fragment 直接替换。example 的 Pager 横滑（MainPagerState.kt:43–68）
+        // 是演示用的滑动翻页，真机上用户嫌重。只有一份内容在场，不会叠影；底栏背景在壳层录制，不受影响。
+        else -> ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null)
     }
 }
 

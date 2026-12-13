@@ -1,10 +1,6 @@
 package com.hongguo.android
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.graphics.graphicsLayer
 import com.hongguo.android.ui.AppHaptic
-import com.hongguo.android.ui.AppMotion
 import com.hongguo.android.ui.rememberAppHaptics
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.runtime.Composable
@@ -50,7 +46,7 @@ internal fun AppNavigation(selected: AppTab, onSelect: (AppTab) -> Unit, modifie
                 onClick = { select(item.tab) },
                 icon = if (isSelected) item.selectedIcon else item.icon,
                 label = item.label,
-                modifier = Modifier.testTag("nav_${item.tab.name.lowercase(Locale.ROOT)}").navItemEmphasis(isSelected),
+                modifier = Modifier.testTag("nav_${item.tab.name.lowercase(Locale.ROOT)}"),
             )
         }
     }
@@ -94,26 +90,10 @@ internal fun AppNavigationRail(selected: AppTab, onSelect: (AppTab) -> Unit, sty
                 },
                 icon = if (isSelected) item.selectedIcon else item.icon,
                 label = item.label,
-                modifier = Modifier.testTag("nav_rail_${item.tab.name.lowercase(Locale.ROOT)}").navItemEmphasis(isSelected),
+                modifier = Modifier.testTag("nav_rail_${item.tab.name.lowercase(Locale.ROOT)}"),
             )
         }
     }
 }
 
 private data class AppNavTab(val tab: AppTab, val label: String, val icon: ImageVector, val selectedIcon: ImageVector)
-
-/**
- * 底栏 / 侧栏选中强调（第十三轮）：COUI 的 FloatingNavigationBarItem /
- * NavigationRailItem 的 icon 只收 ImageVector、没有 composable 图标槽（官方文档
- * 确认），App 层无法单独缩放图标；退而在 item 的 modifier 层做整项缩放强调——
- * 选中项以 AppMotion.microSpringSpec 放大到 1.12，库内的滑选与配色不变。
- */
-@Composable
-private fun Modifier.navItemEmphasis(selected: Boolean): Modifier {
-    val scale by animateFloatAsState(
-        targetValue = if (selected) 1.12f else 1f,
-        animationSpec = AppMotion.microSpringSpec(),
-        label = "navItemEmphasis",
-    )
-    return graphicsLayer { scaleX = scale; scaleY = scale }
-}

@@ -49,6 +49,21 @@ import io.github.suqi8.coui.kmp.basic.Switch
 import io.github.suqi8.coui.kmp.basic.SwitchDefaults
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.basic.Chip
+import io.github.suqi8.coui.kmp.basic.TextField
+import io.github.suqi8.coui.kmp.basic.TextFieldDefaults
+import io.github.suqi8.coui.kmp.basic.TextFieldMode
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.maxLength
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.input.ImeAction
 
 /** 弹幕开关与设置的图标入口，尺寸刚好贴在倍速左边，横竖屏一致。 */
 @Composable
@@ -84,8 +99,12 @@ internal fun DanmakuSettingsPanel(
     settings: DanmakuSettings,
     onChange: (DanmakuSettings) -> Unit,
     modifier: Modifier = Modifier,
+    scrollable: Boolean = true,
 ) {
-    Column(modifier.fillMaxWidth().couiVerticalScroll(rememberScrollState()).testTag("player_danmaku_panel"),
+    // 上游 v0.9.x：显示样式 / 屏蔽词两个分区；放进已经能纵向滚动的容器时传 scrollable = false。
+    var blocklistTab by rememberSaveable { mutableStateOf(false) }
+    val scroll = if (scrollable) Modifier.couiVerticalScroll(rememberScrollState()) else Modifier
+    Column(modifier.fillMaxWidth().then(scroll).testTag("player_danmaku_panel"),
         verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically) {
@@ -101,6 +120,17 @@ internal fun DanmakuSettingsPanel(
                 colors = SwitchDefaults.switchColors(checkedThumbColor = COUITheme.colorScheme.labelOnColor, checkedTrackColor = COUITheme.colorScheme.primary,
                     uncheckedThumbColor = COUITheme.colorScheme.labelOnColor.copy(alpha = .8f),
                     uncheckedTrackColor = COUITheme.colorScheme.labelOnColor.copy(alpha = .22f)))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Chip(selected = !blocklistTab, onClick = { blocklistTab = false }, label = "显示样式",
+                modifier = Modifier.testTag("player_danmaku_tab_style"))
+            Chip(selected = blocklistTab, onClick = { blocklistTab = true },
+                label = if (settings.blockedWords.isEmpty()) "屏蔽词" else "屏蔽词 ${settings.blockedWords.size}",
+                modifier = Modifier.testTag("player_danmaku_tab_block"))
+        }
+        if (blocklistTab) {
+            DanmakuBlocklistSection(settings.blockedWords, settings.enabled) { onChange(settings.copy(blockedWords = it)) }
+            return@Column
         }
         DanmakuChoiceRow("屏幕占比", DanmakuPrefs.COVERAGE_LABELS, settings.coverage, settings.enabled) {
             onChange(settings.copy(coverage = it))
@@ -125,7 +155,8 @@ internal fun DanmakuSettingsPanel(
         // COUI 第十九轮：COUI 无底色 TextButton（面板在视频上，文字仍用白色 70%）；48dp 点击高度、内边距、字号沿用原值。
         TextButton(
             text = "恢复默认设置",
-            onClick = { onChange(DanmakuSettings(enabled = settings.enabled)) },
+            // 只重置显示参数，开关和屏蔽词保持用户当前的选择（上游同款）。
+            onClick = { onChange(DanmakuSettings(enabled = settings.enabled, blockedWords = settings.blockedWords)) },
             modifier = Modifier.align(Alignment.End).testTag("player_danmaku_reset"),
             minWidth = 0.dp,
             minHeight = 48.dp,
@@ -208,6 +239,81 @@ private fun DanmakuChoiceStrip(
                 .padding(horizontal = 4.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
                 Text(labels[index], style = COUITheme.textStyles.bodyXS, color = segmentTextColor,
                     fontSize = 12.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
+            }
+        }
+    }
+}
+
+/**
+ * 弹幕屏蔽词（上游 DanmakuBlocklistTab 的 COUI 版）：COUI 线框输入框 + 无底色「添加」按钮，
+ * 已添加的词是可单个关闭的 COUI Chip。解析、去重和上限都走上游 [DanmakuPrefs]。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DanmakuBlocklistSection(words: List<String>, enabled: Boolean, onChange: (List<String>) -> Unit) {
+    val onColor = COUITheme.colorScheme.labelOnColor
+    val input = rememberTextFieldState()
+    val canAdd = input.text.isNotBlank() && words.size < DanmakuPrefs.MAX_BLOCKED_WORDS
+    val add = {
+        val parsed = DanmakuPrefs.parseBlockedInput(input.text.toString())
+        if (parsed.isNotEmpty()) {
+            onChange(DanmakuPrefs.normalizeBlockedWords(words + parsed))
+            input.clearText()
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextField(
+                state = input,
+                modifier = Modifier.weight(1f).testTag("player_danmaku_block_input"),
+                backgroundMode = TextFieldMode.Line,
+                colors = TextFieldDefaults.textFieldColors(labelColor = onColor.copy(alpha = .5f),
+                    unfocusedBorderColor = onColor.copy(alpha = .24f)),
+                label = "输入关键词，逗号分隔可批量添加",
+                inputTransformation = androidx.compose.foundation.text.input.InputTransformation.maxLength(120),
+                textStyle = COUITheme.textStyles.bodyS.copy(color = onColor),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                onKeyboardAction = { add() },
+                lineLimits = TextFieldLineLimits.SingleLine,
+            )
+            TextButton(
+                text = "添加",
+                onClick = add,
+                enabled = canAdd,
+                modifier = Modifier.testTag("player_danmaku_block_add"),
+                minWidth = 0.dp,
+                minHeight = 40.dp,
+                colors = ButtonDefaults.textButtonColorsBorderless(textColor = COUITheme.colorScheme.primary),
+                insideMargin = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                textStyle = COUITheme.textStyles.bodyS,
+                materialBackdrop = false,
+            )
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("已添加 ${words.size}/${DanmakuPrefs.MAX_BLOCKED_WORDS}", Modifier.weight(1f),
+                color = onColor.copy(alpha = if (enabled) .7f else .45f), style = COUITheme.textStyles.bodyXS)
+            if (words.isNotEmpty()) TextButton(
+                text = "清空",
+                onClick = { onChange(emptyList()) },
+                modifier = Modifier.testTag("player_danmaku_block_clear"),
+                minWidth = 0.dp,
+                minHeight = 36.dp,
+                colors = ButtonDefaults.textButtonColorsBorderless(textColor = onColor.copy(alpha = .7f)),
+                insideMargin = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                textStyle = COUITheme.textStyles.bodyXS,
+                materialBackdrop = false,
+            )
+        }
+        if (words.isEmpty()) {
+            Text("包含屏蔽词的弹幕会自动隐藏，不区分大小写，最多 ${DanmakuPrefs.MAX_BLOCKED_WORDS} 条。",
+                color = onColor.copy(alpha = .5f), style = COUITheme.textStyles.bodyXS)
+        } else {
+            FlowRow(Modifier.fillMaxWidth().testTag("player_danmaku_block_list"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                words.forEach { word ->
+                    Chip(selected = false, onClick = { onChange(words.filterNot { it == word }) }, label = word,
+                        onClose = { onChange(words.filterNot { it == word }) })
+                }
             }
         }
     }

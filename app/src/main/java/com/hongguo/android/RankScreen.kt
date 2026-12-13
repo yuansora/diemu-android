@@ -57,6 +57,7 @@ import io.github.suqi8.coui.kmp.basic.TabRow
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ListView
+import io.github.suqi8.coui.kmp.icon.extended.Months
 import io.github.suqi8.coui.kmp.icon.extended.Search
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import java.util.Locale
@@ -66,6 +67,14 @@ import java.util.Locale
 internal fun RankEntryButton(model: HongguoViewModel, tag: String) {
     IconButton(onClick = model::openRank, modifier = Modifier.testTag(tag)) {
         Icon(COUIIcons.ListView, "榜单", tint = COUITheme.colorScheme.labelPrimary)
+    }
+}
+
+/** 新剧日历入口（上游 NewDramaCalendarScreen）：与榜单入口并排的顶栏图标按钮。 */
+@Composable
+internal fun NewDramaCalendarEntryButton(model: HongguoViewModel, tag: String) {
+    IconButton(onClick = model::openNewDramaCalendar, modifier = Modifier.testTag(tag)) {
+        Icon(COUIIcons.Months, "新剧日历", tint = COUITheme.colorScheme.labelPrimary)
     }
 }
 

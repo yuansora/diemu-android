@@ -240,11 +240,20 @@ internal fun LazyListScope.cloudLibraryItems(
         }
     }
 
-    val (entries, error, emptyMessage) = when (selectedSection) {
+    val (rawEntries, error, emptyMessage) = when (selectedSection) {
         AccountSection.LIKES -> Triple(state.likes, state.likesError, "暂时没有读取到点赞作品")
         AccountSection.RESERVATIONS -> Triple(state.reservations, state.reservationsError, "暂时没有读取到预约作品")
         else -> Triple(state.favorites, state.favoritesError, "暂时没有读取到收藏作品")
     }
+    val entries = if (selectedSection == AccountSection.RESERVATIONS) {
+        rawEntries.sortedWith(
+            compareBy<LibraryEntry>(
+                { if (it.card.id in state.reservationOnlineIds) 1 else 0 },
+                { if (it.updatedAt > 0L) 0 else 1 },
+                { it.updatedAt },
+            ),
+        )
+    } else rawEntries
     error?.let {
         item(key = "cloud_shelf_error") {
             Box(Modifier.padding(horizontal = horizontalPadding, vertical = 4.dp)) {
@@ -267,18 +276,23 @@ internal fun LazyListScope.cloudLibraryItems(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             row.forEach { entry ->
-                AccountLibraryCell(
-                    entry = entry,
-                    section = selectedSection,
-                    canOpen = selectedSection != AccountSection.RESERVATIONS || entry.card.id in state.reservationOnlineIds,
-                    uncertain = entry.card.id in state.favoriteUncertainIds,
-                    favoriteBusy = entry.card.id in state.favoriteBusyIds,
-                    modifier = Modifier.weight(1f),
-                    onOpen = { onOpenLibrary(entry) },
-                    onRemove = { onRemove(entry) },
-                    onResolve = { accountModel.resolveFavorite(entry.card.id) },
-                    releaseText = state.reservationReleaseTexts[entry.card.id].orEmpty(),
-                )
+                Column(Modifier.weight(1f)) {
+                    AccountLibraryCell(
+                        entry = entry,
+                        section = selectedSection,
+                        canOpen = selectedSection != AccountSection.RESERVATIONS || entry.card.id in state.reservationOnlineIds,
+                        uncertain = entry.card.id in state.favoriteUncertainIds,
+                        favoriteBusy = entry.card.id in state.favoriteBusyIds,
+                        modifier = Modifier.fillMaxWidth(),
+                        onOpen = { onOpenLibrary(entry) },
+                        onRemove = { onRemove(entry) },
+                        onResolve = { accountModel.resolveFavorite(entry.card.id) },
+                        releaseText = state.reservationReleaseTexts[entry.card.id].orEmpty(),
+                    )
+                    if (selectedSection == AccountSection.RESERVATIONS) {
+                        CancelReservationButton(entry.card, state, accountModel)
+                    }
+                }
             }
             repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
         }

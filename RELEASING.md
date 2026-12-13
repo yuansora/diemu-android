@@ -1,5 +1,7 @@
 # COUI fork 发布与在线更新
 
+> 已同步上游 [OOIUa/hongguo-android](https://github.com/OOIUa/hongguo-android) 至 `da69d7b`（v0.9.3-beta.4 + #94 观看热力图）：逻辑与新功能取上游，界面保留本 fork 的 COUI。
+
 发布仓库是 [NHXXHNWAN/hongguo-android-COUI](https://github.com/NHXXHNWAN/hongguo-android-COUI)。客户端从该仓库正式 Release 的 `latest/download/update.json` 获取清单。上游的 Release、更新清单和签名记录属于原项目。
 
 ## 构建前

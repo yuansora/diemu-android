@@ -106,7 +106,7 @@ internal fun HomeScreen(state: HongguoUiState, model: HongguoViewModel) {
         CatalogGrid(
             feed = state.home, tagPrefix = "home", emptyTitle = "这一页暂时没有剧集", columns = warmColumns(),
             emptyHint = "可以刷新，或切换上方内容类型。", onOpen = model::openDrama,
-            onRefresh = model::refreshHome, onMore = model::loadMoreHome, skipLeading = 1,
+            onRefresh = model::retryHome, onMore = model::loadMoreHome, skipLeading = 1,
             scope = scope,
             feedTabs = if (wide) null else ({ HomeFeedTabs(state, model) }),
             header = {
@@ -130,7 +130,10 @@ internal fun HomeScreen(state: HongguoUiState, model: HongguoViewModel) {
 @Composable
 private fun HomeFeedTabs(state: HongguoUiState, model: HongguoViewModel) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        val feeds = listOf(HomeFeed.LATEST to "最新短剧", HomeFeed.COMIC to "漫剧榜单", HomeFeed.GUESS to "推荐")
+        // 上游 #73：加入「真人剧」频道，顺序跟 HomeFeedOrder。
+        val feeds = HomeFeedOrder.map { feed ->
+            feed to when (feed) { HomeFeed.LATEST -> "最新短剧"; HomeFeed.LIVE_ACTION -> "真人剧"; HomeFeed.COMIC -> "漫剧榜单"; else -> "推荐" }
+        }
         val tabHaptics = rememberAppHaptics()
         TabRow(
             tabs = feeds.map { it.second },
@@ -280,6 +283,7 @@ internal fun CategoryScreen(state: HongguoUiState, model: HongguoViewModel) {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Box(Modifier.weight(1f)) { CatalogSearchEntry("搜索剧名或关键词", "category_search", PaddingValues(0.dp)) { model.selectTab(AppTab.SEARCH) } }
+                NewDramaCalendarEntryButton(model, "category_calendar")
                 RankEntryButton(model, "category_rank")
             }
         },

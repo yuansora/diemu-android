@@ -32,7 +32,8 @@ internal fun AppNavigation(selected: AppTab, onSelect: (AppTab) -> Unit, modifie
     val focus = LocalFocusManager.current
     val active = when (selected) {
         AppTab.HISTORY -> AppTab.FAVORITES
-        AppTab.ACCOUNT, AppTab.SETTINGS, AppTab.THEME_STYLE, AppTab.PLAYBACK_SETTINGS, AppTab.ACCOUNT_SETTINGS, AppTab.STORAGE_SETTINGS, AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES -> AppTab.MINE
+        AppTab.ACCOUNT, AppTab.SETTINGS, AppTab.THEME_STYLE, AppTab.PLAYBACK_SETTINGS, AppTab.ACCOUNT_SETTINGS, AppTab.STORAGE_SETTINGS, AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES, AppTab.WATCH_STATS,
+        AppTab.DOWNLOADS, AppTab.DOWNLOAD_SETTINGS -> AppTab.MINE
         else -> selected
     }
     val navHaptics = rememberAppHaptics()
@@ -72,7 +73,8 @@ internal fun AppNavigationRail(selected: AppTab, onSelect: (AppTab) -> Unit, sty
     val active = when (selected) {
         AppTab.HISTORY -> AppTab.FAVORITES
         AppTab.ACCOUNT, AppTab.SETTINGS, AppTab.THEME_STYLE, AppTab.PLAYBACK_SETTINGS, AppTab.ACCOUNT_SETTINGS,
-        AppTab.STORAGE_SETTINGS, AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES -> AppTab.MINE
+        AppTab.STORAGE_SETTINGS, AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES, AppTab.WATCH_STATS,
+        AppTab.DOWNLOADS, AppTab.DOWNLOAD_SETTINGS -> AppTab.MINE
         else -> selected
     }
     val railHaptics = rememberAppHaptics()

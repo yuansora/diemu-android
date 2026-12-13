@@ -11,6 +11,19 @@ import com.hongguo.android.ui.AppMotion
 import com.hongguo.android.ui.rememberAppHaptics
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import com.hongguo.android.ui.coui.panelBlur
+import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.BasicComponentDefaults
+import io.github.suqi8.coui.kmp.basic.ExpandableGroupArrow
+import io.github.suqi8.coui.kmp.basic.cardListPositionOf
+import io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults
+import io.github.suqi8.coui.kmp.layout.DialogButtonBar
+import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
+import io.github.suqi8.coui.kmp.layout.DialogDefaults
+import io.github.suqi8.coui.kmp.overlay.OverlayDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -92,6 +105,23 @@ private enum class LoginMethod(val label: String, val tag: String, val icon: Ima
 
 private val MainlandMobile = Regex("1[3-9][0-9]{9}")
 
+internal data class PhoneRegion(val code: String, val name: String)
+
+internal val PhoneRegions = listOf(
+    PhoneRegion("86", "中国大陆"),
+    PhoneRegion("852", "中国香港"),
+    PhoneRegion("853", "中国澳门"),
+    PhoneRegion("886", "中国台湾"),
+    PhoneRegion("1", "美国 / 加拿大"),
+    PhoneRegion("81", "日本"),
+    PhoneRegion("82", "韩国"),
+    PhoneRegion("65", "新加坡"),
+    PhoneRegion("60", "马来西亚"),
+    PhoneRegion("44", "英国"),
+    PhoneRegion("61", "澳大利亚"),
+    PhoneRegion("49", "德国"),
+)
+
 /** Digits of a typed or autofilled number; a pasted +86 prefix is dropped rather than truncating the number. */
 internal fun mainlandPhoneDigits(raw: String): String = mainlandPhoneInput(TextFieldValue(raw)).text
 
@@ -109,6 +139,28 @@ private fun digitInput(value: TextFieldValue, maxLength: Int, countryCode: Strin
 
     return TextFieldValue(normalized, selection = TextRange(remap(value.selection.start), remap(value.selection.end)))
 }
+
+/** Keeps the cursor where the user typed, like [mainlandPhoneInput], for any region. */
+internal fun regionalPhoneInput(value: TextFieldValue, countryCode: String): TextFieldValue {
+    if (countryCode == "86") return mainlandPhoneInput(value)
+    val normalized = regionalPhoneDigits(value.text, countryCode)
+    if (normalized == value.text) return value
+    return TextFieldValue(normalized, selection = TextRange(normalized.length))
+}
+
+internal fun regionalPhoneDigits(raw: String, countryCode: String): String {
+    if (countryCode == "86") return mainlandPhoneDigits(raw)
+    val digits = raw.filter(Char::isDigit)
+    return (if (raw.trimStart().startsWith("+") && digits.length > countryCode.length && digits.startsWith(countryCode)) {
+        digits.drop(countryCode.length)
+    } else digits).take(15)
+}
+
+internal fun isValidRegionalPhone(digits: String, countryCode: String): Boolean =
+    if (countryCode == "86") MainlandMobile.matches(digits) else digits.length in 5..15 && digits.all(Char::isDigit)
+
+internal fun formattedPhoneForSend(digits: String, countryCode: String): String =
+    if (countryCode == "86") digits else "+$countryCode $digits"
 
 /** Shows `13800138000` as `138 0013 8000`; the field's value stays digits only. */
 internal object MainlandPhoneTransformation : VisualTransformation {
@@ -256,15 +308,19 @@ private fun ColumnScope.PhoneLoginForm(
     onPhoneChange: (TextFieldValue) -> Unit,
 ) {
     val phone = phoneDraft.text
+    // 上游 0.9.x：支持选择国家/地区区号（默认 +86）。
+    var countryCode by rememberSaveable { mutableStateOf("86") }
+    var showRegionPicker by remember { mutableStateOf(false) }
     // The one-time code is scoped to this form and stays outside saved instance state.
     var code by remember { mutableStateOf(TextFieldValue()) }
     // Keeps the code step on screen while a resend or verification is in flight.
     var resending by remember { mutableStateOf(false) }
     var submitted by remember { mutableStateOf(false) }
     LaunchedEffect(state.busy) { if (!state.busy) { resending = false; submitted = false } }
-    val valid = MainlandMobile.matches(phone)
+    val valid = isValidRegionalPhone(phone, countryCode)
     val codeStep = state.phoneStep == PhoneStep.CODE_SENT || (state.busy && (resending || submitted))
     val canSend = !state.busy && valid && state.phoneRemainingSeconds <= 0
+    val sendValue = { formattedPhoneForSend(phone, countryCode) }
     val verify = {
         if (!state.busy && code.text.length >= 4) {
             submitted = true
@@ -282,27 +338,43 @@ private fun ColumnScope.PhoneLoginForm(
     if (!codeStep) {
         TextField(
             value = phoneDraft,
-            onValueChange = { onPhoneChange(mainlandPhoneInput(it)) },
+            onValueChange = { onPhoneChange(regionalPhoneInput(it, countryCode)) },
             label = "手机号",
             backgroundMode = TextFieldMode.Rectangle,
             cornerRadius = 14.dp,
             colors = fieldColors,
-            visualTransformation = MainlandPhoneTransformation,
+            visualTransformation = if (countryCode == "86") MainlandPhoneTransformation else VisualTransformation.None,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = { if (canSend) model.sendSms(phone) }),
-            isError = phone.length == 11 && !valid,
+            keyboardActions = KeyboardActions(onSend = { if (canSend) model.sendSms(sendValue()) }),
+            isError = (countryCode == "86" && phone.length == 11 && !valid) || (countryCode != "86" && phone.isNotEmpty() && phone.length < 5),
             // COUI TextField 没有 prefix / supportingText 槽位：前缀用 leadingIcon
             // 画，错误提示放在字段下方单独一行。
             // 前缀槽给真实内边距（第十五轮）：原来是裸文本「+86  」紧贴字段
             // 左缘，「+」正落在 14dp 圆角的弧线上，录屏里看着像被裁掉一截。
             // 起始 10dp 让字形离开圆角，尾部 6dp 顶替原来的尾随空格。
+            // 区号前缀可点：打开 COUI 区号选择弹窗（上游新增的海外手机号登录）。
             leadingIcon = {
-                Text(
-                    "+86",
-                    color = COUITheme.colorScheme.labelSecondary,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(start = 10.dp, end = 6.dp),
-                )
+                Row(
+                    modifier = Modifier
+                        .padding(start = 6.dp, end = 2.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = !state.busy, onClickLabel = "选择国家或地区区号") { showRegionPicker = true }
+                        .padding(horizontal = 4.dp, vertical = 6.dp)
+                        .testTag("account_phone_region"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        "+$countryCode",
+                        color = COUITheme.colorScheme.labelSecondary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    ExpandableGroupArrow(
+                        expanded = showRegionPicker,
+                        size = 16.dp,
+                        color = COUITheme.colorScheme.labelSecondary,
+                    )
+                }
             },
             singleLine = true,
             trailingIcon = if (phone.isEmpty() || state.busy) null else ({
@@ -316,16 +388,21 @@ private fun ColumnScope.PhoneLoginForm(
                 .semantics { contentType = ContentType.PhoneNumberNational }
                 .testTag("account_phone"),
         )
-        if (phone.length == 11 && !valid) {
+        val phoneError = when {
+            countryCode == "86" && phone.length == 11 && !valid -> "请输入有效的中国大陆手机号"
+            countryCode != "86" && phone.isNotEmpty() && phone.length < 5 -> "请输入 5—15 位手机号"
+            else -> null
+        }
+        if (phoneError != null) {
             Text(
-                "请输入有效的中国大陆手机号",
+                phoneError,
                 color = COUITheme.colorScheme.error,
                 style = COUITheme.textStyles.bodyXS,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
         Button(
-            onClick = { model.sendSms(phone) },
+            onClick = { model.sendSms(sendValue()) },
             enabled = canSend,
             minHeight = 50.dp,
             colors = ButtonDefaults.buttonColorsPrimary(
@@ -348,6 +425,17 @@ private fun ColumnScope.PhoneLoginForm(
                 fontWeight = FontWeight.Bold,
             )
         }
+        if (showRegionPicker) {
+            PhoneRegionPickerDialog(
+                selectedCode = countryCode,
+                onSelect = { next ->
+                    countryCode = next
+                    onPhoneChange(TextFieldValue(regionalPhoneDigits(phone, next)))
+                    showRegionPicker = false
+                },
+                onDismiss = { showRegionPicker = false },
+            )
+        }
     } else {
         val focus = remember { FocusRequester() }
         LaunchedEffect(Unit) { focus.requestFocus() }
@@ -356,7 +444,12 @@ private fun ColumnScope.PhoneLoginForm(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            val masked = state.phoneMasked.ifEmpty { phone.take(3) + "****" + phone.takeLast(4) }
+            val fallbackMasked = if (countryCode == "86") {
+                phone.take(3) + "****" + phone.takeLast(4)
+            } else {
+                "+$countryCode ${phone.take(2)}****${phone.takeLast(2)}"
+            }
+            val masked = state.phoneMasked.ifEmpty { fallbackMasked }
             Text("验证码已发送至 $masked", color = COUITheme.colorScheme.labelSecondary, style = COUITheme.textStyles.bodyS)
             TextButton(
                 text = "更换手机号",
@@ -408,7 +501,7 @@ private fun ColumnScope.PhoneLoginForm(
                 state.phoneRemainingSeconds > 0 -> "${state.phoneRemainingSeconds} 秒后可重新获取"
                 else -> "没收到？重新获取"
             },
-            onClick = { resending = true; code = TextFieldValue(); model.sendSms(phone) },
+            onClick = { resending = true; code = TextFieldValue(); model.sendSms(sendValue()) },
             enabled = !state.busy && state.phoneRemainingSeconds <= 0,
             colors = ButtonDefaults.textButtonColorsTransparent(textColor = COUITheme.colorScheme.primaryText),
             textStyle = COUITheme.textStyles.bodyS,
@@ -494,5 +587,85 @@ private fun QrLoginForm(state: AccountState, model: AccountViewModel) {
                 modifier = Modifier.testTag("account_login_cancel"),
             )
         }
+    }
+}
+
+/** 区号选择：COUI OverlayDialog + 自定义区号输入 + 常用地区列表（上游为 Material AlertDialog，这里直接按 COUI 写）。 */
+@Composable
+private fun PhoneRegionPickerDialog(
+    selectedCode: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var custom by remember { mutableStateOf(TextFieldValue()) }
+    val blur = panelBlur(MaterialBlurDefaults::dialog)
+    OverlayDialog(
+        show = true,
+        title = "选择国家 / 地区区号",
+        backgroundModifier = blur?.backgroundModifier ?: Modifier,
+        backgroundColor = blur?.backgroundColor ?: DialogDefaults.backgroundColor(),
+        materialStroke = blur != null,
+        onDismissRequest = onDismiss,
+        customContent = {
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    TextField(
+                        value = custom,
+                        onValueChange = { custom = digitInput(it, maxLength = 4) },
+                        label = "自定义区号",
+                        backgroundMode = TextFieldMode.Rectangle,
+                        cornerRadius = 12.dp,
+                        singleLine = true,
+                        leadingIcon = {
+                            Text("+", color = COUITheme.colorScheme.labelSecondary, modifier = Modifier.padding(start = 10.dp, end = 2.dp))
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { if (custom.text.isNotEmpty()) onSelect(custom.text) }),
+                        modifier = Modifier.weight(1f).testTag("account_phone_region_custom"),
+                    )
+                    Button(
+                        onClick = { if (custom.text.isNotEmpty()) onSelect(custom.text) },
+                        enabled = custom.text.isNotEmpty(),
+                        minWidth = 0.dp,
+                        colors = ButtonDefaults.buttonColorsPrimary(),
+                        modifier = Modifier.testTag("account_phone_region_custom_confirm"),
+                    ) { Text("使用", style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.onPrimary) }
+                }
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    PhoneRegions.forEachIndexed { index, region ->
+                        val selected = region.code == selectedCode
+                        BasicComponent(
+                            modifier = Modifier.testTag("account_phone_region_${region.code}"),
+                            title = region.name,
+                            titleColor = if (selected) BasicComponentDefaults.titleColor(color = COUITheme.colorScheme.primaryText)
+                                else BasicComponentDefaults.titleColor(),
+                            endActions = {
+                                Text(
+                                    "+${region.code}",
+                                    style = COUITheme.textStyles.bodyM,
+                                    color = if (selected) COUITheme.colorScheme.primaryText else COUITheme.colorScheme.labelTertiary,
+                                )
+                            },
+                            cardListPosition = cardListPositionOf(index, PhoneRegions.size),
+                            selected = selected,
+                            onClick = { onSelect(region.code) },
+                        )
+                    }
+                }
+            }
+        },
+    ) {
+        DialogButtonBar(
+            negative = DialogButtonBarAction(text = "关闭", onClick = onDismiss),
+            positive = null,
+        )
     }
 }

@@ -69,7 +69,7 @@ class UpdateSourceUiTest {
 
     @get:Rule val rules: TestRule = RuleChain.outerRule(preferenceGuard).around(startupLoginCompletedRule()).around(compose)
 
-    @Test fun proxySelectionPersistsAndBothPublicManifestRoutesWork() {
+    @Test fun proxySelectionPersistsAndExistingPublicManifestRoutesWork() {
         lateinit var model: UpdateViewModel
         compose.runOnIdle { model = ViewModelProvider(compose.activity)[UpdateViewModel::class.java] }
         try {
@@ -84,7 +84,8 @@ class UpdateSourceUiTest {
 
             selectAndVerify(model, UpdateSource.PROXY_PRIMARY, checkLiveManifest = true)
             selectAndVerify(model, UpdateSource.PROXY_BACKUP, checkLiveManifest = true)
-            // AUTO preference is checked through UI and a fresh instance; do not start another long network run.
+            // Check both choices in the UI and a fresh model without waiting for another live request.
+            selectAndVerify(model, UpdateSource.PROXY_MONLOR, checkLiveManifest = false)
             selectAndVerify(model, UpdateSource.AUTO, checkLiveManifest = false)
         } finally {
             compose.runOnIdle { model.dismiss() }

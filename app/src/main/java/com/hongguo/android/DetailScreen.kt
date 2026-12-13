@@ -50,6 +50,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -100,6 +103,7 @@ import io.github.suqi8.coui.kmp.icon.extended.Image
 import io.github.suqi8.coui.kmp.icon.extended.FavoritesFill
 import io.github.suqi8.coui.kmp.icon.extended.Play
 import io.github.suqi8.coui.kmp.icon.extended.Sort
+import io.github.suqi8.coui.kmp.icon.extended.Download
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
 @Composable
@@ -233,6 +237,7 @@ private fun CinemaDetailContent(
     var summaryExpanded by rememberSaveable(card.id) { mutableStateOf(false) }
     var posterPreviewOpen by rememberSaveable(card.id) { mutableStateOf(false) }
     var reviewsOpen by rememberSaveable(card.id) { mutableStateOf(false) }
+    var downloadPickerOpen by rememberSaveable(card.id) { mutableStateOf(false) }
     // The hero geometry is frozen at the project's fixed 3:4 poster ratio. The loaded poster's
     // intrinsic ratio must not resize the hero (and with it the backdrop height and the list's
     // scroll anchor) once content is on screen; the poster itself is fitted inside the box.
@@ -243,7 +248,7 @@ private fun CinemaDetailContent(
     val wideEpisodeList = rememberLazyListState()
     val infoList = if (wide) wideInfoList else portraitList
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val posterTop = if (wide) 52.dp else statusTop + 52.dp
+    val posterTop = statusTop + 52.dp
     val posterHeight = posterWidth / posterRatio
     // Exactly the foreground hero row's height (posterTop + posterHeight + its 4.dp bottom
     // padding), so the ambient backdrop and the foreground never disagree about the hero's size.
@@ -254,15 +259,31 @@ private fun CinemaDetailContent(
     val episodeLabel = detail?.episodes?.getOrNull(state.episodePosition)?.index
         ?: detail?.episodes?.firstOrNull()?.index
 
+    val allDownloads by model.downloadManager.downloads.collectAsStateWithLifecycle()
+    val downloadedEpisodeIds = remember(card.id, allDownloads) {
+        allDownloads.filter { it.series.id == card.id && it.state == DownloadState.COMPLETED }
+            .mapTo(HashSet()) { it.episode.id }
+    }
+    val activeDownloadCount = remember(card.id, allDownloads) {
+        allDownloads.count { it.series.id == card.id && it.state in setOf(DownloadState.QUEUED, DownloadState.DOWNLOADING) }
+    }
+
     val episodes: LazyListScope.() -> Unit = {
         if (detail != null) {
-            detailEpisodes(detail, state.episodePosition, range, reverseOrder,
+            detailEpisodes(
+                detail = detail,
+                episodePosition = state.episodePosition,
+                range = range,
+                reverseOrder = reverseOrder,
+                downloadedEpisodeIds = downloadedEpisodeIds,
+                activeDownloadCount = activeDownloadCount,
                 onRange = { range = it },
                 onToggleSort = {
                     reverseOrder = !reverseOrder
                     range = -1
                 },
                 onPlay = model::playEpisode,
+                onDownload = { downloadPickerOpen = true },
             )
         }
     }
@@ -533,8 +554,8 @@ private fun CinemaDetailContent(
                 }
             }
 
-            // Keep light status-bar icons while the blurred backdrop is visibly behind the transparent bar
-            if (!wide) DetailStatusBar(infoList, backdropHeight - 48.dp)
+            // Keep light status-bar icons while the blurred backdrop or landscape poster lightbox is behind the bar.
+            DetailStatusBar(infoList, backdropHeight - 48.dp, forceUnderBar = wide && posterPreviewOpen)
         }
     }
 
@@ -588,12 +609,28 @@ private fun CinemaDetailContent(
             initialPage = state.reviewFirstPage, onDismiss = { reviewsOpen = false },
             pageLoader = { offset -> model.loadSeriesReviews(card.id, offset) },
         )
+        if (downloadPickerOpen && pageActive && detail.episodes.isNotEmpty()) {
+            val downloadDetail = if (detail.cover == coverUrl) detail else detail.copy(cover = coverUrl)
+            DownloadEpisodePicker(
+                detail = downloadDetail,
+                quality = state.playbackQuality,
+                manager = model.downloadManager,
+                currentEpisodeIndex = state.episodePosition.coerceAtLeast(0),
+                onOpenManager = {
+                    downloadPickerOpen = false
+                    model.closeDetail()
+                    model.openDownloadManager()
+                },
+                onDismiss = { downloadPickerOpen = false },
+            )
+        }
     }
 
     if (posterPreviewOpen && posterLoaded) {
         DetailPosterLightbox(
             url = coverUrl,
             title = title,
+            wide = wide,
             onDismiss = { posterPreviewOpen = false },
         )
     }
@@ -788,9 +825,12 @@ private fun LazyListScope.detailEpisodes(
     episodePosition: Int,
     range: Int,
     reverseOrder: Boolean,
+    downloadedEpisodeIds: Set<String>,
+    activeDownloadCount: Int,
     onRange: (Int) -> Unit,
     onToggleSort: () -> Unit,
     onPlay: (Int) -> Unit,
+    onDownload: () -> Unit,
 ) {
     if (detail.episodes.isEmpty()) return
     val orderedIndices = if (reverseOrder) detail.episodes.indices.reversed() else detail.episodes.indices.toList()
@@ -860,6 +900,26 @@ private fun LazyListScope.detailEpisodes(
                     )
                 }
             }
+            val downloadLabel = when {
+                activeDownloadCount > 0 -> "缓存中"
+                downloadedEpisodeIds.isNotEmpty() -> "已下${downloadedEpisodeIds.size}"
+                else -> "下载"
+            }
+            // 上游 #53 下载入口：与「正序/倒序」同一种 COUI 无底色按钮，主题色图标与文字。
+            Button(
+                onClick = onDownload,
+                modifier = Modifier.testTag("detail_download"),
+                minWidth = 0.dp,
+                minHeight = 0.dp,
+                colors = ButtonDefaults.buttonColors(color = Color.Transparent, disabledColor = Color.Transparent,
+                    contentColor = COUITheme.colorScheme.primaryText),
+                insideMargin = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                materialBackdrop = false,
+            ) {
+                Icon(COUIIcons.Download, null, Modifier.size(14.dp), tint = COUITheme.colorScheme.primaryText)
+                Spacer(Modifier.width(3.dp))
+                Text(downloadLabel, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.primaryText, maxLines = 1)
+            }
         }
     }
 
@@ -875,13 +935,14 @@ private fun LazyListScope.detailEpisodes(
         ) {
             row.forEach { index ->
                 val selected = episodePosition == index
+                val cached = detail.episodes[index].id in downloadedEpisodeIds
                 Surface(
                     onClick = { onPlay(index) },
                     shape = CircleShape,
                     color = if (selected) COUITheme.colorScheme.primary else COUITheme.colorScheme.container4,
                     modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("episode_$index"),
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
                             text = "${detail.episodes[index].index}",
                             style = COUITheme.textStyles.bodyM,
@@ -890,6 +951,16 @@ private fun LazyListScope.detailEpisodes(
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             modifier = Modifier.padding(vertical = 10.dp),
                         )
+                        if (cached) {
+                            Box(
+                                Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(4.dp)
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(if (selected) OnOrange else StatusOk)
+                            )
+                        }
                     }
                 }
             }
@@ -905,57 +976,79 @@ private fun LazyListScope.detailEpisodes(
  * 背景是盖在照片上的纯黑遮罩（照片面常暗，深浅主题下都保持黑色），不是 UI 配色。
  */
 @Composable
-private fun DetailPosterLightbox(url: String, title: String, onDismiss: () -> Unit) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.92f))
-                .clickable(onClick = onDismiss)
-                .testTag("detail_poster_lightbox"),
-            contentAlignment = Alignment.Center,
+private fun DetailPosterLightbox(url: String, title: String, wide: Boolean, onDismiss: () -> Unit) {
+    // 上游：旋转时按横竖屏重建 Dialog，否则 window 的 decorFitsSystemWindows 不会跟着变。
+    key(wide) {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                // 横屏让遮罩铺到状态栏区域；竖屏保持原来的窗口内边距。
+                decorFitsSystemWindows = !wide,
+            ),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 48.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current).data(url).crossfade(AppMotion.ImageCrossfadeMillis).build(),
-                    contentDescription = "$title 原图海报",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .clip(DramaPosterShape),
-                )
-                Text(text = "完整海报 · 点击任意位置关闭",
-                    style = COUITheme.textStyles.bodyXS,
-                    color = COUITheme.colorScheme.labelOnColor.copy(alpha = 0.72f)
-                )
+            if (wide) {
+                // 上游横屏：原图铺满、0.36 透黑底与状态栏压图一致，点任意位置关闭。
+                val view = LocalView.current
+                LaunchedEffect(Unit) {
+                    (view.parent as? DialogWindowProvider)?.window?.setDimAmount(0f)
+                }
             }
-            IconButton(
-                onClick = onDismiss,
-                material = false,
+            Box(
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(16.dp)
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(COUITheme.colorScheme.labelOnColor.copy(alpha = 0.14f)),
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (wide) 0.36f else 0.92f))
+                    .clickable(onClick = onDismiss)
+                    .testTag("detail_poster_lightbox"),
+                contentAlignment = Alignment.Center,
             ) {
-                Icon(COUIIcons.Close, contentDescription = "关闭原图", tint = COUITheme.colorScheme.labelOnColor)
+                if (wide) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(LocalContext.current).data(url).crossfade(AppMotion.ImageCrossfadeMillis).build(),
+                        contentDescription = "$title 原图海报",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 48.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(LocalContext.current).data(url).crossfade(AppMotion.ImageCrossfadeMillis).build(),
+                            contentDescription = "$title 原图海报",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false)
+                                .clip(DramaPosterShape),
+                        )
+                        Text(text = "完整海报 · 点击任意位置关闭",
+                            style = COUITheme.textStyles.bodyXS,
+                            color = COUITheme.colorScheme.labelOnColor.copy(alpha = 0.72f)
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        material = false,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .statusBarsPadding()
+                            .padding(16.dp)
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(COUITheme.colorScheme.labelOnColor.copy(alpha = 0.14f)),
+                    ) {
+                        Icon(COUIIcons.Close, contentDescription = "关闭原图", tint = COUITheme.colorScheme.labelOnColor)
+                    }
+                }
             }
         }
     }
 }
-
 /** 演员表: 横向头像行，点击演员展开简介；上游未返回数据时隐藏。 */
 @Composable
 internal fun CastSection(cast: List<CastMember>) {

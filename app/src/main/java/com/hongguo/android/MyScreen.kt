@@ -46,6 +46,15 @@ import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
 import io.github.suqi8.coui.kmp.icon.extended.Contacts
 import io.github.suqi8.coui.kmp.icon.extended.Delete
+import io.github.suqi8.coui.kmp.icon.extended.Download
+import io.github.suqi8.coui.kmp.icon.extended.Months
+import io.github.suqi8.coui.kmp.layout.DialogButtonBar
+import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
+import io.github.suqi8.coui.kmp.layout.DialogDefaults
+import io.github.suqi8.coui.kmp.overlay.OverlayDialog
+import io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults
+import com.hongguo.android.ui.coui.panelBlur
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.suqi8.coui.kmp.icon.extended.Favorites
 import io.github.suqi8.coui.kmp.icon.extended.Folder
 import io.github.suqi8.coui.kmp.icon.extended.Info
@@ -144,8 +153,19 @@ internal fun MyScreen(
             onHistory = model::openPlayHistory,
         )
     }
+    val downloadSummary by model.downloadManager.summary.collectAsStateWithLifecycle()
+    val downloadStatus = when {
+        downloadSummary.inProgressCount > 0 -> "下载中 ${downloadSummary.inProgressCount}"
+        downloadSummary.pausedCount > 0 -> "已暂停 ${downloadSummary.pausedCount}"
+        downloadSummary.completedCount > 0 -> "已下 ${downloadSummary.completedCount} 集"
+        else -> null
+    }
     val menu: @Composable (Modifier) -> Unit = { menuModifier ->
         MyMainMenuCard(
+            watchStats = model.watchStats,
+            onWatchStats = model::openWatchStats,
+            downloadStatus = downloadStatus,
+            onDownloads = model::openDownloadManager,
             onSettings = openSettings,
             onAbout = openAbout,
             modifier = menuModifier,
@@ -516,12 +536,43 @@ private fun BentoStatTile(
 
 @Composable
 private fun MyMainMenuCard(
+    watchStats: WatchStatsStore,
+    onWatchStats: () -> Unit,
+    downloadStatus: String?,
+    onDownloads: () -> Unit,
     onSettings: () -> Unit,
     onAbout: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = COUITheme.colorScheme
     SettingsGroup(modifier = modifier) {
+        item {
+            // 上游 #94 观看统计：本机记录，近 16 周热力图；右侧是今天的观看时长。
+            val today = rememberWatchToday(watchStats)
+            val stats by watchStats.state.collectAsStateWithLifecycle()
+            val watched = stats.millisOn(today)
+            SettingsEntry(
+                title = "观看统计",
+                summary = "本机记录 · 近 16 周",
+                icon = COUIIcons.Months,
+                tint = colors.primary,
+                value = if (watched > 0) "今日 ${formatWatchDuration(watched)}" else "今日未看",
+                tag = "my_watch_stats",
+                onClick = onWatchStats,
+            )
+        }
+        item {
+            // 上游 #53 离线下载：下载进度与离线视频。
+            SettingsEntry(
+                title = "下载管理",
+                summary = "下载进度 · 离线视频",
+                icon = COUIIcons.Download,
+                tint = colors.success,
+                value = downloadStatus,
+                tag = "my_downloads",
+                onClick = onDownloads,
+            )
+        }
         item {
             SettingsEntry(
                 title = stringResource(R.string.settings_title),
@@ -604,6 +655,7 @@ internal fun SystemSettingsScreen(
     onPlayback: () -> Unit,
     onAccount: () -> Unit,
     onStorage: () -> Unit,
+    onDownloads: () -> Unit = {},
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -662,6 +714,16 @@ internal fun SystemSettingsScreen(
                     tint = colors.orange,
                     tag = "settings_storage",
                     onClick = onStorage,
+                )
+            }
+            item {
+                SettingsEntry(
+                    title = "下载设置",
+                    summary = "仅 Wi-Fi、并发数、默认画质与保存目录",
+                    icon = COUIIcons.Download,
+                    tint = colors.success,
+                    tag = "settings_downloads",
+                    onClick = onDownloads,
                 )
             }
         }
@@ -783,11 +845,38 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
             }
             item {
                 SettingSwitch(
+                    title = "推荐预加载",
+                    subtitle = "提前准备下一部的续播集",
+                    checked = state.preloadRecommend,
+                    tag = "settings_preload_recommend",
+                    onChange = model::setPreloadRecommend,
+                )
+            }
+            item {
+                SettingSwitch(
                     title = "自动进入画中画",
                     subtitle = "返回桌面时继续播放",
                     checked = state.autoPictureInPicture,
                     tag = "settings_auto_pip",
                     onChange = model::setAutoPictureInPicture,
+                )
+            }
+            item {
+                SettingSwitch(
+                    title = "后台播放",
+                    subtitle = "切出应用或锁屏时继续播放音频，并显示播控通知",
+                    checked = state.backgroundPlayback,
+                    tag = "settings_background_playback",
+                    onChange = model::setBackgroundPlayback,
+                )
+            }
+            item {
+                SettingSwitch(
+                    title = "竖屏默认隐藏状态栏",
+                    subtitle = "也可在播放页双指缩放切换",
+                    checked = state.portraitHideStatusBar,
+                    tag = "settings_portrait_hide_status_bar",
+                    onChange = model::setPortraitHideStatusBar,
                 )
             }
             item {
@@ -837,6 +926,16 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
             item {
                 OverlayDropdownPreference(
                     items = LandscapeVerticalGesture.entries.map { it.label },
+                    selectedIndex = state.playerGestures.middleVertical.ordinal,
+                    title = "中间上下滑动",
+                    summary = "设为切换剧集后，上滑下一集、下滑上一集",
+                    modifier = Modifier.testTag("settings_gesture_middle"),
+                    onSelectedIndexChange = { model.setLandscapeMiddleGesture(LandscapeVerticalGesture.entries[it]) },
+                )
+            }
+            item {
+                OverlayDropdownPreference(
+                    items = LandscapeVerticalGesture.entries.map { it.label },
                     selectedIndex = state.playerGestures.rightVertical.ordinal,
                     title = "右侧上下滑动",
                     modifier = Modifier.testTag("settings_gesture_right"),
@@ -853,6 +952,7 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                 )
             }
         }
+        SettingsFooter(summary = "长按画面可临时加速；长按后下滑锁定倍速，再次长按下滑解除。")
     }
 }
 
@@ -861,6 +961,7 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
 internal fun StorageSettingsScreen(
     updateState: UpdateUiState,
     updateModel: UpdateViewModel,
+    model: HongguoViewModel,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -1091,7 +1192,48 @@ internal fun StorageSettingsScreen(
                 )
             }
         }
+        val watchStatsState by model.watchStats.state.collectAsStateWithLifecycle()
+        SettingsGroup(title = "观看统计") {
+            item { ClearWatchStatsRow(enabled = watchStatsState.dayMillis.isNotEmpty()) { model.watchTimeTracker.clear() } }
+        }
         SettingsFooter(summary = stringResource(R.string.settings_storage_privacy))
+    }
+}
+
+/** 清空本机观看统计（上游 #94）；观看历史和续播进度不受影响。 */
+@Composable
+internal fun ClearWatchStatsRow(enabled: Boolean, onClear: () -> Unit) {
+    var confirming by remember { mutableStateOf(false) }
+    ArrowPreference(
+        title = "清空观看统计",
+        summary = if (enabled) "删除本机观看时长与热力图数据" else "暂无记录",
+        enabled = enabled,
+        modifier = Modifier.testTag("storage_clear_watch_stats"),
+        onClick = { confirming = true },
+    )
+    if (confirming) {
+        val blur = panelBlur(MaterialBlurDefaults::dialog)
+        OverlayDialog(
+            show = true,
+            title = "清空观看统计？",
+            backgroundModifier = blur?.backgroundModifier ?: Modifier,
+            backgroundColor = blur?.backgroundColor ?: DialogDefaults.backgroundColor(),
+            materialStroke = blur != null,
+            onDismissRequest = { confirming = false },
+            customContent = {
+                Text(
+                    "将永久删除本机所有观看时长和热力图数据。观看历史和续播进度会保留。",
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    style = COUITheme.textStyles.bodyM,
+                )
+            },
+        ) {
+            DialogButtonBar(
+                negative = DialogButtonBarAction(text = "取消", onClick = { confirming = false }),
+                positive = null,
+                neutral = DialogButtonBarAction(text = "确认清空", onClick = { confirming = false; onClear() }),
+            )
+        }
     }
 }
 

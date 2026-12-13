@@ -1398,6 +1398,14 @@ private fun UpdateMenu(
                     Text(stringResource(R.string.update_automatic), Modifier.weight(1f), style = COUITheme.textStyles.bodyS)
                     Switch(state.automaticChecksEnabled, { menuHaptics(AppHaptic.Toggle); model.setAutomaticChecksEnabled(it) }, Modifier.testTag("settings_auto_update"))
                 }
+                // 上游 v0.9.3：参与 Beta 版本更新（检查更新时把预发布版也算进来）。
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("参与 Beta 版本更新", Modifier.weight(1f), style = COUITheme.textStyles.bodyS)
+                    Switch(state.betaUpdatesEnabled, { menuHaptics(AppHaptic.Toggle); model.setBetaUpdatesEnabled(it) }, Modifier.testTag("settings_beta_updates"))
+                }
             }
         }
         }
@@ -1410,7 +1418,7 @@ private fun UpdateError(state: UpdateUiState, model: UpdateViewModel, dark: Bool
     val styles = COUITheme.textStyles
     val message = state.error ?: return
     var showDetails by rememberSaveable(message) { mutableStateOf(false) }
-    val fallback = if (state.source == UpdateSource.PROXY_PRIMARY) UpdateSource.PROXY_BACKUP else UpdateSource.PROXY_PRIMARY
+    val fallback = UpdateSources.nextProxy(state.source)
     // Text colors are parameterized by the surface the block sits on (round 10):
     // white on the night surfaces (State 2's aurora panel, State 1 in dark
     // theme), theme labels on State 1's light card. Nothing here is hard-coded

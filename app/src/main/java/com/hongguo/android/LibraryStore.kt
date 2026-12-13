@@ -13,11 +13,20 @@ import kotlinx.coroutines.launch
 import java.util.WeakHashMap
 
 /** Guest and account histories have separate snapshots. Each snapshot has one observable state across store instances. */
-class LibraryStore internal constructor(private val preferences: SharedPreferences, private val snapshotKey: String = SNAPSHOT_KEY) {
-    constructor(context: Context) : this(context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE))
+class LibraryStore internal constructor(
+    private val preferences: SharedPreferences,
+    private val snapshotKey: String = SNAPSHOT_KEY,
+    loadImmediately: Boolean = true,
+) {
+    constructor(context: Context) : this(context, loadImmediately = true)
+    internal constructor(context: Context, loadImmediately: Boolean) : this(
+        context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE),
+        loadImmediately = loadImmediately,
+    )
     private val mutableState: MutableStateFlow<LibrarySnapshot>
     val state: StateFlow<LibrarySnapshot>
     private val accountStores = mutableMapOf<String, LibraryStore>()
+    @Volatile private var loaded = false
 
     init {
         synchronized(LOCK) {
@@ -25,17 +34,23 @@ class LibraryStore internal constructor(private val preferences: SharedPreferenc
                 .getOrPut(snapshotKey) { MutableStateFlow(LibrarySnapshot()) }
         }
         state = mutableState.asStateFlow()
-        reload()
+        if (loadImmediately) reload()
     }
 
     fun reload() = synchronized(LOCK) {
         // A deferred write still outstanding means memory is ahead of disk; reading disk now
         // would roll the shared state back to a stale snapshot. The writer converges disk to
         // the in-memory state on its own, so there is nothing to reload.
-        if (writeOutstandingLocked()) return
+        if (writeOutstandingLocked()) return@synchronized
+        reloadLocked()
+    }
+
+    private fun reloadLocked() {
         try { mutableState.value = LibraryCodec.decodeChecked(preferences.getString(snapshotKey, null)) }
         catch (_: Exception) {
             mutableState.value = mutableState.value.copy(storageError = "本机片单读取失败，原数据已保留，已暂停写入。请稍后重试读取。")
+        } finally {
+            loaded = true
         }
     }
 
@@ -88,6 +103,7 @@ class LibraryStore internal constructor(private val preferences: SharedPreferenc
 
     private fun change(transform: (LibrarySnapshot) -> LibrarySnapshot, immediatePersist: Boolean) {
         synchronized(LOCK) {
+            if (!loaded) reloadLocked()
             val current = mutableState.value
             if (current.storageError != null) return
             val next = transform(current)
@@ -95,7 +111,7 @@ class LibraryStore internal constructor(private val preferences: SharedPreferenc
             if (immediatePersist) {
                 // One preference value commits both lists together; apply updates its memory synchronously.
                 // Encoding first keeps a (theoretical) encode failure from touching state or versions.
-                val encoded = LibraryCodec.encode(next)
+                val encoded = LibraryCodec.encodeNormalized(next)
                 val version = bumpVersionLocked()
                 // A synchronous write supersedes any deferred snapshot still queued for this key.
                 pendingLocked().remove(snapshotKey)
@@ -165,7 +181,7 @@ class LibraryStore internal constructor(private val preferences: SharedPreferenc
                 }
                 // Snapshots are whole values, so a failed encode loses nothing: the next change
                 // re-queues the full current state.
-                val encoded = runCatching { LibraryCodec.encode(snapshot) }.getOrNull() ?: continue
+                val encoded = runCatching { LibraryCodec.encodeNormalized(snapshot) }.getOrNull() ?: continue
                 synchronized(LOCK) {
                     if ((VERSIONS.get(preferences)?.get(snapshotKey) ?: 0L) == version) {
                         preferences.edit().putString(snapshotKey, encoded).apply()

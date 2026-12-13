@@ -20,26 +20,32 @@ android {
         applicationId = "com.hongguo.android"
         minSdk = 33
         targetSdk = 36
-        versionCode = providers.gradleProperty("appVersionCode").orElse("61").get().toInt()
-        versionName = providers.gradleProperty("appVersionName").orElse("0.8.8-COUI").get()
+        // 上游同步至 da69d7b（v0.9.3-beta.4 + #94）后的 COUI 版本；versionCode 必须高于上一版 0.8.8-COUI（61）才能覆盖安装。
+        versionCode = providers.gradleProperty("appVersionCode").orElse("62").get().toInt()
+        versionName = providers.gradleProperty("appVersionName").orElse("0.9.3-beta.4-COUI").get()
         buildConfigField("String", "UPDATE_REPOSITORY", "\"NHXXHNWAN/hongguo-android-COUI\"")
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"https://github.com/NHXXHNWAN/hongguo-android-COUI/releases/latest/download/update.json\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
         debug {
             applicationIdSuffix = ".uipreview"
-            versionNameSuffix = "-perf2"
+            versionNameSuffix = "-sync1"
         }
         // 仅本地预览：与 release 同样的编译优化（不可调试、ART 正常 JIT/AOT、无 Live Literals），
-        // 用本机 debug 证书签名、.uipreview 包名，便于与正式版共存地测真实流畅度。不开 R8，代码与 release 一致。
+        // 用本机 debug 证书签名、.uipreview 包名，便于与正式版共存地测真实流畅度。随 release 一起开 R8（上游配置）。
         create("preview") {
             initWith(getByName("release"))
             applicationIdSuffix = ".uipreview"
-            versionNameSuffix = "-perf2"
+            versionNameSuffix = "-sync1"
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
         }
@@ -69,7 +75,7 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.8.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("org.bouncycastle:bcprov-jdk18on:1.79")
+    // 上游 v0.9.x 已不再使用 BouncyCastle（bcprov），随上游移除。
     // COUI 2.1.0（ColorOS 17 设计组件，Maven Central，group 为
     // io.github.suqi8.coui.kmp——注意是点不是横杠，coui-kmp 这个 group 不存在）。
     // 2.1.0 是唯一覆盖 phase9 反编译里全部 104 个 COUI import 的版本：

@@ -28,6 +28,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import io.github.suqi8.coui.kmp.basic.Chip
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +59,7 @@ import io.github.suqi8.coui.kmp.basic.EmptyState
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.TextButton
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.TopAppBarSearchBar
 import io.github.suqi8.coui.kmp.basic.rememberTopAppBarSearchState
 import io.github.suqi8.coui.kmp.basic.topAppBarSearchContent
@@ -82,9 +86,15 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, trendi
     BackHandler(enabled = LocalPageActive.current, onBack = close)
     val open: (DramaCard) -> Unit = { keyboard?.hide(); focus.clearFocus(); model.openDrama(it) }
     val list = rememberLazyListState()
+    val pickKeyword: (String) -> Unit = { keyboard?.hide(); focus.clearFocus(); model.pickSuggestion(it) }
     // 上游 b9bd7f9：联想词插入列表顶部会让 LazyColumn 保持原锚点、内容看起来下移；出现时回到顶部。
-    LaunchedEffect(state.suggestions.isNotEmpty(), state.searching) {
-        if (state.suggestions.isNotEmpty() && !state.searching) list.scrollToItem(0)
+    // 上游 #92：只在联想词“新出现”时回顶，记住显示状态，从详情返回时不覆盖已恢复的滚动位置。
+    val showSuggestions = state.suggestions.isNotEmpty() && !state.searching
+    var hadSuggestions by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(showSuggestions) {
+        val inserted = showSuggestions && !hadSuggestions
+        hadSuggestions = showSuggestions
+        if (inserted) list.scrollToItem(0)
     }
     // 搜索后的内容列表离开搜索时要保住滚动位置，所以状态提到外面。
     val contentList = rememberLazyListState()
@@ -125,6 +135,9 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, trendi
                     contentPadding = listPadding,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    if (state.searchHistory.isNotEmpty()) item(key = "search_history") {
+                        SearchHistorySection(state.searchHistory, pickKeyword, model::removeSearchHistory, model::clearSearchHistory)
+                    }
                     if (trending.isNotEmpty()) item { TrendingList(trending, open) }
                 }
             }
@@ -138,9 +151,7 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, trendi
                 ) {
                     if (state.suggestions.isNotEmpty() && !state.searching) {
                         item {
-                            SuggestionRows(state.suggestions, Modifier.fillMaxWidth()) {
-                                keyboard?.hide(); focus.clearFocus(); model.pickSuggestion(it)
-                            }
+                            SuggestionRows(state.suggestions, Modifier.fillMaxWidth(), pickKeyword)
                         }
                     }
                     if (state.searching || state.searchedQuery.isNotEmpty()) item { SearchStatus(state, model) }
@@ -252,11 +263,11 @@ internal fun DramaResult(card: DramaCard, index: Int, tag: String = "result_$ind
 internal const val DramaPosterRatio = 7f / 10f
 
 @Composable
-internal fun PosterImage(url: String, modifier: Modifier) {
+internal fun PosterImage(url: String, modifier: Modifier, contentScale: ContentScale = ContentScale.Fit) {
     if (url.isNotBlank()) {
         val context = LocalContext.current
         val request = remember(context, url) { ImageRequest.Builder(context).data(url).crossfade(AppMotion.ImageCrossfadeMillis).build() }
-        AsyncImage(model = request, contentDescription = null, modifier = modifier, contentScale = ContentScale.Fit)
+        AsyncImage(model = request, contentDescription = null, modifier = modifier, contentScale = contentScale)
     }
 }
 
@@ -264,12 +275,18 @@ internal val DramaPosterShape = SquircleShape(14.dp)
 
 /** One clip for the placeholder, artwork and any badges or progress drawn over it. */
 @Composable
-internal fun Cover(url: String, modifier: Modifier, overlay: @Composable BoxScope.() -> Unit = {}) {
+internal fun Cover(url: String, modifier: Modifier, contentScale: ContentScale = ContentScale.Fit,
+                   overlay: @Composable BoxScope.() -> Unit = {}) {
     Box(modifier.clip(DramaPosterShape).background(COUITheme.colorScheme.container4)) {
-        PosterLayers(url)
+        PosterLayers(url, contentScale)
         overlay()
     }
 }
+
+/** Upstream's call shape (url, title, modifier), kept for the pages merged from upstream as-is. */
+@Composable
+internal fun Cover(url: String, @Suppress("UNUSED_PARAMETER") title: String, modifier: Modifier,
+                   contentScale: ContentScale = ContentScale.Crop) = Cover(url, modifier, contentScale)
 
 /** Artwork inside a frame that already handles clipping and background. */
 @Composable
@@ -278,10 +295,38 @@ internal fun PosterArtwork(url: String, modifier: Modifier) {
 }
 
 @Composable
-private fun BoxScope.PosterLayers(url: String) {
+private fun BoxScope.PosterLayers(url: String, contentScale: ContentScale = ContentScale.Fit) {
     Icon(COUIIcons.Image, null, tint = COUITheme.colorScheme.labelSecondary.copy(alpha = .45f),
         modifier = Modifier.align(Alignment.Center).size(28.dp))
-    PosterImage(url, Modifier.matchParentSize())
+    PosterImage(url, Modifier.matchParentSize(), contentScale)
+}
+
+/** 最近搜索（上游 #92 搜索历史）：COUI Chip，点按重新搜索，关闭按钮删除单条；标题行右侧清空。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SearchHistorySection(
+    history: List<String>,
+    onPick: (String) -> Unit,
+    onRemove: (String) -> Unit,
+    onClear: () -> Unit,
+) {
+    val colors = COUITheme.colorScheme
+    Column(Modifier.fillMaxWidth().testTag("search_history"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("最近搜索", modifier = Modifier.weight(1f), color = colors.labelPrimary,
+                style = COUITheme.textStyles.headlineXS.copy(fontWeight = FontWeight.Bold))
+            TextButton("清空", onClick = onClear, modifier = Modifier.testTag("search_history_clear"),
+                minWidth = 0.dp, colors = ButtonDefaults.textButtonColorsBorderless(textColor = colors.labelSecondary),
+                materialBackdrop = false)
+        }
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            history.forEach { term ->
+                Chip(selected = false, onClick = { onPick(term) }, label = term,
+                    onClose = { onRemove(term) }, modifier = Modifier.testTag("search_history_$term"))
+            }
+        }
+    }
 }
 
 /** 失败提示：分组卡片，底色是 COUI 的 containerRed（提示红），文字是 primaryText。 */

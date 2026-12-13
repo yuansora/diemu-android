@@ -8,6 +8,7 @@ enum class UpdateSource(val label: String) {
     DIRECT("GitHub 直连"),
     PROXY_PRIMARY("加速线路 1"),
     PROXY_BACKUP("加速线路 2"),
+    PROXY_MONLOR("加速线路 3"),
 }
 
 data class UpdateRoute(val source: UpdateSource, val url: String)
@@ -17,17 +18,34 @@ object UpdateSources {
     private val proxyHosts = mapOf(
         UpdateSource.PROXY_PRIMARY to "gh-proxy.com",
         UpdateSource.PROXY_BACKUP to "ghfast.top",
+        UpdateSource.PROXY_MONLOR to "gh.monlor.com",
     )
+    private val proxyOrder = proxyHosts.keys.toList()
     private val assetHosts = setOf("release-assets.githubusercontent.com", "objects.githubusercontent.com")
 
     fun routes(canonicalUrl: String, source: UpdateSource): List<UpdateRoute> {
         canonicalUri(canonicalUrl)
-        val sources = if (source == UpdateSource.AUTO)
-            listOf(UpdateSource.DIRECT, UpdateSource.PROXY_PRIMARY, UpdateSource.PROXY_BACKUP) else listOf(source)
+        val sources = if (source == UpdateSource.AUTO) listOf(UpdateSource.DIRECT) + proxyOrder else listOf(source)
         return sources.map { choice ->
             UpdateRoute(choice, proxyHosts[choice]?.let { "https://$it/$canonicalUrl" } ?: canonicalUrl)
         }
     }
+
+    internal fun betaReleaseListRoutes(repository: String, source: UpdateSource): List<UpdateRoute> {
+        UpdateManifestCodec.validatedRepository(repository)
+        val url = "https://api.github.com/repos/$repository/releases?per_page=10"
+        val direct = UpdateRoute(UpdateSource.DIRECT, url)
+        val proxy = UpdateRoute(UpdateSource.PROXY_PRIMARY, "https://${proxyHosts.getValue(UpdateSource.PROXY_PRIMARY)}/$url")
+        return when (source) {
+            UpdateSource.DIRECT -> listOf(direct)
+            UpdateSource.PROXY_PRIMARY -> listOf(proxy)
+            // The other asset proxies don't serve api.github.com. Their asset routing still applies.
+            else -> listOf(direct, proxy)
+        }
+    }
+
+    internal fun nextProxy(source: UpdateSource): UpdateSource =
+        proxyOrder[(proxyOrder.indexOf(source) + 1) % proxyOrder.size]
 
     fun checkedTransportUri(raw: String): URI {
         val uri = secureUri(raw)

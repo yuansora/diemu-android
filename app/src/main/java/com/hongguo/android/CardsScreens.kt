@@ -206,7 +206,7 @@ private fun CardsHomeGrid(state: HongguoUiState, model: HongguoViewModel,
         if (state.home.loaded && !state.home.loading && items.isEmpty() && state.home.error == null)
             item(span = StaggeredGridItemSpan.FullLine) { EmptyPrompt("这一页暂时没有剧集", "可以刷新，或切换上方频道。") }
         if (rest.isNotEmpty()) item(span = StaggeredGridItemSpan.FullLine) {
-            Text("猜你想看", color = colors.labelPrimary, style = styles.headlineXS.copy(fontWeight = FontWeight.Bold),
+            Text(if (state.homeFeed == HomeFeed.LIVE_ACTION) "更多剧集" else "猜你想看", color = colors.labelPrimary, style = styles.headlineXS.copy(fontWeight = FontWeight.Bold),
                 modifier = Modifier.padding(start = 4.dp, top = 4.dp))
         }
         staggeredItemsIndexed(rest, key = { _, card -> card.id }) { index, card ->
@@ -214,7 +214,7 @@ private fun CardsHomeGrid(state: HongguoUiState, model: HongguoViewModel,
                 Modifier.animateItem()) { model.openDrama(card) }
         }
         state.home.error?.let { error -> item(span = StaggeredGridItemSpan.FullLine) {
-            FailurePanel(error, if (items.isNotEmpty() && state.home.hasMore) model::loadMoreHome else model::refreshHome, "cards_retry")
+            FailurePanel(error, if (items.isNotEmpty() && state.home.hasMore) model::loadMoreHome else model::retryHome, "cards_retry")
         } }
         if (state.home.hasMore && items.isNotEmpty() && state.home.error == null) item(span = StaggeredGridItemSpan.FullLine) {
             LoadAheadFooter("cards_load_more")
@@ -228,7 +228,10 @@ private fun CardsHomeGrid(state: HongguoUiState, model: HongguoViewModel,
 @Composable
 private fun CardsHomeChannels(state: HongguoUiState, model: HongguoViewModel) {
     // 推荐 is the default and sits last；COUI TabRow 自己处理滚动与下划线。
-    val feeds = listOf(HomeFeed.LATEST to "新剧", HomeFeed.COMIC to "漫剧", HomeFeed.GUESS to "推荐")
+    // 上游 #73 新增「真人剧」频道，顺序跟 HomeFeedOrder（沉浸首页同款）。
+    val feeds = HomeFeedOrder.map { feed ->
+        feed to when (feed) { HomeFeed.LATEST -> "新剧"; HomeFeed.LIVE_ACTION -> "真人剧"; HomeFeed.COMIC -> "漫剧"; else -> "推荐" }
+    }
     val tabHaptics = rememberAppHaptics()
     TabRow(
         tabs = feeds.map { it.second },
@@ -262,7 +265,7 @@ private fun CardsHomeRanking(state: HongguoUiState, ranked: List<DramaCard>, mod
     val colors = COUITheme.colorScheme
     val styles = COUITheme.textStyles
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(when (state.homeFeed) { HomeFeed.LATEST -> "新剧榜"; HomeFeed.COMIC -> "漫剧榜"; else -> "为你推荐" },
+        Text(when (state.homeFeed) { HomeFeed.LATEST -> "新剧榜"; HomeFeed.LIVE_ACTION -> "真人剧"; HomeFeed.COMIC -> "漫剧榜"; else -> "为你推荐" },
             color = colors.labelPrimary, style = styles.headlineS.copy(fontWeight = FontWeight.Bold))
         Card(modifier = Modifier.fillMaxWidth().testTag("cards_ranking")) {
             CardListGroup {
@@ -342,7 +345,10 @@ internal fun CardsDiscover(state: HongguoUiState, model: HongguoViewModel) {
         title = "发现",
         topBarStyle = CouiTopBarStyle.Section,
         wide = isWideWindow(),
-        actions = { RankEntryButton(model, "cards_discover_rank") },
+        actions = {
+            NewDramaCalendarEntryButton(model, "cards_discover_calendar")
+            RankEntryButton(model, "cards_discover_rank")
+        },
         topBarSearchState = searchState,
         topBarBottomContent = {
             TopAppBarSearchBar(

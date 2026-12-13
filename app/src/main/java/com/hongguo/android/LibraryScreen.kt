@@ -64,6 +64,9 @@ import io.github.suqi8.coui.kmp.icon.extended.Edit
 import io.github.suqi8.coui.kmp.icon.extended.Favorites
 import io.github.suqi8.coui.kmp.icon.extended.Ok
 import io.github.suqi8.coui.kmp.icon.extended.Play
+import io.github.suqi8.coui.kmp.icon.extended.Sort
+import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.cardListPositionOf
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.layout.DialogDefaults
@@ -107,6 +110,9 @@ internal fun CinemaChaseScreen(
     val canClear = if (history) activeEntries.isNotEmpty() else state.historyOwnerId == null && state.favorites.isNotEmpty()
 
     var managing by rememberSaveable(state.tab, state.historyOwnerId) { mutableStateOf(false) }
+    // 上游 1565f23：收藏 / 历史的标签顺序可调，排在首位的是进入片单时的默认页。
+    val order = state.libraryTabOrder
+    var showTabOrder by rememberSaveable { mutableStateOf(false) }
     var confirmClear by rememberSaveable(kind, state.historyOwnerId) { mutableStateOf(false) }
     val account by accountModel.state.collectAsStateWithLifecycle()
     val owner = accountModel.ownerKey
@@ -127,15 +133,18 @@ internal fun CinemaChaseScreen(
         topBarStyle = CouiTopBarStyle.Section,
         wide = isWideWindow(),
         actions = {
+            if (!managing) IconButton(onClick = { showTabOrder = true }, modifier = Modifier.testTag("library_tab_order")) {
+                Icon(COUIIcons.Sort, "调整标签顺序", tint = COUITheme.colorScheme.labelPrimary)
+            }
             if (canManage) LibraryManageButton(managing) { managing = !managing }
         },
         topBarBottomContent = {
             Column(Modifier.fillMaxWidth()) {
                 val tabHaptics = rememberAppHaptics()
                 TabRow(
-                    tabs = listOf("收藏", "历史"),
-                    selectedTabIndex = if (history) 1 else 0,
-                    onTabSelected = { tabHaptics(AppHaptic.Tap); model.selectTab(if (it == 0) AppTab.FAVORITES else AppTab.HISTORY) },
+                    tabs = order.tabs.map { if (it == AppTab.HISTORY) "历史" else "收藏" },
+                    selectedTabIndex = order.indexOf(if (history) AppTab.HISTORY else AppTab.FAVORITES),
+                    onTabSelected = { tabHaptics(AppHaptic.Tap); model.selectTab(order.tabAt(it)) },
                     modifier = Modifier.fillMaxWidth()
                         .padding(horizontal = 16.dp)
                         .padding(bottom = 4.dp)
@@ -319,6 +328,10 @@ internal fun CinemaChaseScreen(
         }
 
         if (confirmClear && canClear) LocalClearDialog(history, model) { confirmClear = false }
+        if (showTabOrder) LibraryTabOrderDialog(order, onDismiss = { showTabOrder = false }) { next ->
+            showTabOrder = false
+            if (next != order) model.setLibraryTabOrder(next)
+        }
     }
 }
 
@@ -647,5 +660,44 @@ internal fun LocalClearDialog(history: Boolean, model: HongguoViewModel, onDismi
             // DialogButtonBar 没有单按钮 testTag，确认按钮的 tag 落在按钮栏上。
             modifier = Modifier.testTag("confirm_clear_$kind"),
         )
+    }
+}
+
+/** 调整片单标签顺序（上游 LibraryTabOrderSheet 的 COUI 版）：对话框里一组可选行，选中即生效。 */
+@Composable
+private fun LibraryTabOrderDialog(current: LibraryTabOrder, onDismiss: () -> Unit, onSelect: (LibraryTabOrder) -> Unit) {
+    val blur = panelBlur(MaterialBlurDefaults::dialog)
+    val options = LibraryTabOrder.entries
+    OverlayDialog(
+        show = true,
+        title = "调整标签顺序",
+        modifier = Modifier.testTag("library_tab_order_dialog"),
+        backgroundModifier = blur?.backgroundModifier ?: Modifier,
+        backgroundColor = blur?.backgroundColor ?: DialogDefaults.backgroundColor(),
+        materialStroke = blur != null,
+        onDismissRequest = onDismiss,
+        customContent = {
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("排在首位的标签是进入片单时的默认页面。", modifier = Modifier.padding(horizontal = 8.dp),
+                    color = COUITheme.colorScheme.labelSecondary, style = COUITheme.textStyles.bodyS)
+                Card(Modifier.fillMaxWidth()) {
+                    options.forEachIndexed { index, option ->
+                        BasicComponent(
+                            title = option.tabs.joinToString("  ·  ") { if (it == AppTab.HISTORY) "历史" else "收藏" },
+                            summary = if (option == LibraryTabOrder.FAVORITES_FIRST) "默认打开收藏" else "默认打开历史",
+                            endActions = {
+                                if (option == current) Icon(COUIIcons.Ok, null, tint = COUITheme.colorScheme.primary)
+                            },
+                            cardListPosition = cardListPositionOf(index, options.size),
+                            selected = option == current,
+                            onClick = { onSelect(option) },
+                            modifier = Modifier.testTag("library_tab_order_${option.key}"),
+                        )
+                    }
+                }
+            }
+        },
+    ) {
+        DialogButtonBar(negative = DialogButtonBarAction(text = "取消", onClick = onDismiss), positive = null)
     }
 }

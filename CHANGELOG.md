@@ -1,5 +1,7 @@
 # 更新日志
 
+> 已同步上游 [OOIUa/hongguo-android](https://github.com/OOIUa/hongguo-android) 至 `da69d7b`（v0.9.3-beta.4 + #94 观看热力图）：逻辑与新功能取上游，界面保留本 fork 的 COUI。
+
 ## COUI 界面预览 1–7
 
 这七次预览基于 `v0.8.7-COUI`。下表用于识别安装包，正文汇总到预览 7 为止仍然保留的改动。预览使用独立包名 `com.hongguo.android.uipreview`，可以与正式版并存，应用数据独立。

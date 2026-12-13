@@ -83,7 +83,7 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, trendi
     val focus = LocalFocusManager.current
     val submit = { keyboard?.hide(); focus.clearFocus(); model.search() }
     val close = { keyboard?.hide(); focus.clearFocus(); model.closeSearch() }
-    BackHandler(enabled = LocalPageActive.current, onBack = close)
+    // COUI 第二十四轮：系统返回改由页面栈 NavDisplay 统一处理（预测性返回跟手），页内不再另挂 BackHandler。
     val open: (DramaCard) -> Unit = { keyboard?.hide(); focus.clearFocus(); model.openDrama(it) }
     val list = rememberLazyListState()
     val pickKeyword: (String) -> Unit = { keyboard?.hide(); focus.clearFocus(); model.pickSuggestion(it) }

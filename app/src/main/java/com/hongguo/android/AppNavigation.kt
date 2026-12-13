@@ -23,7 +23,7 @@ import io.github.suqi8.coui.kmp.icon.extended.Playlist
 import java.util.Locale
 
 @Composable
-internal fun AppNavigation(selected: AppTab, onSelect: (AppTab) -> Unit, modifier: Modifier = Modifier) {
+internal fun AppNavigation(selected: AppTab, onSelect: (AppTab) -> Unit, modifier: Modifier = Modifier, visible: Boolean = true) {
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     val active = when (selected) {
@@ -39,7 +39,8 @@ internal fun AppNavigation(selected: AppTab, onSelect: (AppTab) -> Unit, modifie
         navHaptics(AppHaptic.Tap)
         onSelect(tab)
     }
-    FloatingNavigationBar(modifier = modifier) {
+    // visible: the capsule's own COUI 17 show / hide springs (round 24, replaces the shell-side slide).
+    FloatingNavigationBar(modifier = modifier, visible = visible) {
         appNavTabs.forEach { item ->
             val isSelected = active == item.tab
             FloatingNavigationBarItem(

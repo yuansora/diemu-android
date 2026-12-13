@@ -1,5 +1,16 @@
 package com.hongguo.android
 
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.navigation3.ui.LocalNavAnimatedContentScope
+import androidx.navigation3.runtime.NavEntry
+import androidx.navigation3.runtime.rememberDecoratedNavEntries
+import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigation3.ui.NavDisplay
+import androidx.navigation3.ui.NavDisplayTransitionEffects
+import com.hongguo.android.ui.rememberMainPagerState
 import androidx.compose.foundation.isSystemInDarkTheme
 import android.content.res.Configuration
 import android.content.Intent
@@ -76,7 +87,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.hongguo.account.AccountSessionStatus
 import com.hongguo.account.AccountViewModel
 import com.hongguo.android.ui.AppMotion
-import com.hongguo.android.ui.couiPageSwitchDecor
 import com.hongguo.android.ui.coui.rememberPageBackdrop
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
 import com.hongguo.android.ui.coui.rememberMaterialBackdropProvider
@@ -191,26 +201,34 @@ class MainActivity : ComponentActivity() {
                         snackbar.showSnackbar(msg, duration = SnackbarDuration.Short)
                     }
                 }
-                BackHandler(enabled = showMain && !updateCoversPage && (state.playerOpen || state.selectedCard != null || state.tab != AppTab.HOME)) {
-                    when {
-                        state.playerOpen -> model.closePlayer()
-                        state.selectedCard != null -> model.closeDetail()
-                        state.tab == AppTab.SEARCH -> model.closeSearch()
-                        state.tab == AppTab.RANK -> model.closeRank()
-                        state.tab == AppTab.NEW_DRAMA_CALENDAR -> model.closeNewDramaCalendar()
-                        state.tab == AppTab.ACCOUNT -> model.closeAccount()
-                        state.tab == AppTab.SETTINGS -> model.closeSettings()
-                        state.tab == AppTab.THEME_STYLE -> model.closeThemeStyle()
-                        state.tab == AppTab.PLAYBACK_SETTINGS -> model.closePlaybackSettings()
-                        state.tab == AppTab.ACCOUNT_SETTINGS -> model.closeAccountSettings()
-                        state.tab == AppTab.STORAGE_SETTINGS -> model.closeStorageSettings()
-                        state.tab == AppTab.DOWNLOAD_SETTINGS -> model.closeDownloadSettings()
-                        state.tab == AppTab.DOWNLOADS -> model.closeDownloadManager()
-                        state.tab == AppTab.WATCH_STATS -> model.closeWatchStats()
-                        state.tab in setOf(AppTab.HISTORY, AppTab.FAVORITES) -> model.closeLibrary()
-                        state.tab in setOf(AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES) -> model.closeMyLibrary()
-                        else -> model.selectTab(AppTab.HOME)
-                    }
+                // One back mapping for the whole app. The page stack's NavDisplay calls it for every pushed page
+                // (sub-pages, details — with COUI's predictive-back preview); this handler covers the rest:
+                // the player and the main shell's top-level tabs (round 24).
+                fun handleAppBack() {
+                when {
+                    state.playerOpen -> model.closePlayer()
+                    state.selectedCard != null -> model.closeDetail()
+                    state.tab == AppTab.SEARCH -> model.closeSearch()
+                    state.tab == AppTab.RANK -> model.closeRank()
+                    state.tab == AppTab.NEW_DRAMA_CALENDAR -> model.closeNewDramaCalendar()
+                    state.tab == AppTab.ACCOUNT -> { accountModel.cancelLogin(); model.closeAccount() }
+                    state.tab == AppTab.SETTINGS -> model.closeSettings()
+                    state.tab == AppTab.THEME_STYLE -> model.closeThemeStyle()
+                    state.tab == AppTab.PLAYBACK_SETTINGS -> model.closePlaybackSettings()
+                    state.tab == AppTab.ACCOUNT_SETTINGS -> model.closeAccountSettings()
+                    state.tab == AppTab.STORAGE_SETTINGS -> model.closeStorageSettings()
+                    state.tab == AppTab.DOWNLOAD_SETTINGS -> model.closeDownloadSettings()
+                    state.tab == AppTab.DOWNLOADS -> model.closeDownloadManager()
+                    state.tab == AppTab.WATCH_STATS -> model.closeWatchStats()
+                    state.tab in setOf(AppTab.HISTORY, AppTab.FAVORITES) -> model.closeLibrary()
+                    state.tab in setOf(AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES) -> model.closeMyLibrary()
+                    else -> model.selectTab(AppTab.HOME)
+                }
+                }
+                val pageStackDeep = showDetailPage || model.subPageChain(state.tab).isNotEmpty()
+                BackHandler(enabled = showMain && !updateCoversPage && (state.playerOpen ||
+                    (!pageStackDeep && (state.selectedCard != null || state.tab != AppTab.HOME)))) {
+                    handleAppBack()
                 }
                 // This host outlives page/player transitions, and draws global dialogs above app navigation.
                 AppOverlayHost {
@@ -279,48 +297,52 @@ class MainActivity : ComponentActivity() {
                                 // Favorites and History share one page host (upstream), so switching them stays inside the library page.
                                 var lastLibraryTab by remember { mutableStateOf(state.libraryTabOrder.defaultTab) }
                                 SideEffect { if (state.tab == AppTab.FAVORITES || state.tab == AppTab.HISTORY) lastLibraryTab = state.tab }
-                                val screenKey = when {
-                                    showDetailPage -> "detail_${state.selectedCard!!.id}"
-                                    state.tab == AppTab.HISTORY -> "tab_${AppTab.FAVORITES.name}"
-                                    else -> "tab_${state.tab.name}"
+                                // COUI 第二十四轮：页面栈照搬 COUI 官方示例 app（example/shared/.../app/AppNavHost.kt:100–117）：
+                                // coui-navigation3-ui 的 NavDisplay，栈底是主壳（底栏 + 顶层 tab Pager，同 Route.Main → MainShell），
+                                // 上面依次是子页、详情页。转场一律用库默认（推入/返回 350ms COUI 曲线、被盖页移 30%、
+                                // 0.5 压暗、移动页屏幕圆角、转场中挡触摸、预测性返回跟手），红果不再自己拼。
+                                // 栈由 ViewModel 状态推出：子页链取自各页的来源（HongguoViewModel.subPageChain）。
+                                val navStack = remember(state.tab, showDetailPage, state.selectedCard?.id) {
+                                    buildList {
+                                        add(MainShellKey)
+                                        model.subPageChain(state.tab).forEach { add("tab_${it.name}") }
+                                        if (showDetailPage) add("detail_${state.selectedCard!!.id}")
+                                    }
                                 }
-                                // The floating bar's backdrop is ONE shell-level recording of the whole
-                                // page container (round 18), the COUI example shell's construction: its
-                                // MainBottomBar samples a single backdrop recorded around the pager, not
-                                // a per-page layer handed over on every switch. Round 17 kept sampling
-                                // the outgoing page's own layer until the entering page published — which
-                                // still (a) left the capsule sampling only the one sliding page, so the
-                                // part of the capsule past that page's moving edge showed the cleared
-                                // surface (the hard vertical seam in the capsule mid-switch), (b) kept a
-                                // disposed page's GraphicsLayer referenced, and (c) never got a publish
-                                // from pages that don't go through CouiPage / CouiScreenHost (the
-                                // immersive home), so the capsule froze on the previous tab's picture.
-                                // Recording the AnimatedContent container instead covers both pages of
-                                // every transition, never goes null while the shell lives, and the bar
-                                // sits outside the recording (no self-sampling). Recorded on every narrow
-                                // layout (not only while the bar shows) so the bar keeps its material
-                                // through its own exit/enter slide into a detail page and back. Each page's own layer
-                                // is drawn into it as a layer reference, so this costs no re-render of
-                                // page content.
-                                val navBackdrop = rememberPageBackdrop()
+                                val mainOnTop = navStack.size == 1
+                                val rootPage = mainPageOf(model.rootTab(state.tab))
+                                // 顶层 tab：示例 app MainShell 的 HorizontalPager + MainPagerState（app/MainShell.kt:85–160）。
+                                val mainPagerState = rememberMainPagerState(initialPage = rootPage, pageCount = MainTabs.size)
+                                LaunchedEffect(rootPage, mainOnTop) {
+                                    if (mainOnTop) mainPagerState.animateToPage(rootPage) else mainPagerState.snapToPage(rootPage)
+                                }
+                                // 示例 app：LaunchedEffect(currentPage) { syncPage() }（app/MainShell.kt:73–75）。
+                                LaunchedEffect(mainPagerState.pagerState.currentPage) { mainPagerState.syncPage() }
                                 val selectNavTab: (AppTab) -> Unit = { tab ->
                                     if (tab == AppTab.FAVORITES) model.openLibraryTab() else model.selectTab(tab)
                                 }
-                                Row(Modifier.fillMaxSize()) {
-                                // The rail used to pop in and out with the page state; it now slides from
-                                // the start edge on the shared spring, so the content column breathes
-                                // with it instead of jumping (twelfth round, AppMotion).
-                                val railSlideSign = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1 else -1
-                                AnimatedVisibility(
-                                    visible = wide && showNav,
-                                    enter = slideInHorizontally(AppMotion.offsetSpring()) { -railSlideSign * it } + fadeIn(AppMotion.fadeSpec()),
-                                    exit = slideOutHorizontally(AppMotion.offsetSpring()) { -railSlideSign * it } + fadeOut(AppMotion.fadeSpec()),
-                                ) {
-                                    HongguoTheme(layout, dark = dark || feedDark, applyToWindow = false) {
-                                        AppNavigationRail(state.tab, selectNavTab, layout)
-                                    }
+                                val currentSelectNavTab by rememberUpdatedState(selectNavTab)
+                                val currentRootPage by rememberUpdatedState(rootPage)
+                                val currentMainOnTop by rememberUpdatedState(mainOnTop)
+                                // 手指横滑翻到另一个 tab 并停稳后，把它同步回 ViewModel（示例 app 的 tab 只活在 Pager 里，
+                                // 红果的 tab 还驱动数据加载与返回逻辑，所以停稳时补一次 selectTab）。
+                                LaunchedEffect(mainPagerState) {
+                                    snapshotFlow { mainPagerState.pagerState.settledPage to mainPagerState.isNavigating }
+                                        .collect { (page, navigating) ->
+                                            if (!navigating && currentMainOnTop && page != currentRootPage) currentSelectNavTab(MainTabs[page])
+                                        }
                                 }
-                                Box(Modifier.weight(1f).fillMaxHeight()) {
+                                val selectMainTab: (AppTab) -> Unit = { tab ->
+                                    mainPagerState.animateToPage(mainPageOf(tab))
+                                    selectNavTab(tab)
+                                }
+                                // The floating bar's backdrop is ONE shell-level recording (round 18, 6df3b98) — now exactly
+                                // where the COUI example records it: around the main shell's pager (MainShell.kt:88/104),
+                                // with the bar a sibling outside the recording (no self-sampling).
+                                val navBackdrop = rememberPageBackdrop()
+                                val keyboard = LocalSoftwareKeyboardController.current
+                                val navBack: () -> Unit = { keyboard?.hide(); handleAppBack() }
+                                Box(Modifier.fillMaxSize()) {
                                 Scaffold(
                                     // The shared feed video sits underneath the whole shell; let it show through.
                                     containerColor = if (sharedFeedPicture) Color.Transparent else COUITheme.colorScheme.backgroundWithCard,
@@ -335,34 +357,23 @@ class MainActivity : ComponentActivity() {
                                     )
 
                                     Box(Modifier.fillMaxSize().padding(pagePadding).consumeWindowInsets(pagePadding).semantics { testTagsAsResourceId = true }) {
-                                    // 第二十三轮：宿主 Transition 提到外面，页面内的 COUI 压暗 / 圆角
-                                    // （couiPageSwitchDecor）要读这一次切换的起止页来判断各页角色。
-                                    val pageHost = updateTransition(screenKey, label = "page_transition")
-                                    pageHost.AnimatedContent(modifier = Modifier.fillMaxSize().clipToBounds()
-                                        .then(if (navBackdrop != null && !wide) Modifier.layerBackdrop(navBackdrop) else Modifier),
-                                        transitionSpec = { pageTransition(initialState, targetState, direction) }) { key ->
-                                    val pageActive = playerActive && transition.targetState == EnterExitState.Visible
+                                    // One page of the app, by key: "tab_<AppTab>" or "detail_<id>".
+                                    val pageBody: @Composable (String) -> Unit = { key ->
                                     val keyTab = if (key.startsWith("detail_")) null else AppTab.valueOf(key.removePrefix("tab_"))
-                                    // Keep the leaving page's inset until its transition finishes.
-                                    val pageHasFloatingNav = !wide && keyTab?.showsAppNavigation() == true
-                                    CompositionLocalProvider(
-                                        LocalPageActive provides (pageActive && !updateCoversPage),
-                                        LocalNavClearance provides if (pageHasFloatingNav && !feedCommentsOpen) navClearance else 0.dp,
-                                    ) {
-                                    pageStates.SaveableStateProvider(key) {
+                                    val pageHasFloatingNav = !wide && keyTab?.isTopLevelTab() == true
                                     // COUI scaffolds own their insets. Full-bleed pages reserve only the bottom controls area here.
                                     val fullBleed = keyTab == null || keyTab == AppTab.ACCOUNT ||
                                         (layout == AppThemeStyle.IMMERSIVE && keyTab == AppTab.HOME)
-                                    Box(Modifier.fillMaxSize().then(couiPageSwitchDecor(key, pageHost, ::pageDepth)).then(if (fullBleed && !pageHasFloatingNav) {
+                                    Box(Modifier.fillMaxSize().then(if (fullBleed && !pageHasFloatingNav) {
                                         Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Bottom))
                                     } else Modifier)) {
                                     val immersiveHomeKey = layout == AppThemeStyle.IMMERSIVE && keyTab == AppTab.HOME
                                     Column(Modifier.fillMaxSize().background(
                                         if (immersiveHomeKey && sharedFeedPicture) Color.Transparent else COUITheme.colorScheme.backgroundWithCard)) {
-                                        // AnimatedContent can keep several outgoing details alive at once.
+                                        // NavDisplay keeps an outgoing detail composed until its pop finishes.
                                         val detailState = if (keyTab == null) {
                                             val snapshot = remember(key) { DetailSnapshot() }
-                                            val current = state.takeIf { key == screenKey && showDetailPage }
+                                            val current = state.takeIf { key == navStack.last() && showDetailPage }
                                             if (current != null) SideEffect { snapshot.state = current }
                                             current ?: snapshot.state
                                         } else null
@@ -418,6 +429,7 @@ class MainActivity : ComponentActivity() {
                                                 accountSignedIn = signedIn,
                                                 onOpenAccountSection = model::openAccountSection)
                                             AppTab.ACCOUNT -> AccountScreen(accountModel, onBack = model::closeAccount, accountPageVisit = state.accountPageVisit,
+                                                handleSystemBack = false,
                                                 onOpenHistory = model::openPlayHistory,
                                                 onOpenLibrary = model::openLibrary,
                                                 onRemoveFavorite = model::removeFavorite,
@@ -457,39 +469,70 @@ class MainActivity : ComponentActivity() {
                                         }
                                         }
                                     }
-                                    // A leaving page still shows for a moment; block its outgoing overlay from taking taps.
-                                    if (!pageActive) Box(Modifier.matchParentSize().pointerInput(Unit) {
-                                        awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
-                                    })
                                     }
                                     }
-                                    }
-                                    }
-                                    // The floating bar used to vanish the instant a page started sliding
-                                    // (audit: "the page is still sliding, the bar is already gone"). It now
-                                    // sinks/rises over its own height on the shared spring + fade, in step
-                                    // with the page transition it accompanies (twelfth round, AppMotion).
-                                    // Fully qualified: this call sits deep inside the wide-layout Row's lambda,
-                                    // so the plain name resolves to the RowScope overload whose implicit
-                                    // receiver is out of scope here; the top-level function is the one meant.
-                                    androidx.compose.animation.AnimatedVisibility(
-                                        visible = floatingNav,
-                                        modifier = Modifier.align(Alignment.BottomCenter),
-                                        enter = slideInVertically(AppMotion.offsetSpring()) { it } + fadeIn(AppMotion.fadeSpec()),
-                                        exit = slideOutVertically(AppMotion.offsetSpring()) { it } + fadeOut(AppMotion.fadeSpec()),
-                                    ) {
-                                        HongguoTheme(layout, dark = dark || feedDark, applyToWindow = false) {
-                                            val material = rememberMaterialBackdropProvider(navBackdrop.takeIf { playerActive })
-                                            CompositionLocalProvider(LocalMaterialBackdrop provides material) {
-                                                AppNavigation(state.tab, selectNavTab,
-                                                    Modifier.onSizeChanged {
-                                                        capsuleHeight = with(density) { it.height.toDp() }
-                                                    })
+                                    val mainShell: @Composable (Boolean) -> Unit = { entryActive ->
+                                        Row(Modifier.fillMaxSize()) {
+                                            // Wide screens: the example's WideShell — NavigationRail beside the same pager (MainShell.kt:122–140).
+                                            if (wide) HongguoTheme(layout, dark = dark || feedDark, applyToWindow = false) {
+                                                AppNavigationRail(MainTabs[mainPagerState.selectedPage], selectMainTab, layout)
+                                            }
+                                            Box(Modifier.weight(1f).fillMaxHeight()) {
+                                                Box(Modifier.fillMaxSize().then(if (navBackdrop != null && !wide) Modifier.layerBackdrop(navBackdrop) else Modifier)) {
+                                                    HorizontalPager(
+                                                        state = mainPagerState.pagerState,
+                                                        modifier = Modifier.fillMaxSize(),
+                                                        verticalAlignment = Alignment.Top,
+                                                        // Example MainPager (MainShell.kt:149–154): keep the neighbours composed for a smooth swipe.
+                                                        beyondViewportPageCount = 1,
+                                                    ) { page ->
+                                                        val key = "tab_${MainTabs[page].name}"
+                                                        CompositionLocalProvider(
+                                                            LocalPageActive provides (entryActive && page == rootPage && playerActive && !updateCoversPage),
+                                                            LocalNavClearance provides if (!wide && !feedCommentsOpen) navClearance else 0.dp,
+                                                        ) {
+                                                            pageStates.SaveableStateProvider(key) { pageBody(key) }
+                                                        }
+                                                    }
+                                                }
+                                                // Example CompactShell: the floating bar sits over the pager and samples its recording
+                                                // (MainShell.kt:91–100, MainBottomBar.kt). Hiding it for the feed's comments uses the
+                                                // bar's own COUI 17 show / hide springs (FloatingNavigationBar `visible`).
+                                                if (!wide) Box(Modifier.align(Alignment.BottomCenter)) {
+                                                    HongguoTheme(layout, dark = dark || feedDark, applyToWindow = false) {
+                                                        val material = rememberMaterialBackdropProvider(navBackdrop.takeIf { playerActive })
+                                                        CompositionLocalProvider(LocalMaterialBackdrop provides material) {
+                                                            AppNavigation(MainTabs[mainPagerState.selectedPage], selectMainTab,
+                                                                Modifier.onSizeChanged {
+                                                                    capsuleHeight = with(density) { it.height.toDp() }
+                                                                }, visible = !feedCommentsOpen)
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
+                                    val navPage: @Composable (String) -> Unit = { key ->
+                                        // False while this entry is animating out, so its back handlers and taps stand down.
+                                        val entryActive = LocalNavAnimatedContentScope.current.transition.targetState == EnterExitState.Visible
+                                        if (key == MainShellKey) mainShell(entryActive)
+                                        else CompositionLocalProvider(
+                                            LocalPageActive provides (entryActive && playerActive && !updateCoversPage),
+                                            LocalNavClearance provides 0.dp,
+                                        ) { pageBody(key) }
                                     }
-                                }
+                                    val currentNavPage by rememberUpdatedState(navPage)
+                                    val navEntries = rememberDecoratedNavEntries(
+                                        backStack = navStack,
+                                        entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
+                                        entryProvider = { key -> NavEntry(key) { currentNavPage(key) } },
+                                    )
+                                    NavDisplay(
+                                        entries = navEntries,
+                                        onBack = navBack,
+                                        transitionEffects = NavDisplayTransitionEffects(),
+                                    )
+                                    }
                                 }
                                 }
                             }
@@ -519,6 +562,9 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 // False as soon as the player starts closing, not when the exit animation ends.
                                 val playerOpenActive = transition.targetState == EnterExitState.Visible
+                                // Registered after the page stack's NavDisplay, so Back on the player closes the player
+                                // instead of driving the (covered) page stack's predictive back underneath it.
+                                BackHandler(enabled = playerOpenActive && state.playerOpen) { model.closePlayer() }
                                 HongguoTheme(layout, dark = true, applyToWindow = false) {
                                     EpisodePlayerScreen(state, model, accountModel, active = playerOpenActive,
                                         onCommentsLogin = openCommentLogin, snackbarHostState = playerSnackbar)
@@ -612,71 +658,17 @@ private fun AppTab.showsAppNavigation(): Boolean = when (this) {
     else -> false
 }
 
-/** 页面层级：0 顶层 tab，1 一级页，2 二级页，3 详情页。决定切换是推入、返回还是 tab 互换。 */
-internal fun pageDepth(key: String): Int = when {
-    key.startsWith("detail_") -> 3
-    key == "tab_${AppTab.THEME_STYLE.name}" || key == "tab_${AppTab.PLAYBACK_SETTINGS.name}" ||
-        key == "tab_${AppTab.ACCOUNT_SETTINGS.name}" || key == "tab_${AppTab.STORAGE_SETTINGS.name}" ||
-        key == "tab_${AppTab.ACCOUNT.name}" || key == "tab_${AppTab.DOWNLOAD_SETTINGS.name}" -> 2
-    key == "tab_${AppTab.SEARCH.name}" || key == "tab_${AppTab.RANK.name}" ||
-        key == "tab_${AppTab.SETTINGS.name}" || key == "tab_${AppTab.NEW_DRAMA_CALENDAR.name}" ||
-        key == "tab_${AppTab.DOWNLOADS.name}" || key == "tab_${AppTab.WATCH_STATS.name}" ||
-        key == "tab_${AppTab.PLAY_HISTORY.name}" || key == "tab_${AppTab.LOCAL_FAVORITES.name}" -> 1
-    else -> 0
-}
+/** COUI 第二十四轮：页面栈栈底（主壳）的 key，同示例 app 的 Route.Main。 */
+internal const val MainShellKey = "main"
 
-/**
- * The one page-transition language of the app: COUI's own page switch, adopted
- * wholesale in round 16 (the self-invented compositions of rounds 12–15 — fade
- * cross-dissolves, then 1/6-travel spring slides with a 0.98 scale settle and a
- * 90ms quick-fade — were rejected on device as double-exposure disasters).
- *
- * The reference is the COUI library itself: `NavTransitions.COUIDefault` in
- * coui-nav, whose geometry and timing are transcribed from `Animation.COUI.
- * Activity` (`coui_open_slide_*` / `coui_close_slide_*`), and the official
- * example app, which switches pages with exactly that preset (AppNavHost's
- * NavDisplay) and top-level tabs with a HorizontalPager (MainShell). Mapped
- * onto this AnimatedContent host:
- * - Push: the entering page slides the FULL width in from the trailing edge on
- *   [AppMotion.pageSpec] (350ms, the COUI curve); the covered page shifts
- *   [AppMotion.CoveredShiftFraction] (30%) toward the leading edge. Neither
- *   page ever changes alpha; the covered page is darkened by COUI's black
- *   scrim (round 23, drawn per page by couiPageSwitchDecor).
- * - Pop: the exact mirror — the revealed page returns from the 30% shift
- *   underneath (zIndex -1) while the leaving page slides the full width out.
- * - Tab switch (round 23): an instant swap, as COUI's bottom navigation does
- *   (COUINavigationView_NoAnimation); the old full-width pager slide read as
- *   heavy on device.
- * - Round 23 also adds COUI's covered-page dim (0.5 black scrim) and the moving
- *   page's screen-corner clip inside each page (ui/PageSwitchDecor.kt).
- * Depth only decides which of the three shapes applies, never private numbers.
- */
-internal fun pageTransition(from: String, to: String, direction: LayoutDirection): ContentTransform {
-    val depthChange = pageDepth(to) - pageDepth(from)
-    val end = if (direction == LayoutDirection.Ltr) 1 else -1
-    val spec = AppMotion.pageSpec()
-    return when {
-        // Push (COUI coui_open_slide_*): full-width opaque slide-in; the covered
-        // page only parallax-shifts 30% underneath, equally opaque.
-        depthChange > 0 -> slideInHorizontally(spec) { end * it }
-            .togetherWith(slideOutHorizontally(spec) { -end * (it * AppMotion.CoveredShiftFraction).roundToInt() })
-        // Pop (COUI coui_close_slide_*), the exact mirror: the revealed page
-        // slides back from the 30% covered shift underneath (zIndex -1) while
-        // the leaving page slides the full width out over it.
-        depthChange < 0 -> slideInHorizontally(spec) { -end * (it * AppMotion.CoveredShiftFraction).roundToInt() }
-            .togetherWith(slideOutHorizontally(spec) { end * it })
-            .apply { targetContentZIndex = -1f }
-        // Tab switch: the COUI example shell's pager geometry — adjacent pages,
-        // one full-width slide in the tab-order direction, both pages opaque
-        // from the first frame to the last, no scale settle, no fade.
-        // 第二十三轮：点底栏切顶层页改为瞬切，不再整幅宽横滑。依据：COUI 底部导航
-        // （COUINavigationView）的 tab 型用 COUINavigationView_NoAnimation（motionDurationLong1 =
-        // durationLong = 0，coui-src docs/coui-source-verification.md:57，时钟 App 实证），
-        // FloatingNavigationBarItem 选中态也是瞬时切换（docs/components/floatingnavigationbar.md:48）；
-        // ColorOS 系统 App 点底栏是 Fragment 直接替换。example 的 Pager 横滑（MainPagerState.kt:43–68）
-        // 是演示用的滑动翻页，真机上用户嫌重。只有一份内容在场，不会叠影；底栏背景在壳层录制，不受影响。
-        else -> ContentTransform(EnterTransition.None, ExitTransition.None, sizeTransform = null)
-    }
+/** 主壳 Pager 的页序 = 底栏 / 侧栏顺序：首页、发现、片单（收藏 / 历史共用一页）、我的。 */
+internal val MainTabs = listOf(AppTab.HOME, AppTab.CATEGORY, AppTab.FAVORITES, AppTab.MINE)
+
+internal fun mainPageOf(tab: AppTab): Int = when (tab) {
+    AppTab.CATEGORY -> 1
+    AppTab.FAVORITES, AppTab.HISTORY -> 2
+    AppTab.MINE -> 3
+    else -> 0
 }
 
 /** False while a page is animating out, so its back handlers and taps stand down. */

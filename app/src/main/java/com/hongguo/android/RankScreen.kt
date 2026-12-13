@@ -85,7 +85,7 @@ internal fun NewDramaCalendarEntryButton(model: HongguoViewModel, tag: String) {
  */
 @Composable
 internal fun RankScreen(state: HongguoUiState, model: HongguoViewModel) {
-    BackHandler(enabled = LocalPageActive.current, onBack = model::closeRank)
+    // COUI 第二十四轮：系统返回改由页面栈 NavDisplay 统一处理（预测性返回跟手），页内不再另挂 BackHandler。
     val tabHaptics = rememberAppHaptics()
     val listState = key(state.actorRankSelected, state.rankBoard, state.actorRankBoard) { rememberLazyListState() }
     val boards = RankBoard.entries

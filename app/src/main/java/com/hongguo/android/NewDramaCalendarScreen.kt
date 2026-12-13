@@ -112,7 +112,7 @@ internal fun NewDramaCalendarScreen(
     model: HongguoViewModel,
     accountModel: AccountViewModel,
 ) {
-    BackHandler(enabled = LocalPageActive.current, onBack = model::closeNewDramaCalendar)
+    // COUI 第二十四轮：系统返回改由页面栈 NavDisplay 统一处理（预测性返回跟手），页内不再另挂 BackHandler。
     var tab by rememberSaveable { mutableStateOf(CalendarTab.TODAY) }
     var latestGenre by rememberSaveable { mutableStateOf("short_play") }
     var recentGenre by rememberSaveable { mutableStateOf("short_play") }

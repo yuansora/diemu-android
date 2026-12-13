@@ -82,6 +82,12 @@ enum class AppTab {
     NEW_DRAMA_CALENDAR, DOWNLOADS, DOWNLOAD_SETTINGS, WATCH_STATS,
 }
 
+/** 底栏 / 侧栏上的顶层 tab（片单含收藏与历史两个子页）。 */
+fun AppTab.isTopLevelTab(): Boolean = when (this) {
+    AppTab.HOME, AppTab.CATEGORY, AppTab.FAVORITES, AppTab.HISTORY, AppTab.MINE -> true
+    else -> false
+}
+
 data class FeedState(
     val items: List<DramaCard> = emptyList(),
     val loading: Boolean = false,
@@ -320,6 +326,47 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     private var storageSettingsOrigin = AppTab.SETTINGS
     private var downloadsOrigin = AppTab.MINE
     private var downloadSettingsOrigin = AppTab.SETTINGS
+
+    /**
+     * COUI 第二十四轮：把“当前页 → 它的来源页 → … → 顶层 tab”这条返回链交给界面，界面据此拼出
+     * coui-navigation3-ui NavDisplay 的返回栈（与 COUI 示例 app 的 `Route.Main + 子页` 同构）。
+     * 每个子页的上一层就是它的 close*() 要回去的那一页，所以 NavDisplay 预测性返回时露出的页面
+     * 与松手后真正回到的页面一致。返回的列表不含顶层 tab，从靠近顶层的一页排到当前页。
+     */
+    fun subPageChain(tab: AppTab): List<AppTab> {
+        val chain = ArrayList<AppTab>()
+        var current = tab
+        while (!current.isTopLevelTab() && current !in chain && chain.size < 8) {
+            chain.add(0, current)
+            current = originOf(current) ?: break
+        }
+        return chain
+    }
+
+    /** 当前页沿返回链落到的顶层 tab（首页 / 发现 / 片单 / 我的），即它下面那层主壳显示的 tab。 */
+    fun rootTab(tab: AppTab): AppTab {
+        var current = tab
+        val seen = HashSet<AppTab>()
+        while (!current.isTopLevelTab() && seen.add(current)) current = originOf(current) ?: return AppTab.HOME
+        return if (current.isTopLevelTab()) current else AppTab.HOME
+    }
+
+    private fun originOf(tab: AppTab): AppTab? = when (tab) {
+        AppTab.SEARCH -> searchOrigin
+        AppTab.RANK -> rankOrigin
+        AppTab.NEW_DRAMA_CALENDAR -> calendarOrigin
+        AppTab.ACCOUNT -> accountOrigin
+        AppTab.SETTINGS -> settingsOrigin
+        AppTab.THEME_STYLE -> themeOrigin
+        AppTab.PLAYBACK_SETTINGS -> playbackSettingsOrigin
+        AppTab.ACCOUNT_SETTINGS -> accountSettingsOrigin
+        AppTab.STORAGE_SETTINGS -> storageSettingsOrigin
+        AppTab.DOWNLOADS -> downloadsOrigin
+        AppTab.DOWNLOAD_SETTINGS -> downloadSettingsOrigin
+        AppTab.WATCH_STATS -> AppTab.MINE
+        AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES -> myLibraryOrigin
+        else -> null
+    }
 
     fun closeSearch() = navigate(searchOrigin, rememberOrigin = false)
     fun closeRank() = navigate(rankOrigin, rememberOrigin = false)

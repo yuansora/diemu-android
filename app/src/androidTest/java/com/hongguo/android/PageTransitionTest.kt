@@ -1,6 +1,10 @@
 package com.hongguo.android
 
-import androidx.compose.animation.AnimatedContent
+import androidx.navigation3.runtime.NavEntry
+import androidx.navigation3.runtime.rememberDecoratedNavEntries
+import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigation3.ui.NavDisplay
+import androidx.navigation3.ui.NavDisplayTransitionEffects
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,13 +46,22 @@ class PageTransitionTest {
         val page = mutableStateOf(mine)
         compose.setContent {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                AnimatedContent(
-                    targetState = page.value,
-                    modifier = Modifier.size(240.dp, 120.dp).clipToBounds()
-                        .background(Color.White).testTag("transition_viewport"),
-                    transitionSpec = { pageTransition(initialState, targetState, androidx.compose.ui.unit.LayoutDirection.Ltr) },
-                ) { current ->
-                    Box(Modifier.fillMaxSize().background(if (current == mine) Color.Red else Color.Blue))
+                // Round 24: the app's page stack is COUI's NavDisplay with its default transitions. The scrim and
+                // the corner clip are switched off here so the slide geometry itself can be read pixel by pixel.
+                val stack = if (page.value == mine) listOf(mine) else listOf(mine, target)
+                val entries = rememberDecoratedNavEntries(
+                    backStack = stack,
+                    entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
+                    entryProvider = { key ->
+                        NavEntry(key) { Box(Modifier.fillMaxSize().background(if (key == mine) Color.Red else Color.Blue)) }
+                    },
+                )
+                Box(Modifier.size(240.dp, 120.dp).clipToBounds().background(Color.White).testTag("transition_viewport")) {
+                    NavDisplay(
+                        entries = entries,
+                        onBack = {},
+                        transitionEffects = NavDisplayTransitionEffects(enableCornerClip = false, dimAmount = 0f),
+                    )
                 }
             }
         }

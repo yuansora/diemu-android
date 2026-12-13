@@ -131,6 +131,8 @@ internal fun AccountScreen(
     latestHistory: LibraryEntry? = null,
     historyCount: Int = 0,
     startup: Boolean = false,
+    /** 作为页面栈里的一页时为 false：系统返回交给 NavDisplay（第二十四轮）；启动登录与评论登录弹窗仍自己接。 */
+    handleSystemBack: Boolean = true,
 ) {
     val state by accountModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -148,7 +150,7 @@ internal fun AccountScreen(
     LaunchedEffect(ownerKey, sessionStatus) {
         if (ownerKey != null && sessionStatus == AccountSessionStatus.LOGGED_IN && !state.busy) accountModel.refresh()
     }
-    BackHandler(enabled = LocalPageActive.current) { accountModel.cancelLogin(); onBack() }
+    BackHandler(enabled = handleSystemBack && LocalPageActive.current) { accountModel.cancelLogin(); onBack() }
     DisposableEffect(accountModel) { onDispose { accountModel.cancelLogin() } }
     LaunchedEffect(state.message, state.sessionStatus, state.localClearFailed) {
         if (state.localClearFailed) {

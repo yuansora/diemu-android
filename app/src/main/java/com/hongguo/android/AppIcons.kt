@@ -9,16 +9,20 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
+import kotlin.math.hypot
 
 /**
  * COUI 第二十二轮起只剩 COUI 2.1.0 图标集里找不到对应的几枚自绘图标（24×24 视框、圆头圆角描边）：
- * 画中画（「更多」面板小窗播放）、Wi‑Fi（离线下载「仅 Wi‑Fi」）。
- * 其余图标全部改用 COUIIcons；新增图标先查 COUIIcons，确实没有再加到这里。
+ * 画中画（「更多」面板小窗播放）、Wi‑Fi（离线下载「仅 Wi‑Fi」）；另保留 TV 端侧栏用的五枚
+ * （首页 / 发现 / 搜索 / 片单 / 我的），TV UI 按 README 保留上游交互，不改。
+ * 手机端其余图标全部改用 COUIIcons；新增图标先查 COUIIcons，确实没有再加到这里。
  */
 internal object AppIcons {
     private const val VIEWPORT = 24f
     private const val STROKE = 1.72f
     private val InkBrush = SolidColor(Color.Black)
+
+    // ==================== 手机端：COUI 没有对应的 ====================
 
     val PictureInPicture: ImageVector by lazy {
         icon("PictureInPicture") {
@@ -38,6 +42,87 @@ internal object AppIcons {
                 arcTo(3.2f, 3.2f, 0f, false, true, 14.2f, 16.3f)
             }
             fillPath { circle(12f, 19.1f, 1.35f) }
+        }
+    }
+
+    // ==================== TV 端（按 README 保留上游交互，TvActivity 侧栏仍用这五枚） ====================
+
+    val Home: ImageVector by lazy {
+        icon("Home") {
+            strokePath {
+                roundedPolygon(
+                    listOf(
+                        12f to 3.3f,
+                        20.2f to 9.8f,
+                        20.2f to 19.8f,
+                        3.8f to 19.8f,
+                        3.8f to 9.8f,
+                    ),
+                    cornerRadius = { i -> if (i == 0) 2.2f else if (i == 1 || i == 4) 1.8f else 2.5f },
+                )
+            }
+            strokePath {
+                moveTo(9.4f, 19.8f)
+                lineTo(9.4f, 15.2f)
+                arcTo(2.6f, 2.6f, 0f, false, true, 14.6f, 15.2f)
+                lineTo(14.6f, 19.8f)
+            }
+        }
+    }
+
+    val Explore: ImageVector by lazy {
+        icon("Explore") {
+            strokePath { circle(12f, 12f, 8.9f) }
+            strokePath {
+                roundedPolygon(
+                    listOf(15.6f to 8.4f, 13.7f to 13.7f, 8.4f to 15.6f, 10.3f to 10.3f),
+                    cornerRadius = { 0.75f },
+                )
+            }
+        }
+    }
+
+    val Search: ImageVector by lazy {
+        icon("Search") {
+            strokePath(width = 1.85f) {
+                circle(10.8f, 10.8f, 6.6f)
+                moveTo(15.7f, 15.7f)
+                lineTo(20.0f, 20.0f)
+            }
+        }
+    }
+
+    val Bookmarks: ImageVector by lazy {
+        icon("Bookmarks") {
+            strokePath {
+                moveTo(5.2f, 8.2f)
+                arcTo(2.5f, 2.5f, 0f, false, true, 7.7f, 5.7f)
+                lineTo(13.3f, 5.7f)
+                arcTo(2.5f, 2.5f, 0f, false, true, 15.8f, 8.2f)
+                lineTo(15.8f, 19.6f)
+                quadTo(15.8f, 20.5f, 15.0f, 20.0f)
+                lineTo(11.0f, 17.4f)
+                quadTo(10.5f, 17.1f, 10.0f, 17.4f)
+                lineTo(6.0f, 20.0f)
+                quadTo(5.2f, 20.5f, 5.2f, 19.6f)
+                close()
+
+                moveTo(8.8f, 3.4f)
+                lineTo(16.2f, 3.4f)
+                arcTo(2.5f, 2.5f, 0f, false, true, 18.7f, 5.9f)
+                lineTo(18.7f, 16.8f)
+            }
+        }
+    }
+
+    val Person: ImageVector by lazy {
+        icon("Person") {
+            strokePath {
+                circle(12f, 7.8f, 3.7f)
+                moveTo(4.7f, 19.6f)
+                curveTo(4.7f, 15.8f, 7.9f, 13.8f, 12f, 13.8f)
+                curveTo(16.1f, 13.8f, 19.3f, 15.8f, 19.3f, 19.6f)
+            }
         }
     }
 
@@ -87,6 +172,25 @@ internal object AppIcons {
         moveTo(cx + r, cy)
         arcTo(r, r, 0f, false, true, cx - r, cy)
         arcTo(r, r, 0f, false, true, cx + r, cy)
+        close()
+    }
+
+    private fun PathBuilder.roundedPolygon(points: List<Pair<Float, Float>>, cornerRadius: (Int) -> Float) {
+        val n = points.size
+        for (i in 0 until n) {
+            val prev = points[(i + n - 1) % n]
+            val curr = points[i]
+            val next = points[(i + 1) % n]
+            val dPrev = hypot(prev.first - curr.first, prev.second - curr.second)
+            val dNext = hypot(next.first - curr.first, next.second - curr.second)
+            val r = cornerRadius(i).coerceAtMost(minOf(dPrev, dNext) * 0.46f)
+            val sx = curr.first + (prev.first - curr.first) / dPrev * r
+            val sy = curr.second + (prev.second - curr.second) / dPrev * r
+            val ex = curr.first + (next.first - curr.first) / dNext * r
+            val ey = curr.second + (next.second - curr.second) / dNext * r
+            if (i == 0) moveTo(sx, sy) else lineTo(sx, sy)
+            quadTo(curr.first, curr.second, ex, ey)
+        }
         close()
     }
 }

@@ -7,7 +7,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.CubicBezierEasing
+import io.github.suqi8.coui.kmp.anim.COUIEaseEasing
+import io.github.suqi8.coui.kmp.anim.COUIMoveEaseEasing
+import io.github.suqi8.coui.kmp.anim.COUIOutEaseEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
@@ -430,7 +433,7 @@ private fun UpdatePageContent(
     BackHandler(enabled = active) { handleBack() }
     val barTint by animateColorAsState(
         if (expanded) Color.White else colors.labelPrimary,
-        tween(420), label = "update bar tint",
+        tween(420, easing = COUIEaseEasing), label = "update bar tint",
     )
     // The chrome is the COUI example app's architecture, not a hand-rolled toolbar:
     // a real TopAppBar in the Scaffold's topBar slot — since round 15 the
@@ -575,15 +578,15 @@ private fun UpdatePageContent(
                     UpdateHeroCard(state, target, phase, expansion, heroHeight, heroInset, heroRadius, heroShift, artworkDrift, model::checkForUpdates, model::downloadUpdate)
                     AnimatedVisibility(
                         visible = phase <= 1,
-                        enter = fadeIn(tween(200)),
-                        exit = fadeOut(tween(260)),
+                        enter = fadeIn(tween(200, easing = COUIEaseEasing)),
+                        exit = fadeOut(tween(260, easing = COUIEaseEasing)),
                     ) {
                         UpdateStateOneDetails(state, target, phase, readOnlyRelease, model)
                     }
                     AnimatedVisibility(
                         visible = phase >= 3 && displayedRelease != null,
-                        enter = slideInVertically(AppMotion.offsetSpring()) { it / 3 } + fadeIn(tween(320)),
-                        exit = slideOutVertically(AppMotion.offsetSpring()) { it / 3 } + fadeOut(tween(160)),
+                        enter = slideInVertically(AppMotion.offsetSpring()) { it / 3 } + fadeIn(tween(320, easing = COUIEaseEasing)),
+                        exit = slideOutVertically(AppMotion.offsetSpring()) { it / 3 } + fadeOut(tween(160, easing = COUIEaseEasing)),
                     ) {
                         Box(Modifier.offset(y = (-16).dp)) {
                             UpdateInfoPanel(state, displayedRelease, sections, model, artwork, blurHeightLimit)
@@ -601,8 +604,8 @@ private fun UpdatePageContent(
                     // leftover sheet, no blank rounded block.
                     AnimatedVisibility(
                         visible = phase == 0,
-                        enter = fadeIn(tween(200)),
-                        exit = fadeOut(tween(260)),
+                        enter = fadeIn(tween(200, easing = COUIEaseEasing)),
+                        exit = fadeOut(tween(260, easing = COUIEaseEasing)),
                     ) {
                         Box(
                             Modifier.fillMaxWidth().padding(top = 26.dp),
@@ -617,8 +620,8 @@ private fun UpdatePageContent(
             AnimatedVisibility(
                 visible = showFooter,
                 modifier = Modifier.align(Alignment.BottomCenter),
-                enter = slideInVertically(AppMotion.offsetSpring()) { it } + fadeIn(tween(240)),
-                exit = slideOutVertically(AppMotion.offsetSpring()) { it } + fadeOut(tween(140)),
+                enter = slideInVertically(AppMotion.offsetSpring()) { it } + fadeIn(tween(240, easing = COUIEaseEasing)),
+                exit = slideOutVertically(AppMotion.offsetSpring()) { it } + fadeOut(tween(140, easing = COUIEaseEasing)),
             ) {
                 UpdateActions(
                     state, model, activity,
@@ -663,7 +666,7 @@ private fun UpdateHeroCard(
     )
     val digitColor by animateColorAsState(
         if (phase >= 1) Color.White else UpdateDigitWarm,
-        tween(460), label = "update digit color",
+        tween(460, easing = COUIEaseEasing), label = "update digit color",
     )
     val digitSize by animateFloatAsState(
         if (phase >= 2) 56f else 64f,
@@ -682,7 +685,8 @@ private fun UpdateHeroCard(
     // alpha read as a cheap blink; nothing in this path paints a flat overlay.)
     val pressScale by animateFloatAsState(
         if (pressed) .985f else 1f,
-        spring(dampingRatio = .72f, stiffness = Spring.StiffnessMediumLow), label = "update hero press scale",
+        // 动画第六轮：COUI 按压下沉反馈的弹簧（coui-ui utils/PressFeedback.kt:32 `SinkFeedback` spring(0.8, 600)）。
+        spring(dampingRatio = .8f, stiffness = 600f), label = "update hero press scale",
     )
     val pressBloom by animateFloatAsState(
         if (pressed) 1f else 0f,
@@ -782,7 +786,7 @@ private fun UpdateHeroCard(
             AnimatedVisibility(
                 visible = phase <= 1,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp),
-                enter = fadeIn(tween(200)), exit = fadeOut(tween(180)),
+                enter = fadeIn(tween(200, easing = COUIEaseEasing)), exit = fadeOut(tween(180, easing = COUIEaseEasing)),
             ) {
                 // The pill is its own component with its own tap target (see
                 // UpdateStatusPill): it acts on the state it displays, and its
@@ -955,7 +959,7 @@ private fun UpdateStatusPill(state: UpdateUiState, hasTarget: Boolean, onAction:
             }
             AnimatedContent(
                 targetState = text,
-                transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(160)) },
+                transitionSpec = { fadeIn(tween(240, easing = COUIEaseEasing)) togetherWith fadeOut(tween(160, easing = COUIEaseEasing)) },
                 label = "update pill text",
             ) { value ->
                 Text(value, color = Color.White, style = COUITheme.textStyles.bodyS, fontWeight = FontWeight.Medium)
@@ -976,10 +980,10 @@ private fun FlipDigit(digit: Char, fontSize: TextUnit, color: Color) {
     val rotation = remember { Animatable(0f) }
     LaunchedEffect(digit) {
         if (digit != shown) {
-            rotation.animateTo(86f, tween(180, easing = FastOutSlowInEasing))
+            rotation.animateTo(86f, tween(180, easing = COUIMoveEaseEasing))
             shown = digit
             rotation.snapTo(-86f)
-            rotation.animateTo(0f, tween(280, easing = FastOutSlowInEasing))
+            rotation.animateTo(0f, tween(280, easing = COUIMoveEaseEasing))
         }
     }
     val style = COUITheme.textStyles.headlineL.copy(
@@ -1007,7 +1011,7 @@ private fun MorphVersionText(version: String, fontSize: TextUnit, color: Color, 
     LaunchedEffect(version) {
         if (seen != null && seen != version) {
             pulse.snapTo(0f)
-            pulse.animateTo(1f, tween(640, easing = FastOutSlowInEasing))
+            pulse.animateTo(1f, tween(640, easing = COUIEaseEasing))
         }
         seen = version
     }
@@ -1052,8 +1056,8 @@ private fun UpdateStateOneDetails(
         AnimatedContent(
             targetState = versionValue,
             transitionSpec = {
-                (fadeIn(tween(300)) + slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it / 3 }) togetherWith
-                    (fadeOut(tween(180)) + slideOutVertically(tween(180)) { -it / 3 })
+                (fadeIn(tween(300, easing = COUIEaseEasing)) + slideInVertically(tween(300, easing = COUIMoveEaseEasing)) { it / 3 }) togetherWith
+                    (fadeOut(tween(180, easing = COUIEaseEasing)) + slideOutVertically(tween(180, easing = COUIOutEaseEasing)) { -it / 3 })
             },
             label = "update version string",
         ) { value ->
@@ -1125,8 +1129,8 @@ private fun UpdateInfoPanel(
         AnimatedContent(
             targetState = versionLine,
             transitionSpec = {
-                (fadeIn(tween(300)) + slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it / 3 }) togetherWith
-                    (fadeOut(tween(180)) + slideOutVertically(tween(180)) { -it / 3 })
+                (fadeIn(tween(300, easing = COUIEaseEasing)) + slideInVertically(tween(300, easing = COUIMoveEaseEasing)) { it / 3 }) togetherWith
+                    (fadeOut(tween(180, easing = COUIEaseEasing)) + slideOutVertically(tween(180, easing = COUIOutEaseEasing)) { -it / 3 })
             },
             label = "update panel version",
             modifier = Modifier.padding(top = 4.dp).testTag("update_version"),
@@ -1200,8 +1204,10 @@ private fun UpdateNoteSection(section: ReleaseNoteSection, initiallyExpanded: Bo
         }
         AnimatedVisibility(
             visible = section.title == null || expanded,
-            enter = expandVertically(tween(260)) + fadeIn(tween(180)),
-            exit = shrinkVertically(tween(230)) + fadeOut(tween(110)),
+            // 动画第六轮：照 COUI ExpandableGroup 的展开/收起（coui-ui basic/ExpandableGroup.kt:197/252/258：
+            // 400ms、MoveEase 0.3,0,0.1,1 = 公开的 COUIMoveEaseEasing）；淡化时长保留、曲线换 COUIEase。
+            enter = expandVertically(tween(400, easing = COUIMoveEaseEasing)) + fadeIn(tween(180, easing = COUIEaseEasing)),
+            exit = shrinkVertically(tween(400, easing = COUIMoveEaseEasing)) + fadeOut(tween(110, easing = COUIEaseEasing)),
         ) {
             Column(Modifier.padding(top = 4.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 section.blocks.forEachIndexed { index, block ->
@@ -1250,9 +1256,14 @@ private fun annotatedNoteText(spans: List<ReleaseNoteSpan>, headline: Boolean): 
         }
     }
 
+/** COUI ExpandableGroup 的箭头旋转曲线（coui-ui basic/ExpandableGroup.kt:261 `RotateEase`，库内 private）。 */
+private val CouiRotateEase = CubicBezierEasing(0.133f, 0f, 0.3f, 1f)
+
 @Composable
 private fun UpdateChevron(label: String, expanded: Boolean) {
-    val rotation by animateFloatAsState(if (expanded) 0f else 180f, tween(240), label = "release notes chevron")
+    // 动画第六轮：照 COUI ExpandableGroup 箭头（basic/ExpandableGroup.kt:151/252/261：400ms、RotateEase 0.133,0,0.3,1；
+    // 该曲线在库里是 private，这里按同值写出）。
+    val rotation by animateFloatAsState(if (expanded) 0f else 180f, tween(400, easing = CouiRotateEase), label = "release notes chevron")
     Icon(
         COUIIcons.ExpandLess, contentDescription = label, tint = Color.White,
         modifier = Modifier.size(18.dp).rotate(rotation),

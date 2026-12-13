@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -209,7 +208,7 @@ internal fun ImmersiveHome(state: HongguoUiState, model: HongguoViewModel, railC
                 }
             }
         }
-        val topBarAlpha by animateFloatAsState(if (preview?.holding == true) 0.14f else 1f, tween(200), label = "immersive_top_alpha")
+        val topBarAlpha by animateFloatAsState(if (preview?.holding == true) 0.14f else 1f, AppMotion.fadeSpec(), label = "immersive_top_alpha")
         // A single gradient covers the video behind both the status icons and the feed controls.
         Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(
             0f to Color.Black.copy(alpha = .60f), .6f to Color.Black.copy(alpha = .32f), 1f to Color.Transparent,
@@ -252,7 +251,7 @@ private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, wat
                               model: HongguoViewModel, preview: FeedPreviewUi?, railClearance: Dp) {
     val playing = preview?.player
     val wide = isWideLayout()
-    val chromeAlpha by animateFloatAsState(if (preview?.holding == true) 0.14f else 1f, tween(200), label = "immersive_chrome_alpha")
+    val chromeAlpha by animateFloatAsState(if (preview?.holding == true) 0.14f else 1f, AppMotion.fadeSpec(), label = "immersive_chrome_alpha")
     val colors = COUITheme.colorScheme
     val styles = COUITheme.textStyles
     // 视频底色同 ImmersiveHome：播放器表面本身就是黑色。
@@ -436,7 +435,7 @@ private fun FeedActionRail(card: DramaCard, page: Int, favorite: Boolean, model:
 private fun FeedPlayButton(card: DramaCard, page: Int, preview: FeedPreviewUi?, roomy: Boolean, model: HongguoViewModel, modifier: Modifier) {
     val next = preview?.detail?.episodes?.getOrNull(1)?.takeIf { preview.ended }
     val totalEpisodes = preview?.detail?.episodes?.size?.takeIf { it > 0 } ?: card.episodeCount
-    val scale by animateFloatAsState(if (next != null) 1.02f else 1f, spring(dampingRatio = .6f), label = "immersive_play_scale")
+    val scale by animateFloatAsState(if (next != null) 1.02f else 1f, AppMotion.microSpringSpec(), label = "immersive_play_scale")
     val targetProgress = when {
         next != null -> 1f
         preview?.player != null -> preview.progress.coerceIn(0f, 1f)

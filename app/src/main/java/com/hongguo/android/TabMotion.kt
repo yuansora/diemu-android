@@ -1,10 +1,10 @@
 package com.hongguo.android
 
+import com.hongguo.android.ui.AppMotion
+import io.github.suqi8.coui.kmp.anim.COUIEaseEasing
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,7 +58,9 @@ private fun rememberIndicatorTrack(state: TabIndicatorState, selected: Any): Ind
         track.current()?.let { (left, width) -> track.fromLeft = left; track.fromWidth = width }
         track.target = selected
         track.progress.snapTo(0f)
-        track.progress.animateTo(1f, spring(dampingRatio = .78f, stiffness = Spring.StiffnessMediumLow))
+        // 动画第六轮：照 COUI TabRow 指示条（coui-ui basic/TabRow.kt:470–479：min(300, 相隔 tab 数×50+150)ms、
+        // COUIEaseEasing）；这里不知道相隔几个 tab，取相邻两个 tab 的 200ms。
+        track.progress.animateTo(1f, tween(200, easing = COUIEaseEasing))
     }
     return track
 }
@@ -112,12 +114,12 @@ internal fun Modifier.slidingPill(state: TabIndicatorState, selected: Any, color
 /** Label colour easing between idle and selected. */
 @Composable
 internal fun animatedTabColor(selected: Boolean, on: Color, off: Color): State<Color> =
-    animateColorAsState(if (selected) on else off, tween(200), label = "tab_label_color")
+    animateColorAsState(if (selected) on else off, AppMotion.selectColorSpec(), label = "tab_label_color")
 
 /** Label size growing into the selected size, so the row reflows smoothly rather than jumping. */
 @Composable
 internal fun animatedTabSize(selected: Boolean, on: TextUnit, off: TextUnit): TextUnit {
     val size by animateFloatAsState(if (selected) on.value else off.value,
-        spring(dampingRatio = .8f, stiffness = Spring.StiffnessMediumLow), label = "tab_label_size")
+        AppMotion.springSpec(), label = "tab_label_size")
     return size.sp
 }

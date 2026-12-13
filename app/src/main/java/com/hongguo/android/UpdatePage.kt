@@ -11,15 +11,15 @@ import androidx.compose.animation.core.CubicBezierEasing
 import io.github.suqi8.coui.kmp.anim.COUIEaseEasing
 import io.github.suqi8.coui.kmp.anim.COUIMoveEaseEasing
 import io.github.suqi8.coui.kmp.anim.COUIOutEaseEasing
+import io.github.suqi8.coui.kmp.anim.couiSpring
+import io.github.suqi8.coui.kmp.utils.SinkFeedback
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -683,14 +683,12 @@ private fun UpdateHeroCard(
     // smaller on a spring, and the aurora's light swells once under the finger and
     // dies back down on the bloom layer below. (Round 4's flat white wash at 0.14
     // alpha read as a cheap blink; nothing in this path paints a flat overlay.)
-    val pressScale by animateFloatAsState(
-        if (pressed) .985f else 1f,
-        // 动画第六轮：COUI 按压下沉反馈的弹簧（coui-ui utils/PressFeedback.kt:32 `SinkFeedback` spring(0.8, 600)）。
-        spring(dampingRatio = .8f, stiffness = 600f), label = "update hero press scale",
-    )
+    // COUI 第二十二轮：按压下沉不再自写 animateFloatAsState，直接用 COUI 的 SinkFeedback 指示（同一 spring(0.8, 600)，
+    // 下沉深度保持原来的 0.985，见下方 clickable）；缩放在放置层里读取，按压过程不触发重组。
     val pressBloom by animateFloatAsState(
         if (pressed) 1f else 0f,
-        spring(dampingRatio = .58f, stiffness = Spring.StiffnessLow), label = "update hero press bloom",
+        // 光晕弹簧改写成 COUI 弹簧参数（response 0.45 / bounce 0.4，≈ 原 dampingRatio 0.58、StiffnessLow 的手感）。
+        couiSpring(response = .45f, bounce = .4f), label = "update hero press bloom",
     )
     // The status pill's glass base: a recording of this card's artwork stack
     // alone (the picture, its treatment washes and the flowing light — the
@@ -705,17 +703,17 @@ private fun UpdateHeroCard(
     ) {
         Box(
             Modifier.fillMaxWidth().height(height)
-                .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
-                .clip(RoundedCornerShape(radius))
+                // clickable 放在 clip 之前：SinkFeedback 缩放的是它之后的整张卡（含圆角裁剪），与原 graphicsLayer 位置一致。
                 .clickable(
                     interactionSource = pressSource,
-                    indication = null,
+                    indication = HeroSinkFeedback,
                     role = Role.Button,
                     enabled = phase == 0 && !state.checking,
                 ) {
                     haptic(CouiHapticEffect.Switch)
                     onCheck()
-                },
+                }
+                .clip(RoundedCornerShape(radius)),
         ) {
             // The artwork stack, recorded on its own for the status pill's glass
             // base (see pillBackdrop above): picture, treatment washes and the
@@ -1257,6 +1255,9 @@ private fun annotatedNoteText(spans: List<ReleaseNoteSpan>, headline: Boolean): 
     }
 
 /** COUI ExpandableGroup 的箭头旋转曲线（coui-ui basic/ExpandableGroup.kt:261 `RotateEase`，库内 private）。 */
+/** 更新页主卡的 COUI 按压下沉：库默认 spring(0.8, 600)，深度沿用原来的 0.985（大卡片沉 6% 太重）。 */
+private val HeroSinkFeedback = SinkFeedback(sinkAmount = .985f)
+
 private val CouiRotateEase = CubicBezierEasing(0.133f, 0f, 0.3f, 1f)
 
 @Composable

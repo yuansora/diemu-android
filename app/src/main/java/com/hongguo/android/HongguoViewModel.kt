@@ -187,6 +187,8 @@ data class HongguoUiState(
     val playerGestures: PlayerGestureSettings = PlayerGestureSettings(),
     val themeStyle: AppThemeStyle = AppThemeStyle.CARDS,
     val themeMode: ThemeMode? = null,
+    /** 主题色（第二十七轮），默认蓝。 */
+    val themeAccent: ThemeAccent = ThemeAccent.BLUE,
     val libraryTabOrder: LibraryTabOrder = LibraryTabOrder.FAVORITES_FIRST,
 ) {
     val hasMoreRanks: Boolean
@@ -248,6 +250,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         themeStyle = AppThemeStyle.fromKey(preferences.getString(ThemePreferences.STYLE, null)),
         themeMode = ThemeMode.stored(preferences.getString(ThemePreferences.MODE, null),
             preferences.getBoolean(ThemePreferences.DARK_FOLLOWS_SYSTEM, false)),
+        themeAccent = ThemeAccent.read(preferences),
         libraryTabOrder = LibraryTabOrder.fromKey(preferences.getString(ThemePreferences.LIBRARY_TAB_ORDER, null))))
     val state = mutableState.asStateFlow()
     private var searchJob: Job? = null
@@ -1131,6 +1134,12 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     fun setThemeMode(mode: ThemeMode) {
         preferences.edit { putString(ThemePreferences.MODE, mode.key) }
         mutableState.update { it.copy(themeMode = mode) }
+    }
+
+    /** 主题色：立即写入并更新状态，整棵界面随 [LocalThemeAccent] 重组一次生效。 */
+    fun setThemeAccent(accent: ThemeAccent) {
+        ThemeAccent.write(preferences, accent)
+        mutableState.update { it.copy(themeAccent = accent) }
     }
 
     fun setPlaybackSpeed(speed: Float) {

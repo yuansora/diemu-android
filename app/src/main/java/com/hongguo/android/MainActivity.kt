@@ -175,6 +175,9 @@ class MainActivity : ComponentActivity() {
                     else (state.tab == AppTab.ACCOUNT && accountHeroUnderBar) || state.tab == AppTab.NEW_DRAMA_CALENDAR
             })
             // The player owns the system bars while open; the theme re-applies them when it closes.
+            // 第二十七轮：主题色在最外层提供一次，嵌套的 HongguoTheme（播放器、沉浸暗场、宽屏）都继承。
+            val themeAccentFamily = rememberThemeAccentFamily(state.themeAccent)
+            CompositionLocalProvider(LocalThemeAccent provides themeAccentFamily) {
             HongguoTheme(layout, dark = dark, windowDark = dark || feedDark || updateDarkWindow, statusBarOverPicture = statusBarOverPicture, applyToWindow = !state.playerOpen) {
                 CompositionLocalProvider(
                     LocalDetailPictureUnderBar provides { detailPictureUnderBar = it },
@@ -628,6 +631,7 @@ class MainActivity : ComponentActivity() {
                 }
                 }
             }
+            } // LocalThemeAccent
         }
     }
 }

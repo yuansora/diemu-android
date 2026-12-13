@@ -1,28 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.hongguo.android
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -32,21 +21,48 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.hongguo.android.ui.coui.couiVerticalScroll
+import io.github.suqi8.coui.kmp.basic.Badge
+import io.github.suqi8.coui.kmp.basic.BadgeDefaults
+import io.github.suqi8.coui.kmp.basic.BasicComponentDefaults
+import io.github.suqi8.coui.kmp.basic.Button
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults
+import io.github.suqi8.coui.kmp.basic.ButtonMaterial
+import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.Chip
+import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.IconButton
+import io.github.suqi8.coui.kmp.basic.Stepper
+import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.basic.TextButton
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Back
+import io.github.suqi8.coui.kmp.icon.extended.Close
+import io.github.suqi8.coui.kmp.icon.extended.Download
+import io.github.suqi8.coui.kmp.preference.ArrowPreference
+import io.github.suqi8.coui.kmp.preference.RadioButtonLocation
+import io.github.suqi8.coui.kmp.preference.RadioButtonPreference
+import io.github.suqi8.coui.kmp.preference.SwitchPreference
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import java.util.Locale
+
+/*
+ * COUI 第二十一轮：播放器「更多」面板（上游 PlayerMoreSheet）改用 COUI 组件。
+ *
+ * 面板只出现在播放器里：竖屏是 WindowBottomSheet，横屏全屏是 PlayerSidePanel，两者都在
+ * HongguoTheme(dark = true) 之下，所以这里一律用 COUI 主题色槽（labelPrimary / labelSecondary /
+ * primary / card…），在视频上的深色面板里自然是 COUI 深色值；不再写死橙色和白色透明度。
+ * 结构照 ColorOS 底部面板：标题行（返回 / 标题 / 关闭）+ 圆角卡片分组 + Preference 行。
+ */
 
 internal enum class PlayerMoreSubview {
     MAIN,
@@ -55,11 +71,6 @@ internal enum class PlayerMoreSubview {
     DANMAKU,
 }
 
-private val MoreSheetAccent = Color(0xFFF08058)
-private val MoreSheetAccentDeep = Color(0xFFD4522F)
-private val MoreSheetCardBg = Color.White.copy(alpha = 0.055f)
-private val MoreSheetBorder = Color.White.copy(alpha = 0.08f)
-private val MoreSheetTrackBg = Color.Black.copy(alpha = 0.34f)
 private val MoreQualityOrder = listOf("", "1080p", "720p", "480p")
 
 private fun moreQualityHint(quality: String): String = when (quality.lowercase(Locale.ROOT)) {
@@ -102,7 +113,8 @@ internal fun PlayerMoreContent(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
+            // COUI 滚动：COUI 惯性 + 短内容回弹（与弹幕面板同一套 couiVerticalScroll）。
+            .couiVerticalScroll(rememberScrollState())
             .testTag("player_more_sheet"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -155,6 +167,86 @@ internal fun PlayerMoreContent(
     }
 }
 
+// ---- 共用的 COUI 小件 ----
+
+/** 面板里的圆形图标按钮：COUI IconButton，不开玻璃材质（播放器没有背景层可采样，开了会在视频上发灰）。 */
+@Composable
+private fun MoreIconButton(
+    icon: ImageVector,
+    description: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    IconButton(
+        onClick = onClick,
+        modifier = modifier.semantics { contentDescription = description },
+        material = false,
+        backgroundColor = COUITheme.colorScheme.container8,
+        minWidth = 36.dp,
+        minHeight = 36.dp,
+        cornerRadius = 18.dp,
+    ) {
+        Icon(icon, contentDescription = null, tint = COUITheme.colorScheme.labelSecondary, modifier = Modifier.size(18.dp))
+    }
+}
+
+/**
+ * 二级视图的标题行，照 COUI 底部面板标题栏：左返回、标题居中、右侧放状态或操作。
+ * 左右两侧等宽占位，标题始终在正中。
+ */
+@Composable
+private fun MoreSubviewHeader(
+    title: String,
+    onBack: () -> Unit,
+    end: @Composable () -> Unit = { Spacer(Modifier.width(36.dp)) },
+) {
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        MoreIconButton(COUIIcons.Back, "返回", onBack, Modifier.align(Alignment.CenterStart))
+        Text(
+            title,
+            style = COUITheme.textStyles.headlineXS,
+            color = COUITheme.colorScheme.labelPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 96.dp),
+        )
+        Box(Modifier.align(Alignment.CenterEnd)) { end() }
+    }
+}
+
+/** 选择类胶囊：COUI Chip（可选中、按压缩放、选中色补间都由库负责），等分整行宽度。 */
+@Composable
+private fun MoreChoiceChip(
+    text: String,
+    selected: Boolean,
+    tag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Chip(
+        selected = selected,
+        onClick = onClick,
+        label = text,
+        modifier = modifier.testTag(tag),
+        minWidth = 0.dp,
+        insideMargin = PaddingValues(horizontal = 4.dp),
+    )
+}
+
+/** 卡片里「标题 + 右侧说明」一行。 */
+@Composable
+private fun MoreCardTitle(title: String, hint: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = COUITheme.textStyles.bodyM, fontWeight = FontWeight.Medium, color = COUITheme.colorScheme.labelPrimary)
+        Text(hint, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 8.dp))
+    }
+}
+
+private val MoreCardPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
+
+// ---- 主视图 ----
+
 @Composable
 private fun MoreMainView(
     state: HongguoUiState,
@@ -185,30 +277,14 @@ private fun MoreMainView(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("更多设置", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
-            ) {
-                Text(summary, color = Color.White.copy(alpha = 0.68f), fontSize = 11.sp, maxLines = 1)
-            }
+        Column(Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("更多设置", style = COUITheme.textStyles.headlineXS, color = COUITheme.colorScheme.labelPrimary)
+            Text(summary, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
         }
-        Box(
-            Modifier
-                .size(28.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.10f))
-                .clickable(onClickLabel = "关闭更多设置", onClick = onDismiss),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(AppIcons.Close, contentDescription = "关闭", tint = Color.White.copy(alpha = 0.78f), modifier = Modifier.size(16.dp))
-        }
+        MoreIconButton(COUIIcons.Close, "关闭更多设置", onDismiss)
     }
 
-    // 3x2 Control-Center rounded pill grid
+    // 3×2 快捷开关：COUI Button（胶囊、COUI 按压遮罩与缩放）；开启态用主题色半透明底 + 主题色字。
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MoreActionTile(
@@ -264,101 +340,59 @@ private fun MoreMainView(
                 onClick = onToggleAutoPlayNext,
             )
         }
-        if (onOpenDownload != null && !state.offlinePlayback) {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MoreSheetCardBg)
-                    .border(1.dp, MoreSheetBorder, RoundedCornerShape(12.dp))
-                    .testTag("player_more_download")
-                    .clickable(role = Role.Button) {
-                        onDismiss()
-                        onOpenDownload()
-                    }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(AppIcons.Download, contentDescription = null, tint = MoreSheetAccent, modifier = Modifier.size(18.dp))
-                    Text("离线缓存剧集", color = Color.White.copy(alpha = 0.92f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    }
+
+    // 离线缓存入口：COUI 卡片 + ArrowPreference（右侧数值、COUI 箭头）。
+    if (onOpenDownload != null && !state.offlinePlayback) {
+        Card(Modifier.fillMaxWidth()) {
+            ArrowPreference(
+                title = "离线缓存剧集",
+                modifier = Modifier.testTag("player_more_download"),
+                startAction = {
+                    Icon(COUIIcons.Download, contentDescription = null, tint = COUITheme.colorScheme.primary,
+                        modifier = Modifier.size(24.dp))
+                },
+                endActions = {
                     Text(
                         if (downloadedCount > 0) "已缓存 $downloadedCount 集" else "选择剧集下载",
-                        color = if (downloadedCount > 0) MoreSheetAccent else Color.White.copy(alpha = 0.55f),
-                        fontSize = 11.sp,
+                        style = COUITheme.textStyles.bodyS,
+                        color = if (downloadedCount > 0) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondary,
                     )
-                    Icon(AppIcons.ChevronRight, contentDescription = null, tint = Color.White.copy(alpha = 0.55f), modifier = Modifier.size(16.dp))
+                },
+                onClick = {
+                    onDismiss()
+                    onOpenDownload()
+                },
+            )
+        }
+    }
+
+    // 清晰度：COUI 卡片 + 一排 COUI Chip。
+    if (!state.offlinePlayback) Card(Modifier.fillMaxWidth(), insideMargin = MoreCardPadding) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            MoreCardTitle("清晰度", moreQualityHint(state.playbackQuality))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MoreQualityOrder.forEach { quality ->
+                    MoreChoiceChip(
+                        text = moreQualityShortLabel(quality),
+                        selected = state.playbackQuality == quality,
+                        tag = "player_more_quality_${quality.ifEmpty { "auto" }}",
+                        modifier = Modifier.weight(1f),
+                        onClick = { onSelectQuality(quality) },
+                    )
                 }
             }
         }
     }
 
-    // Quality grouped card
-    if (!state.offlinePlayback) Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(MoreSheetCardBg)
-            .border(1.dp, MoreSheetBorder, RoundedCornerShape(16.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("清晰度", color = Color.White.copy(alpha = 0.92f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
-            Text(moreQualityHint(state.playbackQuality), color = Color.White.copy(alpha = 0.50f), fontSize = 11.sp)
-        }
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(MoreSheetTrackBg)
-                .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            MoreQualityOrder.forEach { quality ->
-                val selected = state.playbackQuality == quality
-                MoreSegmentItem(
-                    text = moreQualityShortLabel(quality),
-                    selected = selected,
-                    tag = "player_more_quality_${quality.ifEmpty { "auto" }}",
-                    modifier = Modifier.weight(1f),
-                    onClick = { onSelectQuality(quality) },
-                )
-            }
-        }
-    }
-
-    // Speed grouped card (4x2 clean grid covering all 8 PlaybackSpeeds)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(MoreSheetCardBg)
-            .border(1.dp, MoreSheetBorder, RoundedCornerShape(16.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("播放倍速", color = Color.White.copy(alpha = 0.92f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
-            Text("长按画面临时 ${playbackSpeedLabel(holdSpeed)}", color = Color.White.copy(alpha = 0.48f), fontSize = 11.sp)
-        }
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(MoreSheetTrackBg)
-                .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
-                .padding(4.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
+    // 倍速：COUI 卡片 + 4×2 COUI Chip，覆盖全部 8 档。
+    Card(Modifier.fillMaxWidth(), insideMargin = MoreCardPadding) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            MoreCardTitle("播放倍速", "长按画面临时 ${playbackSpeedLabel(holdSpeed)}")
             PlaybackSpeeds.chunked(4).forEach { rowSpeeds ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     rowSpeeds.forEach { speed ->
-                        MoreSegmentItem(
+                        MoreChoiceChip(
                             text = playbackSpeedLabel(speed),
                             selected = state.effectivePlaybackSpeed == speed,
                             tag = "player_more_speed_${playbackSpeedLabel(speed)}",
@@ -383,71 +417,39 @@ private fun MoreActionTile(
     showDot: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val bg = if (active) MoreSheetAccent.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.06f)
-    val border = if (active) MoreSheetAccent.copy(alpha = 0.42f) else MoreSheetBorder
-    val fg = when {
-        !enabled -> Color.White.copy(alpha = 0.35f)
-        active -> MoreSheetAccent
-        else -> Color.White.copy(alpha = 0.88f)
+    val colors = COUITheme.colorScheme
+    val buttonColors = if (active) {
+        ButtonDefaults.buttonColors(color = colors.containerThemeHalftone, contentColor = colors.primaryText)
+    } else {
+        ButtonDefaults.buttonColors(color = colors.container8, contentColor = colors.labelPrimary)
     }
-    Box(
-        modifier
-            .height(44.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(bg)
-            .border(1.dp, border, RoundedCornerShape(12.dp))
-            .testTag(tag)
-            .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
-            .padding(horizontal = 6.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
-            Text(label, color = fg, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Box(modifier) {
+        Button(
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth().testTag(tag),
+            enabled = enabled,
+            minWidth = 0.dp,
+            minHeight = 44.dp,
+            colors = buttonColors,
+            insideMargin = PaddingValues(horizontal = 6.dp),
+            material = ButtonMaterial.None,
+            materialBackdrop = false,
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(5.dp))
+            Text(label, style = COUITheme.textStyles.bodyXS, fontWeight = FontWeight.Medium,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (showDot) {
-            Box(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 5.dp, end = 5.dp)
-                    .size(5.dp)
-                    .clip(CircleShape)
-                    .background(MoreSheetAccent)
-            )
-        }
-    }
-}
-
-@Composable
-private fun MoreSegmentItem(
-    text: String,
-    selected: Boolean,
-    tag: String,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(9.dp)
-    Box(
-        modifier
-            .height(32.dp)
-            .clip(shape)
-            .then(
-                if (selected) Modifier.background(Brush.linearGradient(listOf(MoreSheetAccent, MoreSheetAccentDeep)))
-                else Modifier
-            )
-            .testTag(tag)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = text,
-            color = if (selected) Color.White else Color.White.copy(alpha = 0.72f),
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            maxLines = 1,
+        // 弹幕开启的提示点：COUI 点状 Badge（主题色，代替手绘圆点）。
+        Badge(
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 10.dp),
+            visible = showDot,
+            colors = BadgeDefaults.badgeColors(containerColor = colors.primary),
         )
     }
 }
+
+// ---- 定时关闭 ----
 
 @Composable
 private fun MoreTimerView(
@@ -459,170 +461,99 @@ private fun MoreTimerView(
     onOpenCustom: () -> Unit,
     onFinishEpisodeChange: (Boolean) -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        Row(
-            Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onBack)
-                .padding(vertical = 4.dp, horizontal = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(AppIcons.ChevronLeft, contentDescription = "返回", tint = Color.White.copy(alpha = 0.82f), modifier = Modifier.size(20.dp))
-            Text("返回", color = Color.White.copy(alpha = 0.82f), fontSize = 13.sp)
-        }
-        Text("定时关闭", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+    MoreSubviewHeader("定时关闭", onBack) {
         Text(
             sleepTimer.detailedStatusText,
-            color = if (sleepTimer.isActive) MoreSheetAccent else Color.White.copy(alpha = 0.48f),
-            fontSize = 11.sp,
+            style = COUITheme.textStyles.bodyXS,
+            color = if (sleepTimer.isActive) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondary,
             fontWeight = if (sleepTimer.isActive) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
+            textAlign = TextAlign.End,
+            modifier = Modifier.width(92.dp),
         )
     }
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(MoreSheetCardBg)
-            .border(1.dp, MoreSheetBorder, RoundedCornerShape(16.dp))
-    ) {
-        TimerOptionRow("不开启", "持续播放，不自动暂停", sleepTimer.mode == SleepTimerMode.Off, onOff)
-        HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
-        TimerOptionRow("播完本集关闭", "当前集播放结束后自动暂停", sleepTimer.mode == SleepTimerMode.EndOfEpisode, onEndOfEpisode)
-        SleepTimerRules.PRESET_MINUTES.forEach { mins ->
-            HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
-            val desc = when (mins) {
-                15 -> "适合午休或睡前小听一会"
-                30 -> "睡前推荐时长"
-                else -> "完整连播约 20～30 集"
+    // 单选列表：COUI Card + CardListGroup + RadioButtonPreference（单选钮在右，分隔线由库画）。
+    Card(Modifier.fillMaxWidth()) {
+        CardListGroup {
+            item {
+                TimerOptionRow("不开启", "持续播放，不自动暂停", sleepTimer.mode == SleepTimerMode.Off, onOff)
             }
-            TimerOptionRow("$mins 分钟", desc, sleepTimer.activePresetMinutes == mins) { onPreset(mins) }
-        }
-        HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
-        val customActive = sleepTimer.customLabel != null
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .testTag("player_sleep_timer_custom")
-                .clickable(onClick = onOpenCustom)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    "自定义关闭时间",
-                    color = if (customActive) MoreSheetAccent else Color.White.copy(alpha = 0.92f),
-                    fontSize = 13.sp,
-                    fontWeight = if (customActive) FontWeight.SemiBold else FontWeight.Medium,
-                )
-                Text(
-                    if (customActive) "已设定：${sleepTimer.customLabel}（剩余 ${SleepTimerRules.formatCountdown(sleepTimer.remainingSeconds)}）"
-                    else "自由选择倒计时长或指定时刻",
-                    color = if (customActive) MoreSheetAccent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.48f),
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            item {
+                TimerOptionRow("播完本集关闭", "当前集播放结束后自动暂停", sleepTimer.mode == SleepTimerMode.EndOfEpisode, onEndOfEpisode)
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (customActive) sleepTimer.customLabel.orEmpty() else "去设置",
-                    color = if (customActive) MoreSheetAccent else Color.White.copy(alpha = 0.48f),
-                    fontSize = 11.sp,
-                )
-                Icon(
-                    AppIcons.ChevronRight,
-                    contentDescription = null,
-                    tint = if (customActive) MoreSheetAccent else Color.White.copy(alpha = 0.48f),
-                    modifier = Modifier.size(16.dp),
+            SleepTimerRules.PRESET_MINUTES.forEach { mins ->
+                item {
+                    val desc = when (mins) {
+                        15 -> "适合午休或睡前小听一会"
+                        30 -> "睡前推荐时长"
+                        else -> "完整连播约 20～30 集"
+                    }
+                    TimerOptionRow("$mins 分钟", desc, sleepTimer.activePresetMinutes == mins) { onPreset(mins) }
+                }
+            }
+            item {
+                val customActive = sleepTimer.customLabel != null
+                val accent = COUITheme.colorScheme.primary
+                ArrowPreference(
+                    title = "自定义关闭时间",
+                    modifier = Modifier.testTag("player_sleep_timer_custom"),
+                    titleColor = if (customActive) BasicComponentDefaults.titleColor(color = accent) else BasicComponentDefaults.titleColor(),
+                    summary = if (customActive) {
+                        "已设定：${sleepTimer.customLabel}（剩余 ${SleepTimerRules.formatCountdown(sleepTimer.remainingSeconds)}）"
+                    } else {
+                        "自由选择倒计时长或指定时刻"
+                    },
+                    summaryColor = if (customActive) BasicComponentDefaults.summaryColor(color = accent) else BasicComponentDefaults.summaryColor(),
+                    endActions = {
+                        Text(
+                            if (customActive) sleepTimer.customLabel.orEmpty() else "去设置",
+                            style = COUITheme.textStyles.bodyS,
+                            color = if (customActive) accent else COUITheme.colorScheme.labelSecondary,
+                        )
+                    },
+                    onClick = onOpenCustom,
                 )
             }
         }
     }
 
-    // Finish current episode after countdown switch card
+    // 「计时结束播完当前集再关闭」：COUI SwitchPreference。选了「播完本集关闭」时照旧淡化但仍可切换（行为不变）。
     val isEndOfEp = sleepTimer.mode == SleepTimerMode.EndOfEpisode
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .alpha(if (isEndOfEp) 0.45f else 1f)
-            .clip(RoundedCornerShape(16.dp))
-            .background(MoreSheetCardBg)
-            .border(1.dp, MoreSheetBorder, RoundedCornerShape(16.dp))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Column(Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("计时结束播完当前集再关闭", color = Color.White.copy(alpha = 0.92f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
-            Text(
-                when {
-                    isEndOfEp -> "当前已选「播完本集关闭」，无需叠加"
-                    sleepTimer.finishCurrentEpisodeAfterCountdown -> "倒计时归零后，等该集播完再自动暂停"
-                    else -> "倒计时归零后立即暂停播放"
-                },
-                color = Color.White.copy(alpha = 0.50f),
-                fontSize = 11.sp,
-            )
-        }
-        Switch(
+    Card(Modifier.fillMaxWidth().alpha(if (isEndOfEp) 0.45f else 1f)) {
+        SwitchPreference(
             checked = sleepTimer.finishCurrentEpisodeAfterCountdown,
             onCheckedChange = onFinishEpisodeChange,
-            modifier = Modifier.scale(0.85f).testTag("player_sleep_timer_finish_episode"),
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = MoreSheetAccent,
-                uncheckedThumbColor = Color.White.copy(alpha = 0.85f),
-                uncheckedTrackColor = Color.White.copy(alpha = 0.20f),
-                uncheckedBorderColor = Color.White.copy(alpha = 0.30f),
-            ),
+            title = "计时结束播完当前集再关闭",
+            modifier = Modifier.testTag("player_sleep_timer_finish_episode"),
+            summary = when {
+                isEndOfEp -> "当前已选「播完本集关闭」，无需叠加"
+                sleepTimer.finishCurrentEpisodeAfterCountdown -> "倒计时归零后，等该集播完再自动暂停"
+                else -> "倒计时归零后立即暂停播放"
+            },
         )
     }
 
     Text(
         "到时或播完本集后自动暂停并保存当前进度；若开启了「后台播放」会同步停止音频。",
-        color = Color.White.copy(alpha = 0.45f),
-        fontSize = 11.sp,
-        lineHeight = 16.sp,
+        style = COUITheme.textStyles.bodyXS,
+        color = COUITheme.colorScheme.labelTertiary,
         modifier = Modifier.padding(horizontal = 4.dp),
     )
 }
 
 @Composable
 private fun TimerOptionRow(title: String, subtitle: String, selected: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Column(Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                title,
-                color = if (selected) MoreSheetAccent else Color.White.copy(alpha = 0.92f),
-                fontSize = 13.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            )
-            Text(subtitle, color = Color.White.copy(alpha = 0.48f), fontSize = 11.sp)
-        }
-        Box(
-            Modifier
-                .size(18.dp)
-                .clip(CircleShape)
-                .background(if (selected) MoreSheetAccent else Color.Transparent)
-                .border(1.5.dp, if (selected) MoreSheetAccent else Color.White.copy(alpha = 0.28f), CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (selected) {
-                Icon(AppIcons.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
-            }
-        }
-    }
+    RadioButtonPreference(
+        title = title,
+        selected = selected,
+        onClick = onClick,
+        summary = subtitle,
+        radioButtonLocation = RadioButtonLocation.End,
+    )
 }
+
+// ---- 自定义关闭时间 ----
 
 @Composable
 private fun MoreTimerCustomView(
@@ -636,32 +567,12 @@ private fun MoreTimerCustomView(
     var clockHour by remember { mutableIntStateOf(23) }
     var clockMinute by remember { mutableIntStateOf(30) }
 
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        Row(
-            Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onBack)
-                .padding(vertical = 4.dp, horizontal = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(AppIcons.ChevronLeft, contentDescription = "返回", tint = Color.White.copy(alpha = 0.82f), modifier = Modifier.size(20.dp))
-            Text("返回", color = Color.White.copy(alpha = 0.82f), fontSize = 13.sp)
-        }
-        Text("自定义关闭时间", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.width(44.dp))
-    }
+    MoreSubviewHeader("自定义关闭时间", onBack)
 
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MoreSheetTrackBg)
-            .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        MoreSegmentItem("按倒计时长", !useClock, "player_custom_timer_duration", Modifier.weight(1f)) { useClock = false }
-        MoreSegmentItem("按指定时刻", useClock, "player_custom_timer_clock", Modifier.weight(1f)) { useClock = true }
+    // 方式切换：两枚 COUI Chip 等分（保留各自 testTag）。
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        MoreChoiceChip("按倒计时长", !useClock, "player_custom_timer_duration", Modifier.weight(1f)) { useClock = false }
+        MoreChoiceChip("按指定时刻", useClock, "player_custom_timer_clock", Modifier.weight(1f)) { useClock = true }
     }
 
     val durClamped = SleepTimerRules.clampCustomDuration(durHours, durMinutes)
@@ -675,99 +586,79 @@ private fun MoreTimerCustomView(
     val clockRemStr = if (clockRemMins >= 60) "${clockRemMins / 60} 小时 ${clockRemMins % 60} 分钟" else "$clockRemMins 分钟"
 
     if (!useClock) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(MoreSheetCardBg)
-                .border(1.dp, MoreSheetBorder, RoundedCornerShape(16.dp))
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StepperBox(
-                    label = "小时",
-                    value = "$durHours",
-                    onMinus = {
-                        durHours = (durHours - 1).coerceAtLeast(0)
-                        if (durHours == 0 && durMinutes == 0) durMinutes = 5
-                    },
-                    onPlus = {
-                        durHours = (durHours + 1).coerceAtMost(5)
-                        if (durHours == 5) durMinutes = 0
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-                StepperBox(
-                    label = "分钟",
-                    value = String.format(Locale.ROOT, "%02d", durMinutes),
-                    onMinus = {
-                        val next = SleepTimerRules.clampCustomDuration(durHours, durMinutes - 5)
-                        durHours = next.hours; durMinutes = next.minutes
-                    },
-                    onPlus = {
-                        val next = SleepTimerRules.clampCustomDuration(durHours, durMinutes + 5)
-                        durHours = next.hours; durMinutes = next.minutes
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(Triple(0, 20, "20分"), Triple(0, 45, "45分"), Triple(1, 30, "1.5小时"), Triple(2, 0, "2小时")).forEach { (h, m, label) ->
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .height(30.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .clickable { durHours = h; durMinutes = m },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(label, color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+        Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // COUI Stepper。边界照旧：小时 0–5，5 小时时分钟归零，0 小时 0 分时补到 5 分。
+                    MoreStepper(
+                        label = "小时",
+                        value = durHours,
+                        minValue = 0,
+                        maxValue = 5,
+                        onValueChange = { next ->
+                            durHours = next
+                            if (durHours == 0 && durMinutes == 0) durMinutes = 5
+                            if (durHours == 5) durMinutes = 0
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    // 分钟按 5 分一档，越界时由 clampCustomDuration 进位/借位（与原来的 ± 逻辑一致），
+                    // 所以 Stepper 自己的上下限放宽一档，按钮不会提前变灰。
+                    MoreStepper(
+                        label = "分钟",
+                        value = durMinutes,
+                        minValue = -5,
+                        maxValue = 60,
+                        step = 5,
+                        onValueChange = { next ->
+                            val clamped = SleepTimerRules.clampCustomDuration(durHours, durMinutes + (if (next < durMinutes) -5 else 5))
+                            durHours = clamped.hours; durMinutes = clamped.minutes
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(Triple(0, 20, "20分"), Triple(0, 45, "45分"), Triple(1, 30, "1.5小时"), Triple(2, 0, "2小时")).forEach { (h, m, label) ->
+                        MoreChoiceChip(label, durHours == h && durMinutes == m, "player_custom_timer_quick_${h}_$m", Modifier.weight(1f)) {
+                            durHours = h; durMinutes = m
+                        }
                     }
                 }
             }
         }
     } else {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(MoreSheetCardBg)
-                .border(1.dp, MoreSheetBorder, RoundedCornerShape(16.dp))
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StepperBox(
-                    label = "时",
-                    value = String.format(Locale.ROOT, "%02d", clockHour),
-                    onMinus = { clockHour = (clockHour + 23) % 24 },
-                    onPlus = { clockHour = (clockHour + 1) % 24 },
-                    modifier = Modifier.weight(1f),
-                )
-                Text(":", color = Color.White.copy(alpha = 0.55f), fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                StepperBox(
-                    label = "分",
-                    value = String.format(Locale.ROOT, "%02d", clockMinute),
-                    onMinus = {
-                        val total = (clockHour * 60 + clockMinute - 5 + 1440) % 1440
-                        clockHour = total / 60; clockMinute = total % 60
-                    },
-                    onPlus = {
-                        val total = (clockHour * 60 + clockMinute + 5) % 1440
-                        clockHour = total / 60; clockMinute = total % 60
-                    },
-                    modifier = Modifier.weight(1f),
+        Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(16.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // 时、分都循环（23 → 0、55 → 下一小时），上下限各放宽一档，按钮始终可点。
+                    MoreStepper(
+                        label = "时",
+                        value = clockHour,
+                        minValue = -1,
+                        maxValue = 24,
+                        onValueChange = { next -> clockHour = (next + 24) % 24 },
+                        modifier = Modifier.weight(1f),
+                    )
+                    MoreStepper(
+                        label = "分",
+                        value = clockMinute,
+                        minValue = -5,
+                        maxValue = 60,
+                        step = 5,
+                        onValueChange = { next ->
+                            val total = (clockHour * 60 + clockMinute + (if (next < clockMinute) -5 else 5) + 1440) % 1440
+                            clockHour = total / 60; clockMinute = total % 60
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Text(
+                    "将在 ${clockPreview.label} 暂停（约 ${clockRemStr}后）",
+                    style = COUITheme.textStyles.bodyXS,
+                    color = COUITheme.colorScheme.labelSecondary,
+                    textAlign = TextAlign.Center,
                 )
             }
-            Text(
-                "将在 ${clockPreview.label} 暂停（约 ${clockRemStr}后）",
-                color = Color.White.copy(alpha = 0.58f),
-                fontSize = 11.sp,
-                textAlign = TextAlign.Center,
-            )
         }
     }
 
@@ -776,63 +667,39 @@ private fun MoreTimerCustomView(
     } else {
         "${durClamped.totalMinutes} 分钟"
     }
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(44.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Brush.linearGradient(listOf(MoreSheetAccent, MoreSheetAccentDeep)))
-            .testTag("player_sleep_timer_custom_confirm")
-            .clickable {
-                if (!useClock) onApplyDuration(durHours, durMinutes)
-                else onApplyClock(clockHour, clockMinute)
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            if (!useClock) "确认开启（${durText}后关闭）" else "确认开启（${clockPreview.label} 关闭）",
-            color = Color.White,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
+    // 确认：COUI 主色实心大按钮（代替手绘渐变条）。
+    TextButton(
+        text = if (!useClock) "确认开启（${durText}后关闭）" else "确认开启（${clockPreview.label} 关闭）",
+        onClick = {
+            if (!useClock) onApplyDuration(durHours, durMinutes)
+            else onApplyClock(clockHour, clockMinute)
+        },
+        modifier = Modifier.fillMaxWidth().testTag("player_sleep_timer_custom_confirm"),
+        minWidth = 0.dp,
+        colors = ButtonDefaults.textButtonColorsPrimary(),
+        material = ButtonMaterial.None,
+        materialBackdrop = false,
+    )
+}
+
+/** 标签 + COUI Stepper，居中竖排。 */
+@Composable
+private fun MoreStepper(
+    label: String,
+    value: Int,
+    minValue: Int,
+    maxValue: Int,
+    onValueChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    step: Int = 1,
+) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
+        Stepper(value = value, onValueChange = onValueChange, minValue = minValue, maxValue = maxValue, step = step)
     }
 }
 
-@Composable
-private fun StepperBox(
-    label: String,
-    value: String,
-    onMinus: () -> Unit,
-    onPlus: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color.Black.copy(alpha = 0.32f))
-            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(12.dp))
-            .padding(vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Text(label, color = Color.White.copy(alpha = 0.50f), fontSize = 11.sp)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(
-                Modifier.size(28.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f)).clickable(onClick = onMinus),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(AppIcons.Remove, contentDescription = "减少", tint = Color.White, modifier = Modifier.size(16.dp))
-            }
-            Text(value, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Box(
-                Modifier.size(28.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f)).clickable(onClick = onPlus),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(AppIcons.Add, contentDescription = "增加", tint = Color.White, modifier = Modifier.size(16.dp))
-            }
-        }
-    }
-}
+// ---- 弹幕设置 ----
 
 @Composable
 private fun MoreDanmakuView(
@@ -841,23 +708,17 @@ private fun MoreDanmakuView(
     onChange: (com.hongguo.android.danmaku.DanmakuSettings) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-        Row(
-            Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onBack)
-                .padding(vertical = 4.dp, horizontal = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(AppIcons.ChevronLeft, contentDescription = "返回", tint = Color.White.copy(alpha = 0.82f), modifier = Modifier.size(20.dp))
-            Text("返回", color = Color.White.copy(alpha = 0.82f), fontSize = 13.sp)
-        }
-        Text("弹幕设置", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-        Text(
-            "完成",
-            color = Color.White.copy(alpha = 0.78f),
-            fontSize = 13.sp,
-            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onDismiss).padding(horizontal = 6.dp, vertical = 4.dp),
+    MoreSubviewHeader("弹幕设置", onBack) {
+        TextButton(
+            text = "完成",
+            onClick = onDismiss,
+            minWidth = 0.dp,
+            minHeight = 36.dp,
+            colors = ButtonDefaults.textButtonColorsBorderless(textColor = COUITheme.colorScheme.primary),
+            insideMargin = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            textStyle = COUITheme.textStyles.bodyM,
+            material = ButtonMaterial.None,
+            materialBackdrop = false,
         )
     }
     DanmakuSettingsPanel(settings, onChange, scrollable = false)

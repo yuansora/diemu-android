@@ -13,7 +13,6 @@ import io.github.suqi8.coui.kmp.anim.COUIMoveEaseEasing
 import io.github.suqi8.coui.kmp.anim.COUIOutEaseEasing
 import io.github.suqi8.coui.kmp.anim.couiSpring
 import io.github.suqi8.coui.kmp.utils.SinkFeedback
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
@@ -822,15 +821,17 @@ private fun UpdateHeroCard(
  */
 @Composable
 private fun rememberAuroraDriftModifier(): Modifier {
+    // COUI 第二十二轮：COUI 没有极光 / Ken Burns 这类装饰循环动效，循环本身保留；曲线由线性改为 COUIEase，
+    // 往返掉头处由「硬折返」变成缓入缓出（节奏时长不变，仍只在图层阶段读取）。
     val transition = rememberInfiniteTransition(label = "update aurora ken burns")
     val scale = transition.animateFloat(
         initialValue = 1.05f, targetValue = 1.13f,
-        animationSpec = infiniteRepeatable(tween(14_000, easing = LinearEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(14_000, easing = COUIEaseEasing), RepeatMode.Reverse),
         label = "update aurora ken burns scale",
     )
     val drift = transition.animateFloat(
         initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(19_000, easing = LinearEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(19_000, easing = COUIEaseEasing), RepeatMode.Reverse),
         label = "update aurora ken burns drift",
     )
     return Modifier.graphicsLayer {
@@ -857,15 +858,16 @@ private fun rememberAuroraDriftModifier(): Modifier {
  */
 @Composable
 private fun UpdateAuroraDrift(modifier: Modifier = Modifier) {
+    // COUI 第二十二轮：同上，扫光 / 呼吸循环曲线改用 COUIEase。
     val transition = rememberInfiniteTransition(label = "update aurora drift")
     val sweep = transition.animateFloat(
         initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(11_000, easing = LinearEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(11_000, easing = COUIEaseEasing), RepeatMode.Reverse),
         label = "update aurora sweep",
     )
     val breathe = transition.animateFloat(
         initialValue = .55f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(7_300, easing = LinearEasing), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(tween(7_300, easing = COUIEaseEasing), RepeatMode.Reverse),
         label = "update aurora breathe",
     )
     Box(

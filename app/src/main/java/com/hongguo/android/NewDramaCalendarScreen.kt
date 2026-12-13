@@ -2,10 +2,7 @@
 package com.hongguo.android
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,30 +12,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,19 +37,34 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.hongguo.account.AccountSessionStatus
 import com.hongguo.account.AccountViewModel
+import com.hongguo.android.ui.coui.CouiLazyColumn
+import com.hongguo.android.ui.coui.CouiLazyVerticalGrid
+import com.hongguo.android.ui.coui.CouiPageScaffold
+import com.hongguo.android.ui.coui.isWideWindow
+import com.hongguo.android.ui.coui.mergedWith
+import io.github.suqi8.coui.kmp.basic.Button
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults
+import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.ChipTab
+import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
+import io.github.suqi8.coui.kmp.basic.EmptyState
+import io.github.suqi8.coui.kmp.basic.HorizontalDivider
+import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.IconButton
+import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.basic.TextButton
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Play
+import io.github.suqi8.coui.kmp.icon.extended.Refresh
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -102,6 +102,11 @@ private fun currentCalendarStamp(): TodayCalendarStamp {
     return TodayCalendarStamp("${month}月", day.toString().padStart(2, '0'), weekday)
 }
 
+/**
+ * 新剧上新日历（上游整页，第二十一轮改 COUI）：fork 统一的 [CouiPageScaffold]（大标题折叠顶栏 + 顶栏凝光/模糊），
+ * 顶栏右侧 COUI [IconButton] 刷新；顶栏下方是 COUI [ChipTab] 三段切换和 COUI Chip 类型行。
+ * 列表/网格从顶栏下方滚过（contentPadding 取自脚手架）。原上游的暖红渐变头图、撕页日期徽标和滑块胶囊删除。
+ */
 @Composable
 internal fun NewDramaCalendarScreen(
     model: HongguoViewModel,
@@ -119,7 +124,6 @@ internal fun NewDramaCalendarScreen(
     val scope = key(tab, genre) { rememberCoroutineScope() }
     val gridState = key(tab, genre) { rememberLazyGridState() }
     val todayStamp = remember { currentCalendarStamp() }
-    val tabIndicator = rememberTabIndicator()
 
     fun loadFeed(resumeOffset: Int? = null) {
         if (tab == CalendarTab.UPCOMING) return
@@ -161,155 +165,81 @@ internal fun NewDramaCalendarScreen(
         loadFeed()
     }
 
-    Column(Modifier.fillMaxSize().background(Canvas).testTag("new_drama_calendar_screen")) {
-        // Unified Scheme-A warm cinema gradient hero header with tear-off date badge and 3-way pill tabs
-        EditorialHeroHeader(
-            onBack = model::closeNewDramaCalendar,
-            backTag = "calendar_back",
-            centerContent = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+    val colors = COUITheme.colorScheme
+    val wideLayout = isWideLayout()
+    val dayNumber = todayStamp.dayLabel.trimStart('0')
+    CouiPageScaffold(
+        title = "新剧上新日历",
+        modifier = Modifier.fillMaxSize().testTag("new_drama_calendar_screen"),
+        subtitle = "${todayStamp.monthLabel}${dayNumber}日 ${todayStamp.weekdayLabel} · 热剧排期抢先看",
+        onBack = model::closeNewDramaCalendar,
+        wide = isWideWindow(),
+        actions = {
+            if (tab != CalendarTab.UPCOMING) {
+                IconButton(
+                    onClick = { loadFeed() },
+                    enabled = !feed.loading,
+                    modifier = Modifier.testTag("calendar_refresh"),
                 ) {
-                    // Tear-off calendar badge
-                    Column(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
-                            .background(Color.White.copy(alpha = 0.14f)),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(Color.White.copy(alpha = 0.24f))
-                                .padding(vertical = 1.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(todayStamp.monthLabel, color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold, lineHeight = 10.sp)
-                        }
-                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                            Text(todayStamp.dayLabel, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Black, lineHeight = 14.sp)
-                        }
-                    }
-                    Column {
-                        Text("新剧上新日历", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Black)
-                        Text("${todayStamp.weekdayLabel}上新 · 热剧排期抢先看", color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp)
-                    }
+                    Icon(COUIIcons.Refresh, contentDescription = "刷新新剧", tint = colors.labelPrimary)
                 }
-            },
-            trailingAction = if (tab != CalendarTab.UPCOMING) {
-                {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.16f))
-                            .clickable(enabled = !feed.loading, role = Role.Button) { loadFeed() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(AppIcons.Refresh, contentDescription = "刷新新剧", tint = Color.White, modifier = Modifier.size(18.dp))
-                    }
-                }
-            } else {
-                null
-            },
-            bottomContent = {
+            }
+        },
+        topBarBottomContent = {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.22f))
-                        .padding(3.dp)
-                        .slidingPill(tabIndicator, tab, Color.White, corner = 18.dp),
+                    modifier = Modifier.fillMaxWidth().selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     CalendarTab.entries.forEach { item ->
-                        val selected = tab == item
-                        val activeInk = Color(0xFFA8321B)
-                        val textColor by animatedTabColor(selected, activeInk, Color.White.copy(alpha = 0.9f))
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .tabAnchor(tabIndicator, item)
-                                .clip(CircleShape)
-                                .clickable(role = Role.Tab) { tab = item }
-                                .semantics { this.selected = selected }
-                                .heightIn(min = 34.dp)
-                                .testTag("calendar_tab_${item.name.lowercase()}"),
-                            contentAlignment = Alignment.Center,
-                        ) {
+                        ChipTab(
+                            selected = tab == item,
+                            onClick = { tab = item },
+                            label = if (item == CalendarTab.TODAY) latestLabel else item.label,
+                            modifier = Modifier.testTag("calendar_tab_${item.name.lowercase()}"),
+                        )
+                    }
+                }
+                if (tab != CalendarTab.UPCOMING) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().selectableGroup(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        DiscoverGenres.forEach { (key, label) ->
+                            EditorialTagChip(label = label, selected = genre == key, tag = "calendar_genre_$key") {
+                                if (tab == CalendarTab.TODAY) latestGenre = key else recentGenre = key
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        if (feed.items.isNotEmpty()) {
                             Text(
-                                text = if (item == CalendarTab.TODAY) latestLabel else item.label,
-                                color = textColor,
-                                fontSize = 13.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                "已更新 ${feed.items.size} 部",
+                                color = colors.labelSecondary,
+                                style = COUITheme.textStyles.bodyXS,
                                 maxLines = 1,
                             )
                         }
                     }
                 }
-            },
-        )
-
-        if (tab != CalendarTab.UPCOMING) {
-            // Secondary genre strip + count pill
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .selectableGroup()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                DiscoverGenres.forEach { (key, label) ->
-                    val selected = genre == key
-                    Surface(
-                        shape = CircleShape,
-                        color = if (selected) SoftOrange else Color.Transparent,
-                        border = if (selected) BorderStroke(1.dp, AccentBorder) else null,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .selectable(selected = selected, role = Role.Tab) {
-                                if (tab == CalendarTab.TODAY) latestGenre = key else recentGenre = key
-                            }
-                            .testTag("calendar_genre_$key"),
-                    ) {
-                        Text(
-                            text = label,
-                            color = if (selected) AccentText else Muted,
-                            fontSize = 13.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                if (feed.items.isNotEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Cream)
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        Text("已更新 ${feed.items.size} 部", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
             }
-            HorizontalDivider(color = Line, thickness = 1.dp)
-        }
-
+        },
+    ) { page ->
         if (tab == CalendarTab.UPCOMING) {
-            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 UpcomingCalendarContent(
                     model = model,
                     accountModel = accountModel,
-                    modifier = Modifier.fillMaxSize().then(if (isWideLayout()) Modifier.widthIn(max = 780.dp) else Modifier),
+                    modifier = Modifier.fillMaxSize().then(if (wideLayout) Modifier.widthIn(max = 780.dp) else Modifier),
+                    contentPadding = page.contentPadding,
                 )
             }
         } else {
-            val columns = if (isWideLayout()) 5 else 3
+            val columns = if (wideLayout) 5 else 3
             val showLead = tab == CalendarTab.TODAY && feed.items.isNotEmpty()
             val leadCard = if (showLead) feed.items.first() else null
             val gridCards = if (showLead) feed.items.drop(1) else feed.items
@@ -325,18 +255,18 @@ internal fun NewDramaCalendarScreen(
                 lastVisibleIndex = { gridState.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: -1 },
                 totalItems = { gridState.layoutInfo.totalItemsCount },
             )
-            LazyVerticalGrid(
+            CouiLazyVerticalGrid(
                 columns = GridCells.Fixed(columns),
                 state = gridState,
-                modifier = Modifier.fillMaxWidth().weight(1f).testTag("calendar_grid"),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                modifier = Modifier.fillMaxSize().testTag("calendar_grid"),
+                contentPadding = page.contentPadding.mergedWith(PaddingValues(horizontal = 16.dp, vertical = 8.dp).plusNavClearance()),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 if (feed.loading && feed.items.isEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), Alignment.Center) {
-                            CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp, color = Orange)
+                            CircularProgressIndicator(size = 28.dp, strokeWidth = 2.5.dp)
                         }
                     }
                 }
@@ -366,17 +296,16 @@ internal fun NewDramaCalendarScreen(
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Box(Modifier.width(3.5.dp).height(14.dp).clip(CircleShape).background(Orange))
                                 Text(
                                     text = if (genre == "short_play") "更多新上架剧集" else "更多近期新剧",
-                                    color = Ink,
-                                    fontSize = 15.sp,
+                                    color = colors.labelPrimary,
+                                    style = COUITheme.textStyles.bodyL,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.weight(1f),
                                 )
-                                Text("按上新时间", color = Muted, fontSize = 11.sp)
+                                Text("按上新时间", color = colors.labelSecondary, style = COUITheme.textStyles.bodyXS)
                             }
                         }
                     }
@@ -387,15 +316,8 @@ internal fun NewDramaCalendarScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(SoftOrange)
-                                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                            ) {
-                                Text("近 14 天热新", color = AccentText, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                            HorizontalDivider(Modifier.weight(1f), color = Line)
+                            EditorialBadge("近 14 天热新", colors.primary.copy(alpha = 0.12f), contentColor = colors.primaryText)
+                            HorizontalDivider(Modifier.weight(1f))
                         }
                     }
                 }
@@ -409,7 +331,7 @@ internal fun NewDramaCalendarScreen(
                 if (feed.loadingMore) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), Alignment.Center) {
-                            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = Orange)
+                            CircularProgressIndicator(size = 22.dp, strokeWidth = 2.dp)
                         }
                     }
                 }
@@ -423,8 +345,8 @@ internal fun NewDramaCalendarScreen(
                         Text(
                             "已显示全部新剧",
                             modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).testTag("calendar_end"),
-                            color = Muted,
-                            fontSize = 12.sp,
+                            color = colors.labelSecondary,
+                            style = COUITheme.textStyles.bodyXS,
                             textAlign = TextAlign.Center,
                         )
                     }
@@ -434,6 +356,7 @@ internal fun NewDramaCalendarScreen(
     }
 }
 
+/** 今日首推卡：可点 COUI [Card]，徽标是 COUI TagView，「立即看」是 COUI 主色 [Button]。 */
 @Composable
 private fun CalendarFeaturedLeadCard(
     card: DramaCard,
@@ -441,56 +364,32 @@ private fun CalendarFeaturedLeadCard(
     onOpen: () -> Unit,
     onPlay: () -> Unit,
 ) {
-    Surface(
-        onClick = onOpen,
-        color = CardSurface,
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, Line),
+    val colors = COUITheme.colorScheme
+    Card(
         modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 16.dp,
+        insideMargin = PaddingValues(12.dp),
+        onClick = onOpen,
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .width(86.dp)
-                    .aspectRatio(DramaPosterRatio)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Cream),
-            ) {
-                Cover(card.cover, card.title, Modifier.fillMaxSize())
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Orange)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                ) {
-                    Text(badge, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                }
+            Cover(card.cover, Modifier.width(86.dp).aspectRatio(DramaPosterRatio), ContentScale.Crop) {
+                EditorialBadge(badge, colors.primary, Modifier.align(Alignment.TopStart).padding(6.dp))
             }
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (card.episodeCount > 0) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(SoftOrange)
-                            .padding(horizontal = 7.dp, vertical = 2.dp),
-                    ) {
-                        Text("全 ${card.episodeCount} 集", color = AccentText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                    }
+                    EditorialBadge("全 ${card.episodeCount} 集", colors.primary.copy(alpha = 0.12f), contentColor = colors.primaryText)
                 }
                 Text(
                     text = card.title,
-                    color = Ink,
-                    fontSize = 16.sp,
-                    lineHeight = 22.sp,
+                    color = colors.labelPrimary,
+                    style = COUITheme.textStyles.bodyL,
                     fontWeight = FontWeight.Bold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -498,33 +397,38 @@ private fun CalendarFeaturedLeadCard(
                 if (card.summary.isNotBlank()) {
                     Text(
                         text = card.summary,
-                        color = Muted,
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
+                        color = colors.labelSecondary,
+                        style = COUITheme.textStyles.bodyXS,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Surface(
+                Button(
                     onClick = onPlay,
-                    shape = CircleShape,
-                    color = Orange,
-                    modifier = Modifier.padding(top = 2.dp).heightIn(min = 34.dp),
+                    modifier = Modifier.padding(top = 2.dp),
+                    minWidth = 0.dp,
+                    minHeight = 34.dp,
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                    insideMargin = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    materialBackdrop = false,
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(AppIcons.PlayFilled, contentDescription = null, tint = OnOrange, modifier = Modifier.size(14.dp))
-                        Text("立即看", color = OnOrange, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    }
+                    Icon(COUIIcons.Play, contentDescription = null, tint = colors.onPrimary, modifier = Modifier.size(14.dp))
+                    Text(
+                        "立即看",
+                        modifier = Modifier.padding(start = 4.dp),
+                        color = colors.onPrimary,
+                        style = COUITheme.textStyles.buttonM,
+                    )
                 }
             }
         }
     }
 }
 
+/**
+ * 「我的预约」排期列表：COUI 列表 + COUI [Card]。未登录时是 COUI [EmptyState]（带「登录红果账号」动作）。
+ * [header] 放在列表首项（即将上线页的切换行），[contentPadding] 是页面骨架给的安全区。
+ */
 @Composable
 internal fun UpcomingScheduleList(
     account: com.hongguo.account.AccountState,
@@ -533,41 +437,37 @@ internal fun UpcomingScheduleList(
     onOpenAccount: () -> Unit,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(),
+    header: LazyListScope.() -> Unit = {},
 ) {
-    if (account.sessionStatus != AccountSessionStatus.LOGGED_IN) {
-        Column(
-            modifier = modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 48.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Icon(AppIcons.CalendarMonth, null, tint = Muted, modifier = Modifier.size(36.dp))
-            Text("登录后查看预约上线排期", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            Text(
-                "连接红果账号后，将自动同步你在官方和本机预约的待上线新剧及预计上线日期。",
-                color = Muted,
-                fontSize = 13.sp,
-                lineHeight = 20.sp,
-                textAlign = TextAlign.Center,
-            )
-            Button(onClick = onOpenAccount, shape = RoundedCornerShape(12.dp)) {
-                Text("登录红果账号")
-            }
-        }
-        return
-    }
-    val upcoming = account.reservations
+    val colors = COUITheme.colorScheme
+    val signedIn = account.sessionStatus == AccountSessionStatus.LOGGED_IN
+    val upcoming = if (!signedIn) emptyList() else account.reservations
         .filter { it.card.id !in account.reservationOnlineIds }
         .sortedWith(compareBy<LibraryEntry>({ if (it.updatedAt > 0L) 0 else 1 }, { it.updatedAt }))
-    val online = account.reservations.filter { it.card.id in account.reservationOnlineIds }
+    val online = if (!signedIn) emptyList() else account.reservations.filter { it.card.id in account.reservationOnlineIds }
     val grouped = upcoming.groupBy { entry ->
         releaseDateHeading(account.reservationReleaseTexts[entry.card.id].orEmpty(), entry.updatedAt)
     }
 
-    LazyColumn(
-        modifier = modifier.fillMaxWidth().testTag("calendar_upcoming_list"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+    CouiLazyColumn(
+        modifier = modifier.fillMaxWidth().testTag(if (signedIn) "calendar_upcoming_list" else "calendar_upcoming_signed_out"),
+        contentPadding = contentPadding.mergedWith(PaddingValues(horizontal = 16.dp, vertical = 8.dp).plusNavClearance()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        header()
+        if (!signedIn) {
+            item(key = "signed_out") {
+                EmptyState(
+                    title = "登录后查看预约上线排期",
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 32.dp),
+                    subtitle = "连接红果账号后，将自动同步你在官方和本机预约的待上线新剧及预计上线日期。",
+                    actionText = "登录红果账号",
+                    onActionClick = onOpenAccount,
+                )
+            }
+            return@CouiLazyColumn
+        }
         account.reservationsError?.let { err ->
             item { AccountNotice(err, "重试", onRefresh, !account.busy, "calendar_upcoming_error") }
         }
@@ -586,50 +486,60 @@ internal fun UpcomingScheduleList(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(StatusOk))
-                    Text("已上线 · 可立即观看", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Box(
-                        modifier = Modifier.clip(CircleShape).background(StatusOkSoft).padding(horizontal = 8.dp, vertical = 2.dp),
-                    ) {
-                        Text("${online.size} 部", color = StatusOk, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
+                    Box(Modifier.size(8.dp).background(colors.success, CircleShape))
+                    Text(
+                        "已上线 · 可立即观看",
+                        color = colors.labelPrimary,
+                        style = COUITheme.textStyles.bodyL,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    EditorialBadge("${online.size} 部", colors.success.copy(alpha = 0.14f), contentColor = colors.success)
                 }
             }
             items(online, key = { "online_${it.card.id}" }) { entry ->
-                Surface(
-                    onClick = { onOpenDrama(entry.card) },
-                    color = CardSurface,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, Line),
+                Card(
                     modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 16.dp,
+                    insideMargin = PaddingValues(10.dp),
+                    onClick = { onOpenDrama(entry.card) },
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(
-                            Modifier.width(56.dp).aspectRatio(DramaPosterRatio).clip(RoundedCornerShape(10.dp)).background(Cream),
-                        ) {
-                            Cover(entry.card.cover, entry.card.title, Modifier.fillMaxSize())
-                        }
+                        Cover(entry.card.cover, Modifier.width(56.dp).aspectRatio(DramaPosterRatio), ContentScale.Crop)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(entry.card.title, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                entry.card.title,
+                                color = colors.labelPrimary,
+                                style = COUITheme.textStyles.bodyM,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                             if (entry.card.episodeCount > 0) {
-                                Text("全 ${entry.card.episodeCount} 集", color = Muted, fontSize = 11.sp)
+                                Text("全 ${entry.card.episodeCount} 集", color = colors.labelSecondary, style = COUITheme.textStyles.caption)
                             }
-                            Text("已上线 · 点击立即观看", color = StatusOk, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "已上线 · 点击立即观看",
+                                color = colors.success,
+                                style = COUITheme.textStyles.bodyXS,
+                                fontWeight = FontWeight.SemiBold,
+                            )
                             CancelReservationButton(entry.card, account, accountModel)
                         }
-                        Surface(shape = CircleShape, color = Orange) {
-                            Text(
-                                "去观看",
-                                color = OnOrange,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            )
-                        }
+                        TextButton(
+                            text = "去观看",
+                            onClick = { onOpenDrama(entry.card) },
+                            minWidth = 0.dp,
+                            minHeight = 32.dp,
+                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                            insideMargin = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            textStyle = COUITheme.textStyles.buttonM,
+                            materialBackdrop = false,
+                        )
                     }
                 }
             }
@@ -641,35 +551,50 @@ internal fun UpcomingScheduleList(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(Orange))
-                    Text(heading, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Text("${entries.size} 部", color = Muted, fontSize = 12.sp)
+                    Box(Modifier.size(8.dp).background(colors.primary, CircleShape))
+                    Text(
+                        heading,
+                        color = colors.labelPrimary,
+                        style = COUITheme.textStyles.bodyL,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text("${entries.size} 部", color = colors.labelSecondary, style = COUITheme.textStyles.bodyXS)
                 }
             }
             items(entries, key = { "upcoming_${heading}_${it.card.id}" }) { entry ->
                 val label = releaseLabel(account.reservationReleaseTexts[entry.card.id].orEmpty(), entry.updatedAt)
                     .ifEmpty { "待公布上线时间" }
                 val (topStamp, bottomStamp) = parseScheduleTearOff(label)
-                Surface(
-                    color = CardSurface,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, Line),
+                Card(
                     modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 16.dp,
+                    insideMargin = PaddingValues(10.dp),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         ScheduleTearOffBadge(topLabel = topStamp, bottomLabel = bottomStamp, highlighted = bottomStamp == "明日" || bottomStamp == "今日")
-                        Box(
-                            Modifier.width(52.dp).aspectRatio(DramaPosterRatio).clip(RoundedCornerShape(10.dp)).background(Cream),
-                        ) {
-                            Cover(entry.card.cover, entry.card.title, Modifier.fillMaxSize())
-                        }
+                        Cover(entry.card.cover, Modifier.width(52.dp).aspectRatio(DramaPosterRatio), ContentScale.Crop)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(entry.card.title, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(label, color = AccentInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                entry.card.title,
+                                color = colors.labelPrimary,
+                                style = COUITheme.textStyles.bodyM,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                label,
+                                color = colors.primaryText,
+                                style = COUITheme.textStyles.bodyXS,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                             CancelReservationButton(entry.card, account, accountModel)
                         }
                     }

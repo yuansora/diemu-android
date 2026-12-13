@@ -33,7 +33,7 @@ class MyPageFlowTest {
         entry.performScrollTo().assertTextContains("观看统计").performClick()
         compose.onNodeWithTag("watch_stats_screen").assertExists()
         compose.onNodeWithTag("nav_mine").assertDoesNotExist()
-        compose.onNodeWithTag("watch_stats_back").performClick()
+        compose.onNodeWithTag("coui_back").performClick() // 观看统计改用 COUI 页面骨架，返回键是 CouiPageTopBar 的 coui_back
         compose.onNodeWithTag("my_screen").assertExists()
         entry.performScrollTo().performClick()
         compose.onNodeWithTag("my_watch_heatmap").assertExists()

@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import com.hongguo.android.ui.AppMotion
 import com.hongguo.android.ui.AnimatedLoadingSwap
 import com.hongguo.android.ui.AppHaptic
 import com.hongguo.android.ui.rememberAppHaptics
@@ -601,8 +602,8 @@ private fun AccountCinemaTopBar(
     startup: Boolean = false,
     scrollBehavior: ScrollBehavior? = null,
 ) {
-    val barBg by animateColorAsState(if (overHero) COUITheme.colorScheme.primary else COUITheme.colorScheme.backgroundWithCard, tween(200), label = "account_bar_bg")
-    val titleColor by animateColorAsState(if (overHero) COUITheme.colorScheme.labelOnColor else COUITheme.colorScheme.labelPrimary, tween(200), label = "account_bar_fg")
+    val barBg by animateColorAsState(if (overHero) COUITheme.colorScheme.primary else COUITheme.colorScheme.backgroundWithCard, AppMotion.colorSpec(), label = "account_bar_bg")
+    val titleColor by animateColorAsState(if (overHero) COUITheme.colorScheme.labelOnColor else COUITheme.colorScheme.labelPrimary, AppMotion.colorSpec(), label = "account_bar_fg")
     var menuOpen by remember { mutableStateOf(false) }
     val menuHaptics = rememberAppHaptics()
 

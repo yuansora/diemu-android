@@ -44,7 +44,14 @@ import com.hongguo.android.danmaku.DanmakuPrefs
 import com.hongguo.android.danmaku.DanmakuSettings
 import androidx.compose.foundation.layout.PaddingValues
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
+import io.github.suqi8.coui.kmp.basic.BasicComponentDefaults
+import io.github.suqi8.coui.kmp.basic.CardListPosition
+import io.github.suqi8.coui.kmp.basic.IconButton
+import io.github.suqi8.coui.kmp.basic.SegmentButton
+import io.github.suqi8.coui.kmp.basic.SegmentButtonDefaults
+import io.github.suqi8.coui.kmp.preference.WindowDropdownPreference
 import io.github.suqi8.coui.kmp.basic.TextButton
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import io.github.suqi8.coui.kmp.basic.Switch
 import io.github.suqi8.coui.kmp.basic.SwitchDefaults
 import io.github.suqi8.coui.kmp.basic.Text
@@ -68,32 +75,47 @@ import androidx.compose.ui.text.input.ImeAction
 /** 弹幕开关与设置的图标入口，尺寸刚好贴在倍速左边，横竖屏一致。 */
 @Composable
 internal fun DanmakuControl(enabled: Boolean, onToggle: () -> Unit, onSettings: () -> Unit, modifier: Modifier = Modifier) {
+    // COUI 第二十轮（B6）：两个入口改 COUI IconButton（扁平、无材质——COUI 默认的玻璃材质按页面底色
+    // 设计，压在视频上会发灰）。开关的 32dp 圆底色沿用原值；外圈 48dp 只接住擦边点击，不画按压。
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(48.dp).clip(CircleShape)
-            .clickable(onClickLabel = if (enabled) "关闭弹幕" else "开启弹幕", onClick = onToggle)
+        val toggleLabel = if (enabled) "关闭弹幕" else "开启弹幕"
+        Box(Modifier.size(48.dp)
+            .clickable(interactionSource = null, indication = null, onClickLabel = toggleLabel, role = Role.Button, onClick = onToggle)
             .testTag("player_danmaku")
-            .semantics { contentDescription = if (enabled) "关闭弹幕" else "开启弹幕" },
+            .semantics { contentDescription = toggleLabel },
             contentAlignment = Alignment.Center) {
-            Box(Modifier.size(32.dp).clip(CircleShape)
-                .background(if (enabled) COUITheme.colorScheme.primary.copy(alpha = .22f)
-                    else COUITheme.colorScheme.labelOnColor.copy(alpha = .10f)), contentAlignment = Alignment.Center) {
+            IconButton(
+                onClick = onToggle,
+                modifier = Modifier.size(32.dp).clearAndSetSemantics { },
+                material = false,
+                backgroundColor = if (enabled) COUITheme.colorScheme.primary.copy(alpha = .22f)
+                    else COUITheme.colorScheme.labelOnColor.copy(alpha = .10f),
+                cornerRadius = 16.dp,
+                minWidth = 32.dp,
+                minHeight = 32.dp,
+            ) {
                 DanmakuGlyph(enabled = enabled,
                     tint = if (enabled) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelOnColor.copy(alpha = .6f),
                     modifier = Modifier.size(19.dp))
             }
         }
-        Box(Modifier.size(48.dp).clip(CircleShape)
-            .clickable(onClickLabel = "弹幕设置", onClick = onSettings)
-            .testTag("player_danmaku_settings")
-            .semantics { contentDescription = "弹幕设置" },
-            contentAlignment = Alignment.Center) {
+        IconButton(
+            onClick = onSettings,
+            modifier = Modifier.size(48.dp)
+                .testTag("player_danmaku_settings")
+                .semantics { contentDescription = "弹幕设置" },
+            material = false,
+            cornerRadius = 24.dp,
+            minWidth = 48.dp,
+            minHeight = 48.dp,
+        ) {
             DanmakuGlyph(enabled = true, tint = COUITheme.colorScheme.labelOnColor.copy(alpha = .82f), settings = true,
                 modifier = Modifier.size(19.dp))
         }
     }
 }
 
-/** 弹幕设置在空间不足时换行，并在小屏幕上垂直滚动。 */
+/** 弹幕设置：每行一个 COUI 分段按钮，空间不足时分段换到标题下方，在小屏幕上垂直滚动。 */
 @Composable
 internal fun DanmakuSettingsPanel(
     settings: DanmakuSettings,
@@ -168,78 +190,59 @@ internal fun DanmakuSettingsPanel(
     }
 }
 
+/**
+ * COUI 第二十轮（B3）：一行设置 = 标题 + COUI [SegmentButton]（ColorOS 分段按钮，滑块拖动 / 按压形变 /
+ * 触感都是库自带），取代手绘分段条。宽度按 COUI 分段最小宽度（[SegmentButtonDefaults.SegmentMinWidth]
+ * 52dp，随字体缩放）判断：放得下标题 + 全部分段就同排；放不下就标题在上、分段整行；连整行都放
+ * 不下（极窄窗口 / 超大字体）时不挤压截断，改用 COUI 下拉选择行 [WindowDropdownPreference]——用
+ * Window 变体，因为竖屏时本面板在 WindowBottomSheet 自己的窗口里，Overlay 弹层会被压在它下面。
+ * 播放器固定深色主题，分段用 COUI 默认深色配色；弹幕关闭时分段文字降到 disabled 色（COUI
+ * SegmentButton 的 enabled=false 只拦触摸、不改外观）。
+ */
 @Composable
 private fun DanmakuChoiceRow(label: String, labels: List<String>, selected: Int, enabled: Boolean, onSelect: (Int) -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val choiceHaptics = rememberAppHaptics()
+    val select: (Int) -> Unit = { index -> if (index != selected) { choiceHaptics(AppHaptic.Tap); onSelect(index) } }
+    BoxWithConstraints(Modifier.fillMaxWidth().testTag("player_danmaku_choice_$label")) {
         val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
         val labelWidth = 74.dp * fontScale
-        val choiceWidth = 48.dp * fontScale + 1.dp
-        val inline = maxWidth - labelWidth >= choiceWidth * labels.size
+        val segmentsWidth = SegmentButtonDefaults.SegmentMinWidth * fontScale * labels.size + SegmentButtonDefaults.Padding * 2
+        val titleColor = COUITheme.colorScheme.labelOnColor.copy(alpha = if (enabled) .9f else .45f)
         val title: @Composable (Modifier) -> Unit = { modifier ->
-            Text(label, style = COUITheme.textStyles.bodyS,
-                color = COUITheme.colorScheme.labelOnColor.copy(alpha = if (enabled) .9f else .45f),
-                modifier = modifier)
+            Text(label, style = COUITheme.textStyles.bodyS, color = titleColor, modifier = modifier)
         }
-        if (inline) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        val segments: @Composable (Modifier) -> Unit = { modifier ->
+            val textColor = if (enabled) COUITheme.colorScheme.labelPrimary else COUITheme.colorScheme.disabledNeutral
+            SegmentButton(
+                items = labels,
+                selectedIndex = selected,
+                onSelectedIndexChange = select,
+                modifier = modifier,
+                enabled = enabled,
+                hapticFeedbackEnabled = false,
+                responsiveWidthEnabled = false,
+                colors = SegmentButtonDefaults.segmentButtonColors(selectedTextColor = textColor, unselectedTextColor = textColor),
+            )
+        }
+        when {
+            maxWidth - labelWidth >= segmentsWidth -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 title(Modifier.width(labelWidth))
-                Column(Modifier.weight(1f).selectableGroup()) {
-                    DanmakuChoiceStrip(label, labels, labels.indices.toList(), selected, enabled, onSelect)
-                }
+                segments(Modifier.weight(1f))
             }
-        } else {
-            val columns = (maxWidth / choiceWidth).toInt().coerceIn(1, labels.size)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            maxWidth >= segmentsWidth -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 title(Modifier)
-                Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    for (indices in labels.indices.chunked(columns)) {
-                        DanmakuChoiceStrip(label, labels, indices, selected, enabled, onSelect)
-                    }
-                }
+                segments(Modifier.fillMaxWidth())
             }
-        }
-    }
-}
-
-@Composable
-private fun DanmakuChoiceStrip(
-    label: String,
-    labels: List<String>,
-    indices: List<Int>,
-    selected: Int,
-    enabled: Boolean,
-    onSelect: (Int) -> Unit,
-) {
-    val choiceHaptics = rememberAppHaptics()
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).height(IntrinsicSize.Min).clip(CircleShape)
-        .background(COUITheme.colorScheme.labelOnColor.copy(alpha = .12f))) {
-        for ((column, index) in indices.withIndex()) {
-            if (column > 0) {
-                Box(Modifier.width(1.dp).fillMaxHeight()
-                    .background(COUITheme.colorScheme.labelOnColor.copy(alpha = .16f)))
-            }
-            val active = index == selected
-            // 选中态过渡（第十三轮）：底色与字色走 AppMotion.colorSpec 补间，不再瞬变；
-            // 目标色与此前完全一致，只是换法变了。
-            val segmentColor by animateColorAsState(
-                targetValue = if (active) COUITheme.colorScheme.primary.copy(alpha = .92f) else Color.Transparent,
-                animationSpec = AppMotion.colorSpec(), label = "danmakuChoiceSegment",
+            else -> WindowDropdownPreference(
+                items = labels,
+                selectedIndex = selected,
+                title = label,
+                titleColor = BasicComponentDefaults.titleColor(color = titleColor),
+                insideMargin = PaddingValues(vertical = 10.dp),
+                cardListPosition = CardListPosition.None,
+                enabled = enabled,
+                onSelectedIndexChange = select,
             )
-            val segmentTextColor by animateColorAsState(
-                targetValue = when {
-                    active -> COUITheme.colorScheme.onPrimary
-                    enabled -> COUITheme.colorScheme.labelOnColor.copy(alpha = .72f)
-                    else -> COUITheme.colorScheme.labelOnColor.copy(alpha = .32f)
-                },
-                animationSpec = AppMotion.colorSpec(), label = "danmakuChoiceText",
-            )
-            Box(Modifier.weight(1f).fillMaxHeight().testTag("player_danmaku_choice_${label}_$index")
-                .background(segmentColor)
-                .selectable(selected = active, enabled = enabled, role = Role.RadioButton) { choiceHaptics(AppHaptic.Tap); onSelect(index) }
-                .padding(horizontal = 4.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
-                Text(labels[index], style = COUITheme.textStyles.bodyXS, color = segmentTextColor,
-                    fontSize = 12.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
-            }
         }
     }
 }

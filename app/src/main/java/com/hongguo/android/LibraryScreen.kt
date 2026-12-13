@@ -387,14 +387,18 @@ private fun TheaterResumeCard(
                         )
                     }
                     if (managing) {
-                        Box(
+                        // COUI 第二十轮（B8）：管理模式的移除钮改 COUI IconButton（扁平、无材质，底色沿用
+                        // containerSolid，26dp 圆与 15dp 图标不变；按压反馈换成 COUI 的）。
+                        IconButton(
+                            onClick = onRemove,
                             modifier = Modifier
                                 .size(26.dp)
-                                .clip(CircleShape)
-                                .background(colors.containerSolid)
-                                .clickable(role = Role.Button, onClick = onRemove)
                                 .semantics { contentDescription = "从本设备移除《${entry.card.title}》的观看记录" },
-                            contentAlignment = Alignment.Center,
+                            material = false,
+                            backgroundColor = colors.containerSolid,
+                            cornerRadius = 13.dp,
+                            minWidth = 26.dp,
+                            minHeight = 26.dp,
                         ) {
                             Icon(COUIIcons.Close, null, Modifier.size(15.dp), tint = colors.labelSecondary)
                         }
@@ -653,7 +657,10 @@ internal fun LocalClearDialog(history: Boolean, model: HongguoViewModel, onDismi
     ) {
         DialogButtonBar(
             negative = DialogButtonBarAction("取消", onClick = onDismiss),
-            positive = DialogButtonBarAction("确认清空", recommended = true) {
+            positive = null,
+            // COUI 第二十轮（B9）：清空是破坏性操作，按 COUI 规范放 neutral 槽（库画成错误红色），
+            // 不再用主色实心的 recommended 按钮。两个按钮仍并排。
+            neutral = DialogButtonBarAction("确认清空") {
                 onDismiss()
                 if (history) model.clearHistory() else model.clearFavorites()
             },

@@ -5,7 +5,6 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -108,6 +107,8 @@ internal fun DownloadEpisodePicker(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // COUI 第二十轮（B7 延伸）：结果提示走所在宿主的 COUI Snackbar（原为系统 Toast）。
+    val notice = LocalAppNotice.current
     val settings by manager.settings.collectAsStateWithLifecycle()
     val downloads by manager.downloads.collectAsStateWithLifecycle()
     val summary by manager.summary.collectAsStateWithLifecycle()
@@ -145,7 +146,7 @@ internal fun DownloadEpisodePicker(
             try {
                 val count = manager.enqueue(detail, selection, chosenQuality)
                 val message = if (count > 0) "已将 $count 集加入离线缓存" else "所选剧集已在缓存队列或已完成"
-                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                notice(message)
                 onDismiss()
             } catch (cancelled: CancellationException) {
                 throw cancelled

@@ -1,5 +1,7 @@
 package com.hongguo.android
 
+import io.github.suqi8.coui.kmp.anim.COUIMoveEaseEasing
+import io.github.suqi8.coui.kmp.anim.COUIEaseEasing
 import com.hongguo.android.ui.AnimatedIconSwap
 import com.hongguo.android.ui.AppHaptic
 import com.hongguo.android.ui.AppMotion
@@ -20,7 +22,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.LocalActivity
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -144,8 +145,10 @@ import com.hongguo.account.AccountSessionStatus
 import com.hongguo.android.danmaku.DanmakuOverlay
 import com.hongguo.android.danmaku.DanmakuPrefs
 import androidx.media3.common.Player
-import android.widget.Toast
 import io.github.suqi8.coui.kmp.basic.Button
+import io.github.suqi8.coui.kmp.basic.SnackbarDuration
+import io.github.suqi8.coui.kmp.basic.SnackbarHost
+import io.github.suqi8.coui.kmp.basic.SnackbarHostState
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
 import io.github.suqi8.coui.kmp.basic.Icon
@@ -183,9 +186,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.Locale
 
+/** 动画第六轮：播放器控件层显隐 180ms（COUI 无对应时长，保留）、曲线 COUIEaseEasing（coui-ui anim/COUIEaseInterpolators.kt:9）。 */
+private val PlayerChromeFade = tween<Float>(180, easing = COUIEaseEasing)
+
 @Composable
 internal fun EpisodePlayerScreen(state: HongguoUiState, model: HongguoViewModel, accountModel: AccountViewModel? = null,
-                                 active: Boolean = true, onCommentsLogin: () -> Unit = {}) {
+                                 active: Boolean = true, onCommentsLogin: () -> Unit = {},
+                                 snackbarHostState: SnackbarHostState? = null) {
     val detail = state.detail ?: return
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val view = LocalView.current
@@ -250,6 +257,7 @@ internal fun EpisodePlayerScreen(state: HongguoUiState, model: HongguoViewModel,
                 portraitImmersive = portraitImmersive,
                 onPortraitImmersiveChange = { portraitImmersive = it },
                 onCommentsLogin = onCommentsLogin,
+                snackbarHostState = snackbarHostState,
             )
         }
     }
@@ -297,7 +305,7 @@ private suspend fun PagerState.followLandscapeEpisodeDrag(
         val releaseDistance = distance()
         updateTargetPage(target)
         if (releaseDistance != destination) {
-            animate(releaseDistance, destination, animationSpec = tween(EpisodeSlideMillis, easing = FastOutSlowInEasing)) { value, _ ->
+            animate(releaseDistance, destination, animationSpec = tween(EpisodeSlideMillis, easing = COUIMoveEaseEasing)) { value, _ ->
                 scrollBy(value - distance())
             }
         }
@@ -341,7 +349,7 @@ internal fun rememberEpisodeLoadingAllowed(
 @Composable
 private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail: DramaDetail, accountModel: AccountViewModel?,
                          active: Boolean, portraitImmersive: Boolean, onPortraitImmersiveChange: (Boolean) -> Unit,
-                         onCommentsLogin: () -> Unit) {
+                         onCommentsLogin: () -> Unit, snackbarHostState: SnackbarHostState?) {
     if (detail.episodes.isEmpty()) return
     val selected = state.episodePosition.coerceIn(detail.episodes.indices)
     val pager = rememberPagerState(initialPage = selected, pageCount = { detail.episodes.size })
@@ -518,7 +526,10 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         }
     }
     val activity = LocalActivity.current
-    val context = LocalContext.current
+    // COUI 第二十轮（B7）：播放器里的提示改 COUI Snackbar，宿主就在播放器里（压在视频上可见、
+    // 全屏横屏也在）；App 传入共用的宿主，让播放器打开时的其它提示（如更新提示）也显示在这里。
+    val playerSnackbar = snackbarHostState ?: remember { SnackbarHostState() }
+    val noticeScope = rememberCoroutineScope()
     val configuration = LocalConfiguration.current
     val compactControls = configuration.screenWidthDp < 360 || LocalDensity.current.fontScale > 1.2f
     var lockRequested by rememberSaveable(detail.id, landscape) { mutableStateOf(false) }
@@ -660,7 +671,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     val showBlackCover = failed || (!frameReady && !keepPicture)
     val pictureCover = animateFloatAsState(
         targetValue = if (showBlackCover) 1f else 0f,
-        animationSpec = tween(if (showBlackCover || state.lastTransitionAutomatic) 0 else 240),
+        animationSpec = tween(if (showBlackCover || state.lastTransitionAutomatic) 0 else 240, easing = COUIEaseEasing),
         label = "first_frame_fade",
     )
     // Pin the picture to the visible page for the frame before scrollToPage catches up.
@@ -745,7 +756,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         if (video.requestId != pending.first) {
             pendingQualityNotice = null
             qualityFallbackNotice(pending.second, video.qualityLabel)?.let {
-                Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+                playerSnackbar.showSnackbar(it)
             }
         }
     }
@@ -783,7 +794,9 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     val openMore: (PlayerMoreSubview) -> Unit = { subview -> moreSubview = subview; showMore = true }
     val dismissMore = { showMore = false; moreSubview = PlayerMoreSubview.MAIN }
     val enterPip = {
-        if (!pip.enter()) Toast.makeText(context, "系统未允许小窗播放，可在系统设置中为本应用开启画中画", Toast.LENGTH_LONG).show()
+        if (!pip.enter()) noticeScope.launch {
+            playerSnackbar.showSnackbar("系统未允许小窗播放，可在系统设置中为本应用开启画中画", duration = SnackbarDuration.Long)
+        }
     }
     val togglePortraitImmersive = {
         if (portraitImmersive) {
@@ -1022,8 +1035,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         AnimatedVisibility(
             visible = gestureHud != null && landscape && !touchLocked && !inPip && dragFrom == null,
             modifier = Modifier.align(Alignment.Center),
-            enter = fadeIn(tween(120)),
-            exit = fadeOut(tween(180)),
+            enter = fadeIn(tween(120, easing = COUIEaseEasing)),
+            exit = fadeOut(tween(180, easing = COUIEaseEasing)),
         ) {
             renderedGestureHud?.let { (kind, level) -> PlayerGestureHud(kind, level) }
         }
@@ -1032,7 +1045,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         AnimatedVisibility(
             (doubleSpeedHeld || lockHint != null) && activeVideo != null && !sheetOpen,
             Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp),
-            enter = fadeIn(tween(180)), exit = fadeOut(tween(180)),
+            enter = fadeIn(PlayerChromeFade), exit = fadeOut(PlayerChromeFade),
         ) {
             Row(Modifier.clip(RoundedCornerShape(50)).background(PlayerPanelColor.copy(alpha = .85f))
                 .padding(horizontal = 13.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1053,8 +1066,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         AnimatedVisibility(
             visible = !holdActive && !inPip && noticeText != null,
             modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 54.dp),
-            enter = fadeIn(tween(160)),
-            exit = fadeOut(tween(180)),
+            enter = fadeIn(tween(160, easing = COUIEaseEasing)),
+            exit = fadeOut(PlayerChromeFade),
         ) {
             if (noticeText != null) {
                 Text(
@@ -1072,7 +1085,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
 
         // The status icons still need contrast on bright frames when portrait playback hides its controls.
         if (!landscape && !inPip && !showComments) {
-            AnimatedVisibility(chromeHidden, Modifier.align(Alignment.TopCenter), enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
+            AnimatedVisibility(chromeHidden, Modifier.align(Alignment.TopCenter), enter = fadeIn(PlayerChromeFade), exit = fadeOut(PlayerChromeFade)) {
                 Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(
                     0f to Color.Black.copy(alpha = .6f), .65f to Color.Black.copy(alpha = .38f), 1f to Color.Transparent,
                 ))) {
@@ -1081,7 +1094,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 }
             }
         }
-        if (!touchLocked) AnimatedVisibility(!chromeHidden, Modifier.align(Alignment.TopCenter), enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
+        if (!touchLocked) AnimatedVisibility(!chromeHidden, Modifier.align(Alignment.TopCenter), enter = fadeIn(PlayerChromeFade), exit = fadeOut(PlayerChromeFade)) {
             PlayerTopBar(episodeIndex = visibleEpisode.index.takeUnless { switching }, episodeCount = detail.episodes.size,
                 modifier = Modifier.onSizeChanged { topChromeHeightPx = it.height },
                 // Full screen hides the status bar; keeping its height there pushed the title down. A bar swiped in
@@ -1125,7 +1138,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         }
 
         // Keep the middle and subtitle area clear. Controls occupy only the lower edge of the frame.
-        if (!touchLocked) AnimatedVisibility(!chromeHidden, Modifier.align(Alignment.BottomCenter), enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
+        if (!touchLocked) AnimatedVisibility(!chromeHidden, Modifier.align(Alignment.BottomCenter), enter = fadeIn(PlayerChromeFade), exit = fadeOut(PlayerChromeFade)) {
         Column(Modifier.fillMaxWidth()
             .onSizeChanged { bottomChromeHeightPx = it.height }
             .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .74f))))
@@ -1199,14 +1212,12 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         }
         }
 
-        if (active && showSpeed && !chromeHidden) speedAnchor?.let { anchor ->
-            PlaybackOptionPicker(state.effectivePlaybackSpeed, PlaybackSpeeds.asReversed(), anchor, playerOrigin,
-                tag = "player_speed", optionName = "倍速", label = ::playbackSpeedLabel,
-                onSelect = { model.setPlaybackSpeed(it); showSpeed = false }, onDismiss = { showSpeed = false })
-        }
-        if (active && showQuality && !chromeHidden) qualityAnchor?.let { anchor ->
-            PlaybackOptionPicker(state.playbackQuality, PlaybackQualities, anchor, playerOrigin,
-                tag = "player_quality", optionName = "清晰度", label = ::playbackQualityLabel,
+        PlaybackOptionPicker(active && showSpeed && !chromeHidden, state.effectivePlaybackSpeed, PlaybackSpeeds.asReversed(),
+            speedAnchor, playerOrigin, tag = "player_speed", label = ::playbackSpeedLabel,
+            onSelect = { model.setPlaybackSpeed(it); showSpeed = false }, onDismiss = { showSpeed = false })
+        run {
+            PlaybackOptionPicker(active && showQuality && !chromeHidden, state.playbackQuality, PlaybackQualities,
+                qualityAnchor, playerOrigin, tag = "player_quality", label = ::playbackQualityLabel,
                 onSelect = { quality ->
                     applyQualitySelection(quality)
                     showQuality = false
@@ -1265,8 +1276,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             AnimatedVisibility(
                 visible = !chromeHidden && !seeking && !sheetOpen,
                 modifier = Modifier.align(Alignment.CenterStart),
-                enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.88f),
-                exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.88f),
+                enter = fadeIn(PlayerChromeFade) + scaleIn(tween(180, easing = COUIMoveEaseEasing), initialScale = 0.88f),
+                exit = fadeOut(tween(140, easing = COUIEaseEasing)) + scaleOut(tween(140, easing = COUIMoveEaseEasing), targetScale = 0.88f),
             ) {
                 PlayerLockButton(locked = false, modifier = Modifier, onClick = { lockRequested = true })
             }
@@ -1279,8 +1290,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             AnimatedVisibility(
                 visible = levelControlsVisible,
                 modifier = Modifier.align(Alignment.Center),
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(180)),
+                enter = fadeIn(PlayerChromeFade),
+                exit = fadeOut(PlayerChromeFade),
             ) {
                 PlayerLevelControls(
                     openControl = levelControl,
@@ -1328,6 +1339,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 )
             }
         }
+        if (active && !inPip) SnackbarHost(playerSnackbar, Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+            .navigationBarsPadding().padding(bottom = 96.dp).testTag("player_snackbar"))
     }
 
     // Portrait keeps bottom sheets; full screen uses the side panels above.
@@ -1396,18 +1409,24 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     }
 
     if (showDownloadPicker && active) {
-        DownloadEpisodePicker(
-            detail = detail,
-            quality = state.playbackQuality,
-            manager = model.downloadManager,
-            currentEpisodeIndex = selected,
-            onOpenManager = {
-                showDownloadPicker = false
-                model.closePlayer()
-                model.openDownloadManager()
-            },
-            onDismiss = { showDownloadPicker = false },
-        )
+        // 缓存结果提示显示在播放器自己的 COUI Snackbar 宿主里（主页宿主此时被播放器盖住）。
+        val playerNotice: (String) -> Unit = remember(playerSnackbar) {
+            { msg -> noticeScope.launch { playerSnackbar.showSnackbar(msg) } }
+        }
+        CompositionLocalProvider(LocalAppNotice provides playerNotice) {
+            DownloadEpisodePicker(
+                detail = detail,
+                quality = state.playbackQuality,
+                manager = model.downloadManager,
+                currentEpisodeIndex = selected,
+                onOpenManager = {
+                    showDownloadPicker = false
+                    model.closePlayer()
+                    model.openDownloadManager()
+                },
+                onDismiss = { showDownloadPicker = false },
+            )
+        }
     }
 }
 
@@ -1542,8 +1561,8 @@ private fun EpisodePlayerLayout(
             }
             commentsTransition.AnimatedVisibility(
                 visible = { it },
-                enter = expandVertically(expandFrom = Alignment.Top, animationSpec = tween(260)),
-                exit = shrinkVertically(shrinkTowards = Alignment.Top, animationSpec = tween(220)),
+                enter = expandVertically(expandFrom = Alignment.Top, animationSpec = tween(260, easing = COUIMoveEaseEasing)),
+                exit = shrinkVertically(shrinkTowards = Alignment.Top, animationSpec = tween(220, easing = COUIMoveEaseEasing)),
             ) {
                 Column(Modifier.fillMaxWidth().height(drawerHeight)) {
                     drawer(Modifier.weight(1f).fillMaxWidth()

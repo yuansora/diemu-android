@@ -87,6 +87,7 @@ import coil.request.ImageRequest
 import com.hongguo.account.AccountViewModel
 import io.github.suqi8.coui.kmp.basic.TextButton
 import io.github.suqi8.coui.kmp.basic.Button
+import io.github.suqi8.coui.kmp.basic.ChipTabRow
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.COUIScrollBehavior
 import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
@@ -857,28 +858,22 @@ private fun LazyListScope.detailEpisodes(
                 style = COUITheme.textStyles.headlineS.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold),
                 color = COUITheme.colorScheme.labelPrimary
             )
-            Row(
-                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (ranges.size > 1) {
-                    ranges.forEachIndexed { i, indices ->
-                        val selected = i == currentRange
-                        Text(
-                            text = "${detail.episodes[indices.first()].index}-${detail.episodes[indices.last()].index}",
-                            style = COUITheme.textStyles.bodyS,
-                            color = if (selected) COUITheme.colorScheme.primaryText else COUITheme.colorScheme.labelSecondary,
-                            fontSize = 13.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            modifier = Modifier
-                                .quietSelectable(selected) { onRange(i) }
-                                .heightIn(min = 36.dp)
-                                .wrapContentHeight()
-                                .testTag("episode_range_$i"),
-                        )
-                    }
+            // COUI 第二十轮（B5）：选集范围改用 COUI ChipTabRow（COUIChipTabLayout 胶囊 tab，自带横向
+            // 滚动、边缘渐隐、点选被截断的胶囊会自动滚入视野）。只有一段时不显示，与原来一致。
+            if (ranges.size > 1) {
+                val rangeLabels = ranges.map { indices ->
+                    "${detail.episodes[indices.first()].index}-${detail.episodes[indices.last()].index}"
                 }
+                ChipTabRow(
+                    tabs = rangeLabels,
+                    selectedTabIndex = currentRange,
+                    onTabSelected = onRange,
+                    modifier = Modifier.weight(1f).testTag("episode_ranges"),
+                    // 头部行已有 16dp 页边距，胶囊不再叠库默认的 16dp 内缩。
+                    horizontalPadding = 0.dp,
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
             }
             if (detail.episodes.size > 1) {
                 // COUI 第十九轮：COUI 无底色 Button（内容 lambda 放图标 + 文字），尺寸、间距、颜色沿用原值。

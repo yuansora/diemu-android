@@ -1,5 +1,7 @@
 package com.hongguo.android
 
+import io.github.suqi8.coui.kmp.anim.COUIMoveEaseEasing
+import io.github.suqi8.coui.kmp.anim.COUIEaseEasing
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -54,7 +56,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hongguo.android.ui.coui.panelBlur
+import androidx.compose.ui.unit.Constraints
+import io.github.suqi8.coui.kmp.basic.DropdownImpl
+import io.github.suqi8.coui.kmp.basic.ListPopupColumn
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.overlay.OverlayListPopup
 import io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults
 import io.github.suqi8.coui.kmp.theme.LocalContentColor
 import io.github.suqi8.coui.kmp.squircle.SquircleShape
@@ -94,14 +100,14 @@ internal fun PlayerSidePanel(visible: Boolean, onDismiss: () -> Unit, tag: Strin
         // dim = false keeps the picture at full brightness; the transparent layer still closes on a tap.
         // The dim itself is black over the video (a video scrim, not UI chrome), so it stays black
         // in both themes; only the panel behind it follows the theme / blur.
-        AnimatedVisibility(presented, enter = fadeIn(tween(200)), exit = fadeOut(tween(180))) {
+        AnimatedVisibility(presented, enter = fadeIn(tween(200, easing = COUIEaseEasing)), exit = fadeOut(tween(180, easing = COUIEaseEasing))) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (dim) .38f else 0f))
                 .testTag("${tag}_scrim")
                 .pointerInput(onDismiss) { detectTapGestures { onDismiss() } })
         }
         val offscreen: (Int) -> Int = if (fromStart) { width -> -width } else { width -> width }
         AnimatedVisibility(presented, Modifier.align(if (fromStart) Alignment.CenterStart else Alignment.CenterEnd),
-            enter = slideInHorizontally(tween(240), offscreen), exit = slideOutHorizontally(tween(200), offscreen)) {
+            enter = slideInHorizontally(tween(240, easing = COUIMoveEaseEasing), offscreen), exit = slideOutHorizontally(tween(200, easing = COUIMoveEaseEasing), offscreen)) {
             Column(Modifier.width(panelWidth).fillMaxHeight().testTag(tag)
                 .clip(if (fromStart) RoundedCornerShape(topEnd = PlayerPanelRadius, bottomEnd = PlayerPanelRadius)
                     else RoundedCornerShape(topStart = PlayerPanelRadius, bottomStart = PlayerPanelRadius))
@@ -119,59 +125,48 @@ internal fun PlayerSidePanel(visible: Boolean, onDismiss: () -> Unit, tag: Strin
 }
 
 /**
- * Playback options open in a short vertical list beside their anchor.
- * [anchor] is the button's bounds and [origin] the player's top-left, both in root coordinates.
+ * 倍速 / 清晰度选择（COUI 第二十轮 B2）：COUI [OverlayListPopup] + [ListPopupColumn] + [DropdownImpl] 行，
+ * 与关于软件页 ⋮ 菜单同一套（ColorOS 17 `COUIPopupListWindow`：重力路径弹出、整列按压滑选、选中行
+ * 打勾、点外面关闭，开合动画全是库自带的弹簧）。
+ *
+ * 锚定：[anchor] 是按钮在根坐标里的边界、[origin] 是播放器左上角。这里在播放器里按锚点放一个
+ * 与按钮同位同大的空 Box 作为弹层父节点——OverlayListPopup 以父节点的 `positionInWindow` 为锚，
+ * 弹层画在根 Scaffold（MainActivity 的 AppOverlayHost）铺满整窗的宿主里，可用区域按当下可见的
+ * 系统栏计算（`rememberListPopupLayoutInfo` 用 `WindowInsets.statusBars / navigationBars`），全屏
+ * 沉浸时系统栏隐藏、可用区域就是整窗，所以横屏全屏下同样贴着按钮、放不下时翻到上方。
+ * 始终组合、只切 [show]，库的收起动画才能播完。
  */
 @Composable
 internal fun <T : Any> PlaybackOptionPicker(
-    current: T, options: List<T>, anchor: Rect, origin: Offset, tag: String, optionName: String,
+    show: Boolean, current: T, options: List<T>, anchor: Rect?, origin: Offset, tag: String,
     label: (T) -> String, onSelect: (T) -> Unit, onDismiss: () -> Unit,
 ) {
+    if (anchor == null) return
     val pickerHaptics = rememberAppHaptics()
-    BackHandler(onBack = onDismiss)
-    Box(Modifier.fillMaxSize().testTag("${tag}_scrim").pointerInput(onDismiss) { detectTapGestures { onDismiss() } })
-    Column(Modifier
-        .layout { measurable, constraints ->
-            val gap = 6.dp.roundToPx()
-            val edge = 12.dp.roundToPx()
-            val above = ((anchor.top - origin.y).roundToInt() - gap - edge).coerceAtLeast(0)
-            val below = (constraints.maxHeight - (anchor.bottom - origin.y).roundToInt() - gap - edge).coerceAtLeast(0)
-            val maxHeight = maxOf(above, below).coerceIn(0, (constraints.maxHeight - edge * 2).coerceAtLeast(0))
-            val list = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0, maxHeight = maxHeight))
-            layout(constraints.maxWidth, constraints.maxHeight) {
-                val x = (anchor.center.x - origin.x - list.width / 2f).roundToInt()
-                    .coerceIn(0, (constraints.maxWidth - list.width).coerceAtLeast(0))
-                val y = if (above >= list.height) ((anchor.top - origin.y).roundToInt() - gap - list.height).coerceAtLeast(edge)
-                    else ((anchor.bottom - origin.y).roundToInt() + gap).coerceAtMost((constraints.maxHeight - list.height - edge).coerceAtLeast(0))
-                list.place(x, y)
-            }
+    BackHandler(enabled = show, onBack = onDismiss)
+    Box(Modifier.layout { measurable, _ ->
+        val width = anchor.width.roundToInt().coerceAtLeast(0)
+        val height = anchor.height.roundToInt().coerceAtLeast(0)
+        val placeable = measurable.measure(Constraints.fixed(width, height))
+        layout(0, 0) {
+            placeable.place((anchor.left - origin.x).roundToInt(), (anchor.top - origin.y).roundToInt())
         }
-        .width(IntrinsicSize.Max)
-        .clip(PlayerPopoverShape)
-        .background(PlayerPanelColor.copy(alpha = .94f))
-        .couiVerticalScroll(rememberScrollState())
-        .padding(vertical = 6.dp)
-        .testTag("${tag}_list")) {
-        options.forEach { option ->
-            val isSelected = current == option
-            val optionLabel = label(option)
-            val optionId = option.toString().ifEmpty { "auto" }
-            // 选中态过渡（第十三轮）：字色走 AppMotion.colorSpec 补间，不再瞬变；
-            // 字重仍按选中即时切换（字重不可补间，目标值与此前一致）。
-            val optionColor by animateColorAsState(
-                targetValue = if (isSelected) COUITheme.colorScheme.primaryText else COUITheme.colorScheme.labelOnColor,
-                animationSpec = AppMotion.colorSpec(), label = "playbackOptionColor",
-            )
-            Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("${tag}_$optionId")
-                .semantics { selected = isSelected; contentDescription = "$optionLabel$optionName" }
-                .clickable { pickerHaptics(AppHaptic.Tap); onSelect(option) }.padding(horizontal = 22.dp),
-                contentAlignment = Alignment.Center) {
-                // Base style is the COUI token; the selected-state weight stays an explicit
-                // param (COUI Text lets explicit params override the style), so the size/weight
-                // still follow the selection exactly as before.
-                Text(optionLabel, style = COUITheme.textStyles.bodyM,
-                    color = optionColor, fontSize = 14.sp,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+    }) {
+        OverlayListPopup(
+            show = show,
+            popupModifier = Modifier.testTag("${tag}_list"),
+            onDismissRequest = onDismiss,
+        ) {
+            ListPopupColumn {
+                options.forEachIndexed { index, option ->
+                    DropdownImpl(
+                        text = label(option),
+                        optionSize = options.size,
+                        isSelected = current == option,
+                        index = index,
+                        onSelectedIndexChange = { pickerHaptics(AppHaptic.Tap); onSelect(options[it]) },
+                    )
+                }
             }
         }
     }

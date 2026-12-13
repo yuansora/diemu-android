@@ -157,9 +157,10 @@ internal fun AccountConfirmationDialogs(
         ) {
             DialogButtonBar(
                 negative = DialogButtonBarAction(text = "取消", onClick = onDismissLogout),
-                positive = DialogButtonBarAction(
+                positive = null,
+                // COUI 第二十轮（B9）：退出 / 清除登录态是破坏性操作，放 COUI neutral 槽（错误红色）。
+                neutral = DialogButtonBarAction(
                     text = if (localReset) "清除登录态" else "退出账号",
-                    recommended = true,
                     onClick = onLogout,
                 ),
             )
@@ -184,9 +185,10 @@ internal fun AccountConfirmationDialogs(
         ) {
             DialogButtonBar(
                 negative = DialogButtonBarAction(text = "保留", onClick = onDismissRemove),
-                positive = DialogButtonBarAction(
+                positive = null,
+                // COUI 第二十轮（B9）：取消收藏是破坏性操作，放 COUI neutral 槽（错误红色）。
+                neutral = DialogButtonBarAction(
                     text = "取消收藏",
-                    recommended = true,
                     onClick = { onRemove(entry) },
                 ),
             )

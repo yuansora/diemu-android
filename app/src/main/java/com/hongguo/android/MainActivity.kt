@@ -4,7 +4,6 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import android.content.res.Configuration
 import android.content.Intent
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -36,6 +35,9 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.staticCompositionLocalOf
+import kotlinx.coroutines.launch
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.Composable
@@ -138,6 +140,12 @@ class MainActivity : ComponentActivity() {
                 updateState.downloadedFile != null ||
                 updateState.publishedRelease?.isNewerThan(BuildConfig.VERSION_CODE.toLong()) == true)
             val snackbar = remember { SnackbarHostState() }
+            // COUI 第二十轮（B7）：播放器打开时主页的 Snackbar 宿主被播放器盖住，提示改走播放器里的 COUI
+            // Snackbar 宿主（原为系统 Toast）。
+            val playerSnackbar = remember { SnackbarHostState() }
+            // 上游新功能里的短提示（如离线缓存加入队列）同样走 COUI Snackbar；播放器内再覆盖为播放器宿主。
+            val appNoticeScope = rememberCoroutineScope()
+            val appNotice: (String) -> Unit = remember { { msg -> appNoticeScope.launch { snackbar.showSnackbar(msg) } } }
             // The style picks each page's layout; the mode picks light or dark colors for it.
             val layout = state.themeStyle
             val dark = resolveDark(state.themeMode, layout, isSystemInDarkTheme())
@@ -160,6 +168,7 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(
                     LocalDetailPictureUnderBar provides { detailPictureUnderBar = it },
                     LocalAccountHeroUnderBar provides { accountHeroUnderBar = it },
+                    LocalAppNotice provides appNotice,
                 ) {
                 val pageStates = rememberSaveableStateHolder()
                 UpdateInstallLifecycle(updateState, updateModel, this@MainActivity, deferred = !showMain)
@@ -513,7 +522,7 @@ class MainActivity : ComponentActivity() {
                                 val playerOpenActive = transition.targetState == EnterExitState.Visible
                                 HongguoTheme(layout, dark = true, applyToWindow = false) {
                                     EpisodePlayerScreen(state, model, accountModel, active = playerOpenActive,
-                                        onCommentsLogin = openCommentLogin)
+                                        onCommentsLogin = openCommentLogin, snackbarHostState = playerSnackbar)
                                 }
                             }
                             }
@@ -549,7 +558,7 @@ class MainActivity : ComponentActivity() {
                     val failed = updateState.error != null && !updateState.downloading
                     if (state.playerOpen) {
                         updateModel.consumeNotice()
-                        Toast.makeText(this@MainActivity, updateNotice, Toast.LENGTH_SHORT).show()
+                        playerSnackbar.showSnackbar(updateNotice)
                         return@LaunchedEffect
                     }
                     val result = snackbar.showSnackbar(
@@ -677,6 +686,12 @@ internal fun pageTransition(from: String, to: String, direction: LayoutDirection
 
 /** False while a page is animating out, so its back handlers and taps stand down. */
 internal val LocalPageActive = compositionLocalOf { true }
+
+/**
+ * COUI 第二十轮（B7 延伸）：页面里的一次性短提示交给所在宿主的 COUI Snackbar（原为系统 Toast）。
+ * App 根部提供主页宿主，播放器内覆盖为播放器自己的宿主。值是 remember 过的稳定 lambda。
+ */
+internal val LocalAppNotice = staticCompositionLocalOf<(String) -> Unit> { {} }
 
 /** Holds the last successfully composed state of a single detail destination during its exit. */
 private class DetailSnapshot {

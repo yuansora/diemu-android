@@ -6,8 +6,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import io.github.suqi8.coui.kmp.anim.COUIMoveEaseEasing
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -76,6 +76,7 @@ import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.Chip
 import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
 import io.github.suqi8.coui.kmp.basic.Icon
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.ProgressIndicatorDefaults
 import io.github.suqi8.coui.kmp.basic.Surface
@@ -190,7 +191,7 @@ internal fun ImmersiveHome(
     val hasCommentsCard = previewEnabled && commentsCardId != null && items.any { it.id == commentsCardId }
     val drawerFraction by animateFloatAsState(
         targetValue = if (hasCommentsCard && commentsRequested) 1f else 0f,
-        animationSpec = tween(260),
+        animationSpec = tween(260, easing = COUIMoveEaseEasing),
         label = "immersive_comments_reveal",
         finishedListener = { if (it == 0f && !commentsRequested) commentsCardId = null },
     )
@@ -386,7 +387,7 @@ internal fun ImmersiveHome(
             }
         }
         if (commentsVisible) return@BoxWithConstraints
-        val topBarAlpha by animateFloatAsState(if (topHolding) 0.14f else 1f, tween(200), label = "immersive_top_alpha")
+        val topBarAlpha by animateFloatAsState(if (topHolding) 0.14f else 1f, AppMotion.fadeSpec(), label = "immersive_top_alpha")
         // A single gradient covers the video behind both the status icons and the feed controls.
         Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(
             0f to Color.Black.copy(alpha = .60f), .6f to Color.Black.copy(alpha = .32f), 1f to Color.Transparent,
@@ -507,7 +508,7 @@ private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, wat
         }
     } else Modifier
     val wide = isWideLayout()
-    val chromeAlpha by animateFloatAsState(if (preview?.holding == true) 0.14f else 1f, tween(200), label = "immersive_chrome_alpha")
+    val chromeAlpha by animateFloatAsState(if (preview?.holding == true) 0.14f else 1f, AppMotion.fadeSpec(), label = "immersive_chrome_alpha")
     val colors = COUITheme.colorScheme
     val styles = COUITheme.textStyles
     // 视频底色同 ImmersiveHome：播放器表面本身就是黑色。
@@ -738,7 +739,7 @@ private fun FeedPlayButton(card: DramaCard, page: Int, preview: FeedPreviewUi?, 
         }
     }
     val ended = preview?.ended == true
-    val scale by animateFloatAsState(if (targetEpisode != null) 1.02f else 1f, spring(dampingRatio = .6f), label = "immersive_play_scale")
+    val scale by animateFloatAsState(if (targetEpisode != null) 1.02f else 1f, AppMotion.microSpringSpec(), label = "immersive_play_scale")
     val targetProgress = preview?.progress?.coerceIn(0f, 1f) ?: 0f
     val animatedProgress by animateFloatAsState(
         targetValue = targetProgress,
@@ -1159,11 +1160,21 @@ internal fun RemoveBadge(description: String, modifier: Modifier, onClick: () ->
     // 48dp touch target around a 32dp badge, so a near miss does not open (and auto-play) the poster underneath.
     // 第十三轮：管理模式出现时补淡入（AppearFade），调用点的位置 modifier 挂在淡入容器上。
     AppearFade(modifier) {
-    Box(Modifier.size(48.dp).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = description },
+    // COUI 第二十轮（B8）：徽标本体改 COUI IconButton（扁平、无材质）。徽标压在海报照片上：主题
+    // surface 在浅色下是白底，白图标会看不见，所以底色仍传黑色半透明——它是照片上的阴影，不是
+    // UI 配色。外圈 48dp 只负责接住擦边点击（不画按压），32dp 徽标本身有 COUI 按压反馈。
+    Box(Modifier.size(48.dp).clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick)
+        .semantics { contentDescription = description },
         contentAlignment = Alignment.Center) {
-        // 徽标直接压在海报照片上：主题 surface 在浅色下是白底，白图标会看不见，
-        // 所以这里仍用黑色半透明底——它是照片上的阴影，不是 UI 配色。
-        Box(Modifier.size(32.dp).clip(CircleShape).background(Color.Black.copy(alpha = .6f)), contentAlignment = Alignment.Center) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier.size(32.dp).clearAndSetSemantics { },
+            material = false,
+            backgroundColor = Color.Black.copy(alpha = .6f),
+            cornerRadius = 16.dp,
+            minWidth = 32.dp,
+            minHeight = 32.dp,
+        ) {
             Icon(COUIIcons.Close, null, tint = colors.labelOnColor, modifier = Modifier.size(18.dp))
         }
     }

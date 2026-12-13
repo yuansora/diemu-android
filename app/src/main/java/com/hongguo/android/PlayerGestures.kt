@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import io.github.suqi8.coui.kmp.anim.COUIEaseEasing
 import androidx.compose.animation.core.animateFloatAsState
 import com.hongguo.android.ui.AppMotion
 import android.content.BroadcastReceiver
@@ -43,6 +44,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.LinearProgressIndicator
+import io.github.suqi8.coui.kmp.basic.ProgressIndicatorDefaults
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Add
@@ -545,7 +548,7 @@ private fun PlayerLevelSideControl(
     )
     val iconTint by animateColorAsState(
         targetValue = if (expanded || buttonPressed) Orange else Color.White,
-        animationSpec = tween(160),
+        animationSpec = tween(160, easing = COUIEaseEasing),
         label = "${control.tag}_icon_tint",
     )
 
@@ -913,11 +916,11 @@ internal fun PlayerGestureHud(
     level: Float,
     modifier: Modifier = Modifier,
 ) {
-    // 手势给到的 level 是离散步进值，显示层过一层 microSpring 追随（第十三轮）：
+    // 手势给到的 level 是离散步进值，显示层过一层弹簧追随（第十三轮；动画第六轮改 COUI 跟手弹簧，不过冲）：
     // 百分比与条长共用平滑值；真实音量 / 亮度由手势层即时设定，不受显示平滑影响。
     val smoothLevel by animateFloatAsState(
         targetValue = level.coerceIn(0f, 1f),
-        animationSpec = AppMotion.microSpringSpec(),
+        animationSpec = AppMotion.followSpringSpec(),
         label = "gestureHudLevel",
     )
     val clamped = smoothLevel.coerceIn(0f, 1f)
@@ -958,18 +961,17 @@ internal fun PlayerGestureHud(
                 style = TextStyle(fontFeatureSettings = "tnum"),
             )
         }
-        val accent = COUITheme.colorScheme.primary
-        Canvas(Modifier.width(126.dp).height(4.dp)) {
-            val radius = CornerRadius(size.height / 2f)
-            drawRoundRect(Color.White.copy(alpha = 0.24f), cornerRadius = radius)
-            if (clamped > 0f) {
-                drawRoundRect(
-                    color = accent,
-                    size = Size(size.width * clamped, size.height),
-                    cornerRadius = radius,
-                )
-            }
-        }
+        // COUI 第二十轮（C 类子控件）：亮度/音量 HUD 的进度条改 COUI LinearProgressIndicator（同 4dp 胶囊、
+        // 同主色填充与白 24% 轨道；组件直接按 progress 绘制、不做补间，跟手无延迟）。
+        LinearProgressIndicator(
+            progress = clamped,
+            modifier = Modifier.width(126.dp),
+            colors = ProgressIndicatorDefaults.progressIndicatorColors(
+                foregroundColor = COUITheme.colorScheme.primary,
+                backgroundColor = Color.White.copy(alpha = 0.24f),
+            ),
+            height = 4.dp,
+        )
     }
 }
 

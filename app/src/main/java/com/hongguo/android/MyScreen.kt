@@ -43,6 +43,7 @@ import io.github.suqi8.coui.kmp.basic.ProgressIndicatorDefaults
 import io.github.suqi8.coui.kmp.basic.Surface
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.basic.ArrowRight
 import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
 import io.github.suqi8.coui.kmp.icon.extended.Contacts
 import io.github.suqi8.coui.kmp.icon.extended.Delete
@@ -83,6 +84,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -419,7 +421,6 @@ private fun MyBentoSection(
                     label = "我的收藏",
                     count = favoriteCount,
                     icon = COUIIcons.Favorites,
-                    iconTint = COUITheme.colorScheme.primaryText,
                     modifier = Modifier.weight(1f).fillMaxWidth().testTag("my_favorites"),
                     onClick = onFavorites,
                 )
@@ -427,7 +428,6 @@ private fun MyBentoSection(
                     label = "观看历史",
                     count = historyCount,
                     icon = COUIIcons.Recent,
-                    iconTint = COUITheme.colorScheme.tips,
                     modifier = Modifier.weight(1f).fillMaxWidth().testTag("my_history"),
                     onClick = onHistory,
                 )
@@ -509,7 +509,6 @@ private fun BentoStatTile(
     label: String,
     count: Int,
     icon: ImageVector,
-    iconTint: Color,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
@@ -524,8 +523,16 @@ private fun BentoStatTile(
             verticalArrangement = Arrangement.Center,
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, null, Modifier.size(20.dp), tint = iconTint)
-                Icon(COUIIcons.ChevronForward, null, Modifier.size(16.dp), tint = COUITheme.colorScheme.labelSecondary)
+                // COUI 第二十三轮：与设置行同一套官方图标用法（24dp COUI 图标、强调色），
+                // 原来两张卡各配一色（primaryText / tips）是自定的；右侧箭头换成 COUI
+                // ArrowPreference 跳转箭头本身（COUIIcons.Basic.ArrowRight，12×24dp，labelTertiary）。
+                Icon(icon, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.primary)
+                Image(
+                    imageVector = COUIIcons.Basic.ArrowRight,
+                    contentDescription = null,
+                    modifier = Modifier.size(width = 12.dp, height = 24.dp),
+                    colorFilter = ColorFilter.tint(COUITheme.colorScheme.labelTertiary),
+                )
             }
             Spacer(Modifier.height(6.dp))
             Text(label, color = COUITheme.colorScheme.labelPrimary, style = COUITheme.textStyles.bodyXL, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -555,7 +562,6 @@ private fun MyMainMenuCard(
                 title = "观看统计",
                 summary = "本机记录 · 近 16 周",
                 icon = COUIIcons.Months,
-                tint = colors.primary,
                 value = if (watched > 0) "今日 ${formatWatchDuration(watched)}" else "今日未看",
                 tag = "my_watch_stats",
                 onClick = onWatchStats,
@@ -567,7 +573,6 @@ private fun MyMainMenuCard(
                 title = "下载管理",
                 summary = "下载进度 · 离线视频",
                 icon = COUIIcons.Download,
-                tint = colors.success,
                 value = downloadStatus,
                 tag = "my_downloads",
                 onClick = onDownloads,
@@ -577,7 +582,6 @@ private fun MyMainMenuCard(
             SettingsEntry(
                 title = stringResource(R.string.settings_title),
                 icon = COUIIcons.Settings,
-                tint = colors.labelSecondary,
                 tag = "my_settings",
                 onClick = onSettings,
             )
@@ -592,7 +596,6 @@ private fun MyMainMenuCard(
             SettingsEntry(
                 title = stringResource(R.string.settings_about),
                 icon = COUIIcons.Info,
-                tint = colors.tips,
                 value = "v${BuildConfig.VERSION_NAME}",
                 tag = "my_about",
                 onClick = onAbout,
@@ -676,7 +679,6 @@ internal fun SystemSettingsScreen(
                     summary = stringResource(R.string.settings_appearance_summary),
                     value = state.themeMode.orDefaultFor(state.themeStyle).label,
                     icon = COUIIcons.Theme,
-                    tint = colors.primaryText,
                     tag = "settings_theme",
                     onClick = onAppearance,
                 )
@@ -687,7 +689,6 @@ internal fun SystemSettingsScreen(
                     summary = stringResource(R.string.settings_playback_summary),
                     value = playbackSpeedLabel(state.playbackSpeed),
                     icon = COUIIcons.Play,
-                    tint = colors.tips,
                     tag = "settings_playback",
                     onClick = onPlayback,
                 )
@@ -700,7 +701,6 @@ internal fun SystemSettingsScreen(
                     summary = stringResource(R.string.settings_account_summary),
                     value = accountSettingsStatusPill(accountState),
                     icon = COUIIcons.Contacts,
-                    tint = colors.success,
                     tag = "settings_account",
                     onClick = onAccount,
                 )
@@ -711,7 +711,6 @@ internal fun SystemSettingsScreen(
                     summary = stringResource(R.string.settings_storage_summary),
                     value = cacheBytes?.let(CacheStorage::formatBytes) ?: stringResource(R.string.settings_measure_pending),
                     icon = COUIIcons.Folder,
-                    tint = colors.orange,
                     tag = "settings_storage",
                     onClick = onStorage,
                 )
@@ -721,7 +720,6 @@ internal fun SystemSettingsScreen(
                     title = "下载设置",
                     summary = "仅 Wi-Fi、并发数、默认画质与保存目录",
                     icon = COUIIcons.Download,
-                    tint = colors.success,
                     tag = "settings_downloads",
                     onClick = onDownloads,
                 )
@@ -734,7 +732,6 @@ internal fun SystemSettingsScreen(
 private fun SettingsEntry(
     title: String,
     icon: ImageVector,
-    tint: Color,
     tag: String,
     summary: String? = null,
     value: String? = null,
@@ -744,7 +741,7 @@ private fun SettingsEntry(
         title = title,
         summary = summary,
         modifier = Modifier.testTag(tag),
-        startAction = { SettingsGlyph(icon, tint) },
+        startAction = { SettingsGlyph(icon) },
         endActions = {
             if (value != null) Text(
                 text = value,
@@ -758,12 +755,16 @@ private fun SettingsEntry(
     )
 }
 
+/**
+ * COUI 第二十三轮：设置行的图标照 COUI 官方用法放进 ArrowPreference 的 startAction 槽位——
+ * 一枚 24dp 的 COUI 图标、主题强调色着色，不加底块（COUI example `CatalogPages.CategoryRow` /
+ * `labEntry`：`Icon(..., tint = COUITheme.colorScheme.primary, modifier = Modifier.size(24.dp))`）。
+ * 图标与文字的 16dp 间距由 BasicComponent 自带（`BasicComponentDefaults.StartActionSpacing`）。
+ * 原来的 34dp 彩色半透明圆角底块 + 每项自配颜色是自绘的，已去掉。
+ */
 @Composable
-private fun SettingsGlyph(icon: ImageVector, tint: Color) {
-    Box(
-        modifier = Modifier.size(34.dp).background(tint.copy(alpha = 0.12f), SquircleShape(10.dp)),
-        contentAlignment = Alignment.Center,
-    ) { Icon(icon, null, Modifier.size(20.dp), tint = tint) }
+private fun SettingsGlyph(icon: ImageVector) {
+    Icon(icon, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.primary)
 }
 
 @Composable

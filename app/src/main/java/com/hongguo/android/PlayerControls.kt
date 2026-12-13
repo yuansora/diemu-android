@@ -94,7 +94,8 @@ internal fun PlayerSeekBar(
             }
         },
         colors = SliderDefaults.sliderColors(
-            foregroundColor = COUITheme.colorScheme.primary,
+            // 第二十三轮播放页重构：进度填充改白色（蓝色只表状态），未播放部分白 22%、缓冲白 45% 不变。
+            foregroundColor = COUITheme.colorScheme.labelOnColor,
             disabledForegroundColor = COUITheme.colorScheme.labelOnColor.copy(alpha = .3f),
             backgroundColor = COUITheme.colorScheme.labelOnColor.copy(alpha = .22f),
             disabledBackgroundColor = COUITheme.colorScheme.labelOnColor.copy(alpha = .22f),

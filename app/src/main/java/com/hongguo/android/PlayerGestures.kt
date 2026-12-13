@@ -1,6 +1,7 @@
 package com.hongguo.android
 
 import io.github.suqi8.coui.kmp.anim.COUIEaseEasing
+import io.github.suqi8.coui.kmp.anim.couiSpring
 import androidx.compose.animation.core.animateFloatAsState
 import com.hongguo.android.ui.AppMotion
 import android.content.BroadcastReceiver
@@ -17,7 +18,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -506,10 +506,12 @@ private fun PlayerLevelSideControl(
     val activelyAdjusting = holding || trackDragging
     val expandProgress by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
+        // COUI 第二十二轮：手调弹簧换成 COUI 弹簧规范——展开 couiSpring(0.3, 0.2)（AppMotion.microSpring 同族的轻回弹），
+        // 收起 couiSpring(0.3, 0)（AppMotion.springSpec 同值、无回弹）。
         animationSpec = if (expanded) {
-            spring(dampingRatio = 0.80f, stiffness = 420f, visibilityThreshold = 0.002f)
+            couiSpring(response = 0.3f, bounce = 0.2f, visibilityThreshold = 0.002f)
         } else {
-            spring(dampingRatio = 0.90f, stiffness = 520f, visibilityThreshold = 0.002f)
+            couiSpring(response = AppMotion.SpringResponse, bounce = AppMotion.SpringBounce, visibilityThreshold = 0.002f)
         },
         label = "${control.tag}_expand",
     )
@@ -519,7 +521,8 @@ private fun PlayerLevelSideControl(
         animationSpec = if (activelyAdjusting) {
             snap()
         } else {
-            spring(dampingRatio = 0.92f, stiffness = 750f, visibilityThreshold = 0.002f)
+            // 拖动 / 长按时仍 snap() 跟手；松手后的跟随用 COUI 跟随弹簧（AppMotion.followSpringSpec 同值 0.2 / 0）。
+            couiSpring(response = 0.2f, bounce = 0f, visibilityThreshold = 0.002f)
         },
         label = "${control.tag}_level",
     )
@@ -529,19 +532,25 @@ private fun PlayerLevelSideControl(
             buttonPressed && !expanded -> 0.91f
             else -> 1f
         },
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 560f, visibilityThreshold = 0.002f),
+        // COUI 按压缩放（coui-ui effect/COUIPressScale.kt 的 jelly 弹簧，圆形按钮）：按下 couiSpring(0.25, 0)，
+        // 松开回弹 couiSpring(0.5, 0.6)；长按放大到 1.03 用 COUI 微弹簧。
+        animationSpec = when {
+            holding -> couiSpring(response = 0.35f, bounce = 0.2f, visibilityThreshold = 0.002f)
+            buttonPressed && !expanded -> couiSpring(response = 0.25f, bounce = 0f, visibilityThreshold = 0.001f)
+            else -> couiSpring(response = 0.5f, bounce = 0.6f, visibilityThreshold = 0.0001f)
+        },
         label = "${control.tag}_press_scale",
     )
     val animatedOverdragPx by animateFloatAsState(
         targetValue = rawOverdragPx,
-        animationSpec = if (holding) snap() else spring(dampingRatio = 0.65f, stiffness = 480f),
+        animationSpec = if (holding) snap() else AppMotion.microSpringSpec(),
         label = "${control.tag}_overdrag",
     )
     val maxOverdragVisualPx = remember(density) { with(density) { 4.dp.toPx() } }
     val overdragVisualPx = dampedOverdragOffsetPx(animatedOverdragPx, maxOverdragVisualPx)
     val trackWidthDp by animateDpAsState(
         targetValue = if (activelyAdjusting) 14.dp else 10.dp,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 480f),
+        animationSpec = AppMotion.springSpec(),
         label = "${control.tag}_track_width",
     )
     val iconTint by animateColorAsState(

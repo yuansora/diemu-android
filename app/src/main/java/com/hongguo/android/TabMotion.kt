@@ -70,13 +70,22 @@ private fun rememberIndicatorTrack(state: TabIndicatorState, selected: Any): Ind
         if (track.target == selected) return@LaunchedEffect
         // Start from wherever the indicator is drawn now, so a quick second tap does not jump.
         track.current()?.let { (left, width) -> track.fromLeft = left; track.fromWidth = width }
+        val hops = tabHops(state, track.target, selected)
         track.target = selected
         track.progress.snapTo(0f)
-        // 动画第六轮：照 COUI TabRow 指示条（coui-ui basic/TabRow.kt:470–479：min(300, 相隔 tab 数×50+150)ms、
-        // COUIEaseEasing）；这里不知道相隔几个 tab，取相邻两个 tab 的 200ms。
-        track.progress.animateTo(1f, tween(200, easing = COUIEaseEasing))
+        // 动画第六轮：照 COUI TabRow 指示条（coui-ui basic/TabRow.kt:470–479）用 COUIEaseEasing。
+        // COUI 第二十二轮：时长也照 COUI 公式 min(300, 相隔 tab 数×50+150)ms（原来固定取相邻的 200ms）。
+        track.progress.animateTo(1f, tween(minOf(300, hops * 50 + 150), easing = COUIEaseEasing))
     }
     return track
+}
+
+/** How many tabs apart [from] and [to] sit, by their measured left edges (1 when either is not measured yet). */
+private fun tabHops(state: TabIndicatorState, from: Any, to: Any): Int {
+    val order = state.bounds.entries.sortedBy { it.value.first }.map { it.key }
+    val a = order.indexOf(from)
+    val b = order.indexOf(to)
+    return if (a < 0 || b < 0) 1 else abs(a - b).coerceAtLeast(1)
 }
 
 @Stable

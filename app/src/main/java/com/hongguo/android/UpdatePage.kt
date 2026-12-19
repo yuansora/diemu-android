@@ -1,5 +1,19 @@
 package com.hongguo.android
 
+import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.constrainWidth
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.offset
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDown
+import io.github.suqi8.coui.kmp.nav.gesture.PredictiveBackHandler
 import android.net.Uri
 import android.content.Intent
 import androidx.compose.ui.geometry.Size
@@ -405,10 +419,22 @@ private fun UpdatePageContent(
     }
     val expandedTarget = UpdateExpansion.expandedTarget(expandRequested, state.checking)
     val phase = UpdateExpansion.phase(expandedTarget, target != null)
-    val expansionAnim = animateFloatAsState(
-        if (expandedTarget) 1f else 0f,
-        AppMotion.springSpec(), label = "update expansion",
-    )
+    // sync10：展开进度是一个 Animatable（sync9 的 animateFloatAsState 底层同样是 Animatable.animateTo + 同一弹簧，
+    // 目标中途翻转时从当前值、带当前速度转向）。换成显式 Animatable 是为了让预测性返回跟手 snapTo
+    // （COUI coui-nav 的 PredictiveBackHandler，见下方）。卡片高度 / 边距 / 圆角 / 位移全由它插值，且只在
+    // 布局 / 绘制阶段读取——sync9 在组合阶段读这些值，动画的每一帧整页（含面板、资料区）都要重组，是卡顿主因。
+    recomposeProbe("UpdatePage")
+    val expansionAnim = remember { Animatable(if (expandedTarget) 1f else 0f) }
+    val expansion: () -> Float = remember(expansionAnim) { { expansionAnim.value } }
+    val backGesture = remember { UpdateBackGesture() }
+    val gestureScope = rememberCoroutineScope()
+    LaunchedEffect(expandedTarget) {
+        if (backGesture.active) return@LaunchedEffect
+        // 预测性返回提交后的收起走 COUI NavDisplay 的提交弹簧（临界阻尼 400）；其余（点卡片、返回键）照旧主弹簧。
+        val spec = if (backGesture.commitPending && !expandedTarget) CouiBackMotion.commitSpring else AppMotion.springSpec()
+        backGesture.commitPending = false
+        expansionAnim.animateTo(if (expandedTarget) 1f else 0f, spec)
+    }
     val videoDone = heroVideo.status == HeroVideoStatus.Done
     // 回顶与展开同时进行（sync8 是先回顶、等结束再放大）：用 COUI 顶栏自己的吸附弹簧
     // （TopAppBarDefaults.SnapAnimationSpec）。目标再翻转时 LaunchedEffect 取消、从当前滚动位置重新出发。
@@ -431,7 +457,22 @@ private fun UpdatePageContent(
     // family (AppMotion.springSpec = COUI couiSpring(0.3, 0), critically damped). Since sync9
     // they all chase the same target at the same time, and a reversal mid-flight continues
     // each one from its current value and velocity.
-    val expansion by expansionAnim
+    // 只有“到没到位”这类布尔边界在组合阶段读（derivedStateOf：整个动画里只翻转一次，不逐帧重组）。
+    val fullBleedStillState = remember(expandedTarget, videoDone) {
+        derivedStateOf { UpdateExpansion.fullBleedStill(expandedTarget, expansionAnim.value, videoDone) }
+    }
+    val scrollEnabled by remember(expandedTarget) {
+        derivedStateOf { UpdateExpansion.scrollEnabled(expandedTarget, expansionAnim.value) }
+    }
+    val fadeEdge by remember(expandedTarget) {
+        derivedStateOf { UpdateExpansion.fadeEdge(expandedTarget, expansionAnim.value) }
+    }
+    val clipActiveState = remember(expandedTarget) {
+        derivedStateOf { UpdateExpansion.panelClipActive(expandedTarget, expansionAnim.value) }
+    }
+    val heroClip = remember { HeroMediaClip() }
+    val panelClipSelf = remember { ClipSelf() }
+    val footerClipSelf = remember { ClipSelf() }
     val showFooter = !state.checking && (state.error != null || state.downloading || state.downloadedFile != null ||
         state.installPermissionRequired || (expandedTarget && (state.update != null || previewNewer)))
     val topInsets = WindowInsets.statusBars.union(WindowInsets.displayCutout)
@@ -454,7 +495,41 @@ private fun UpdatePageContent(
             UpdateExpansion.BackAction.Leave -> onDismiss()
         }
     }
-    BackHandler(enabled = active) { handleBack() }
+    // sync10：返回改用 COUI 自带的预测性返回桥（coui-nav gesture/PredictiveBackHandler.kt:81，挂在 androidx.navigationevent
+    // 分发器上，与 coui-navigation3-ui NavDisplay 同一分发器、按“后组合先处理”仲裁）。只有“收起”这一步有手势预览：
+    // 手势中卡片按 COUI 抓取锚点模型 1:1 线性跟手（coui-nav NavPredictiveBackDriver.kt drivePredictiveBack /
+    // NavDriver.kt anchoredProgress，上限 0.999），松手提交 / 取消用 COUI NavDisplay 的临界阻尼弹簧 400 / 450
+    // （coui-navigation3-ui NavDisplay.kt 650–690、COUIPageTransition.GESTURE_*_STIFFNESS）。关菜单、离开页面没有
+    // 中间态，只在提交时执行。返回键（无手势流）直接 onCommit。
+    PredictiveBackHandler(
+        enabled = active,
+        onProgress = { events ->
+            if (UpdateExpansion.onBack(showMenu, expandedTarget) == UpdateExpansion.BackAction.Collapse) {
+                backGesture.active = true
+                // 先停下在跑的弹簧再取锚点（COUI drivePredictiveBack 的原子抓取），中途抓住也零跳变。
+                expansionAnim.stop()
+                val anchor = 1f - expansionAnim.value
+                events.collect { e -> expansionAnim.snapTo(UpdateExpansion.gestureExpansion(anchor, e.progress)) }
+            } else {
+                events.collect { }
+            }
+        },
+        onCommit = {
+            if (backGesture.active) {
+                backGesture.active = false
+                backGesture.commitPending = true
+                expandRequested = false
+            } else {
+                handleBack()
+            }
+        },
+        onCancel = {
+            if (backGesture.active) {
+                backGesture.active = false
+                gestureScope.launch { expansionAnim.animateTo(1f, CouiBackMotion.cancelSpring) }
+            }
+        },
+    )
     val barTint by animateColorAsState(
         if (expanded) Color.White else colors.labelPrimary,
         tween(420, easing = COUIEaseEasing), label = "update bar tint",
@@ -541,25 +616,16 @@ private fun UpdatePageContent(
             // The Scaffold's own measure of the bar band (status inset + bar height):
             // the scrolling column starts below it, while the recorded backdrop and
             // the full-bleed aurora still extend underneath the transparent bar.
+            recomposeProbe("UpdatePageBody")
             val headerSpace = innerPadding.calculateTopPadding()
             val heroExpandedHeight = (maxHeight * .44f).coerceIn(250.dp, 430.dp)
             val pageSize = IntSize(constraints.maxWidth, constraints.maxHeight)
-            val heroHeight by animateDpAsState(
-                if (expanded) heroExpandedHeight else HeroRestingHeight,
-                AppMotion.springSpec(), label = "update hero height",
-            )
-            val heroInset by animateDpAsState(
-                if (expanded) 0.dp else 16.dp,
-                AppMotion.springSpec(), label = "update hero inset",
-            )
-            val heroRadius by animateDpAsState(
-                if (expanded) 0.dp else 28.dp,
-                AppMotion.springSpec(), label = "update hero radius",
-            )
-            val heroShift by animateDpAsState(
-                if (expanded) (-16).dp else 0.dp,
-                AppMotion.springSpec(), label = "update hero shift",
-            )
+            // sync10：四个值由同一个展开进度插值（sync9 是四个同弹簧、同时起步的 animateDpAsState——线性弹簧下
+            // 归一化轨迹与进度完全相同，含中途转向），以 lambda 交给布局 / 绘制阶段读取，动画中不重组。
+            val heroHeight: () -> Dp = { lerp(HeroRestingHeight, heroExpandedHeight, expansion()) }
+            val heroInset: () -> Dp = { lerp(16.dp, 0.dp, expansion()) }
+            val heroRadius: () -> Dp = { lerp(28.dp, 0.dp, expansion()).coerceAtLeast(0.dp) }
+            val heroShift: () -> Dp = { lerp(0.dp, (-16).dp, expansion()) }
             val blurHeightLimit = with(density) { maxHeight.roundToPx() }
             // Round 15: the floor must cover the footer's own composed height by
             // construction, not just when footerHeight has been measured. The
@@ -586,7 +652,7 @@ private fun UpdatePageContent(
                 // crop the card's video layer ends on, so the handover is invisible. It also
                 // feeds the frosted changelog card's view blur. Kept composed (alpha 0) so the
                 // switch never waits on a decode.
-                val fullBleedStill = UpdateExpansion.fullBleedStill(expandedTarget, expansion, videoDone)
+                val fullBleedStill by fullBleedStillState
                 Image(
                     lastFrame, contentDescription = null,
                     contentScale = ContentScale.Crop,
@@ -595,10 +661,8 @@ private fun UpdatePageContent(
                 )
                 // sync8 问题 1/6：展开 / 收起进行中（含中途被打断转向）页面不接收拖动、不回弹、不带动顶栏折叠——
                 // 全屏视频层的位置是按“页面不动”算的。sync9：只看是否停在目标端（UpdateExpansion.scrollEnabled）。
-                val scrollEnabled = UpdateExpansion.scrollEnabled(expandedTarget, expansion)
                 // sync8 问题 2/3：夜色展开态下，内容滚到顶栏下沿时按 COUI 滚动视图的 fading edge 淡出
                 // （照 coui-ui layout/DialogScrollFadingEdge.kt：DstIn 渐隐，长度随已滚距离增长，32dp 同 FullPageStatement）。
-                val fadeEdge = UpdateExpansion.fadeEdge(expandedTarget, expansion)
                 Column(
                     modifier = Modifier.align(Alignment.TopCenter).fillMaxSize().windowInsetsPadding(horizontalInsets)
                         .then(if (fadeEdge) Modifier.barFadingEdge(scroll, { headerSpace.toPx() }, 32.dp) else Modifier)
@@ -614,22 +678,26 @@ private fun UpdatePageContent(
                     // 绘制顺序即层级：资料区在卡片之下（卡片放大时盖住正在淡出的资料区——sync8 问题 5 的底层重影不会回来），
                     // 面板在卡片之上（它本来就压住卡片底边 16dp）。
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = UpdateExpansion.restVisible(expandedTarget),
-                            modifier = Modifier.padding(top = HeroTopPadding + HeroRestingHeight),
-                            // COUI 示例 app 同类内容的出现方式：example/.../app/AppNavHost.kt:120 与
-                            // lab/legacy/SuperSearchBar.kt:177 都是 AnimatedVisibility(enter = fadeIn(), exit = fadeOut())，库默认参数。
-                            enter = fadeIn(),
-                            exit = fadeOut(),
+                        // sync10：两块内容都常驻组合（sync9 用 AnimatedVisibility，每次翻转都要现组合 / 销毁整块面板，
+                        // 翻转那一帧主线程卡 100–150ms，就是快速连点时的停帧）。淡入淡出仍是 fadeIn()/fadeOut() 的库默认
+                        // 弹簧 spring(stiffness = StiffnessMediumLow)，只是在图层阶段读透明度；隐藏态不接收点按、不进无障碍树，
+                        // 淡完后不占高度。
+                        val restShown = UpdateExpansion.restVisible(expandedTarget) || backGesture.active
+                        val panelShown = UpdateExpansion.panelVisible(expandedTarget)
+                        val restAlpha = animateFloatAsState(if (restShown) 1f else 0f, CrossfadeSpring, label = "update rest alpha")
+                        val panelAlpha = animateFloatAsState(if (panelShown) 1f else 0f, CrossfadeSpring, label = "update panel alpha")
+                        Column(
+                            Modifier.padding(top = HeroTopPadding + HeroRestingHeight)
+                                // 全屏定格图接管时卡片视频层隐藏，资料区（画在卡片之下）此时必须已不可见。
+                                .crossfadeLayer(restShown) { if (fullBleedStillState.value) 0f else restAlpha.value },
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                UpdateStateOneDetails(state, target, phase, readOnlyRelease, model)
-                                Box(
-                                    Modifier.fillMaxWidth().padding(top = 26.dp),
-                                    contentAlignment = Alignment.TopCenter,
-                                ) {
-                                    AboutSoftwareSection(Modifier.widthIn(max = UpdateWidth).fillMaxWidth())
-                                }
+                            UpdateStateOneDetails(state, target, phase, readOnlyRelease, model)
+                            Box(
+                                Modifier.fillMaxWidth().padding(top = 26.dp),
+                                contentAlignment = Alignment.TopCenter,
+                            ) {
+                                AboutSoftwareSection(Modifier.widthIn(max = UpdateWidth).fillMaxWidth())
                             }
                         }
                         UpdateHeroCard(
@@ -640,14 +708,15 @@ private fun UpdatePageContent(
                             { scroll.value; scrollBehavior.state.heightOffset; scrollBehavior.state.displayedHeightOffset },
                             model::checkForUpdates, { if (UpdateExpansion.onCardTap(expandedTarget, state.checking) == true) expandRequested = true },
                             fullBleedStill = fullBleedStill,
+                            heroClip = heroClip,
                         )
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = UpdateExpansion.panelVisible(expandedTarget),
-                            modifier = Modifier.padding(top = HeroTopPadding + heroExpandedHeight),
-                            // sync9 需求 3/4：与全屏化同时、原位淡入（同上，COUI 示例的 fadeIn() / fadeOut()）。
-                            // 不再 expandVertically 往下长、不再上浮 16dp——面板一出现就在它最终的位置。
-                            enter = fadeIn(),
-                            exit = fadeOut(),
+                        Box(
+                            Modifier.padding(top = HeroTopPadding + heroExpandedHeight)
+                                .crossfadeLayer(panelShown) { panelAlpha.value }
+                                // sync10（sync8 问题 5 复发的修法）：面板画在卡片之上，但只画在卡片视频层当前的圆角矩形之内——
+                                // 卡片缩小时面板跟着被裁小，资料区（画在卡片之下、被不透明的视频层盖住）只会出现在卡片之外，
+                                // 任何时刻两层文字都不会叠在一起；展开起步时面板也透不出底下的资料区。
+                                .clipToHeroMedia(heroClip, panelClipSelf, heroRadius, expansion) { clipActiveState.value },
                         ) {
                             Box(Modifier.offset(y = (-16).dp)) {
                                 UpdateInfoPanel(
@@ -661,9 +730,13 @@ private fun UpdatePageContent(
                 }
             }
 
+            // 只因“展开”才出现的底部按钮（找到新版 / 已是最新）同样只画在卡片视频层之内，收起时不会压在资料区文字上；
+            // 出错、下载中、已下载、需授权这些与展开无关的底栏照旧整条显示。
+            val persistentFooter = state.error != null || state.downloading || state.downloadedFile != null || state.installPermissionRequired
             AnimatedVisibility(
                 visible = showFooter,
-                modifier = Modifier.align(Alignment.BottomCenter),
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .clipToHeroMedia(heroClip, footerClipSelf, heroRadius, expansion) { !persistentFooter && clipActiveState.value },
                 // sync9 需求 4：底部按钮也原位淡入，不再从底边滑上来（COUI 示例同类写法：fadeIn() / fadeOut()）。
                 enter = fadeIn(),
                 exit = fadeOut(),
@@ -693,11 +766,12 @@ private fun UpdateHeroCard(
     state: UpdateUiState,
     target: AppUpdate?,
     phase: Int,
-    expansion: Float,
-    height: Dp,
-    inset: Dp,
-    radius: Dp,
-    shift: Dp,
+    // sync10：以下五个都是 lambda，只在布局 / 图层 / 绘制阶段读取，展开动画的每一帧不重组这张卡。
+    expansion: () -> Float,
+    height: () -> Dp,
+    inset: () -> Dp,
+    radius: () -> Dp,
+    shift: () -> Dp,
     video: HeroVideoState,
     firstFrame: Painter,
     lastFrame: Painter,
@@ -709,19 +783,22 @@ private fun UpdateHeroCard(
     onExpand: () -> Unit,
     modifier: Modifier = Modifier,
     fullBleedStill: Boolean = false,
+    heroClip: HeroMediaClip? = null,
 ) {
     // The morph's two ends are both data: the installed version while State 1 rests, the
     // found release's version from phase 1 on — flipped inside the still-inset card.
+    recomposeProbe("UpdateHeroCard")
     val heroVersion = if (phase >= 1 && target != null) updateHeroVersion(target.versionName) else updateHeroVersion()
-    val treatment by animateFloatAsState(
+    val treatment = animateFloatAsState(
         if (phase >= 1) 1f else 0f,
         AppMotion.springSpec(), label = "update artwork treatment",
     )
-    val digitColor by animateColorAsState(
+    // sync10：数字颜色 / 字号的动画只让 HeroDigits 这一小块重组（sync9 在本函数体里读，整张卡逐帧重组）。
+    val digitColor = animateColorAsState(
         if (phase >= 1) Color.White else UpdateDigitWarm,
         tween(460, easing = COUIEaseEasing), label = "update digit color",
     )
-    val digitSize by animateFloatAsState(
+    val digitSize = animateFloatAsState(
         if (phase >= 2) 56f else 64f,
         AppMotion.springSpec(), label = "update digit size",
     )
@@ -762,7 +839,7 @@ private fun UpdateHeroCard(
     // depth), since it now sits behind the card instead of inside its scaled clip.
     val mediaSink by animateFloatAsState(if (pressed) .985f else 1f, spring(.8f, 600f), label = "update hero media sink")
     Box(
-        modifier.widthIn(max = UpdateWidth).fillMaxWidth().padding(horizontal = inset).padding(top = HeroTopPadding),
+        modifier.widthIn(max = UpdateWidth).fillMaxWidth().horizontalInset(inset).padding(top = HeroTopPadding),
     ) {
         // Round 24: the card's picture is the hero video. It is laid out as a sibling BEHIND
         // the card (outside the card's clip) so that, when the card is tapped, the very same
@@ -777,15 +854,17 @@ private fun UpdateHeroCard(
             hidden = fullBleedStill,
             modifier = Modifier
                 .heroMediaBounds(height, expansion, pageCoords, pageSize, trackPagePosition)
+                // 面板 / 底栏按这个矩形裁切（见 clipToHeroMedia）。
+                .then(if (heroClip != null) Modifier.onPlaced { heroClip.media = it } else Modifier)
                 .graphicsLayer {
                     scaleX = mediaSink
                     scaleY = mediaSink
-                    shape = RoundedCornerShape(radius)
+                    shape = RoundedCornerShape(radius())
                     clip = true
                 },
         )
         Box(
-            Modifier.fillMaxWidth().height(height)
+            Modifier.fillMaxWidth().animatedHeight(height)
                 // clickable 放在 clip 之前：SinkFeedback 缩放的是它之后的整张卡（含圆角裁剪），与原 graphicsLayer 位置一致。
                 .clickable(
                     interactionSource = pressSource,
@@ -796,24 +875,27 @@ private fun UpdateHeroCard(
                     haptic(CouiHapticEffect.Switch)
                     cardAction?.invoke()
                 }
-                .clip(RoundedCornerShape(radius)),
+                .graphicsLayer {
+                    shape = RoundedCornerShape(radius())
+                    clip = true
+                },
         ) {
             // Readability washes over the video: the installed version's warm wash at the
             // top crossfades into the found release's night wash at the bottom (behind the
             // digits and the pill). Both fade out as the card reaches full screen.
             Box(
-                Modifier.fillMaxSize().alpha(1f - expansion).background(
-                    Brush.verticalGradient(
-                        listOf(UpdateDigitWarm.copy(alpha = .16f * (1f - treatment)), Color.Transparent),
-                    ),
-                ),
+                Modifier.fillMaxSize().graphicsLayer { alpha = 1f - expansion() }.drawBehind {
+                    drawRect(Brush.verticalGradient(
+                        listOf(UpdateDigitWarm.copy(alpha = .16f * (1f - treatment.value)), Color.Transparent),
+                    ))
+                },
             )
             Box(
-                Modifier.fillMaxSize().alpha(1f - expansion).background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, UpdateNight.copy(alpha = .34f * treatment)),
-                    ),
-                ),
+                Modifier.fillMaxSize().graphicsLayer { alpha = 1f - expansion() }.drawBehind {
+                    drawRect(Brush.verticalGradient(
+                        listOf(Color.Transparent, UpdateNight.copy(alpha = .34f * treatment.value)),
+                    ))
+                },
             )
             // The press bloom: a warm swell of light that grows out of the artwork
             // while the finger is down and settles back as it lifts — the second
@@ -822,7 +904,7 @@ private fun UpdateHeroCard(
             // so the press animation never recomposes the card.
             Box(
                 Modifier.fillMaxSize().graphicsLayer {
-                    alpha = (1f - expansion) * pressBloom
+                    alpha = (1f - expansion()) * pressBloom
                     val swell = 1f + .18f * pressBloom
                     scaleX = swell
                     scaleY = swell
@@ -832,19 +914,10 @@ private fun UpdateHeroCard(
                     ),
                 ),
             )
-            Column(
-                Modifier.fillMaxSize().offset(y = shift),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                MorphVersionText(heroVersion, digitSize.sp, digitColor, Modifier.testTag("update_hero"))
-                Text(
-                    stringResource(R.string.update_hero_app),
-                    style = COUITheme.textStyles.description.copy(fontSize = 12.sp, lineHeight = 16.sp),
-                    color = digitColor.copy(alpha = .92f),
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-            }
+            HeroDigits(
+                heroVersion, digitSize, digitColor,
+                Modifier.fillMaxSize().offset { IntOffset(0, shift().roundToPx()) },
+            )
             AnimatedVisibility(
                 visible = phase <= 1,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp),
@@ -895,15 +968,15 @@ internal class HeroVideoState {
  * offset inside the page, read from the placement scope's coordinates.
  */
 private fun Modifier.heroMediaBounds(
-    cardHeight: Dp,
-    expansion: Float,
+    cardHeight: () -> Dp,
+    expansion: () -> Float,
     pageCoords: () -> LayoutCoordinates?,
     pageSize: IntSize,
     trackPagePosition: () -> Unit,
 ): Modifier = layout { measurable, constraints ->
     val cardW = constraints.maxWidth
-    val cardH = cardHeight.roundToPx()
-    val e = expansion.coerceIn(0f, 1f)
+    val cardH = cardHeight().roundToPx()
+    val e = expansion().coerceIn(0f, 1f)
     val w = (cardW + (pageSize.width - cardW) * e).roundToInt().coerceAtLeast(1)
     val h = (cardH + (pageSize.height - cardH) * e).roundToInt().coerceAtLeast(1)
     val placeable = measurable.measure(Constraints.fixed(w, h))
@@ -1727,3 +1800,121 @@ private fun Modifier.barFadingEdge(scrollState: ScrollState, edgePx: Density.() 
             blendMode = BlendMode.DstIn,
         )
     }
+
+// ---------------------------------------------------------------------------------------------
+// sync10：卡顿 / 双层文字 / 预测性返回的支撑代码
+// ---------------------------------------------------------------------------------------------
+
+/** 卡片里的版本数字与“红果独立版”：颜色 / 字号动画只让这一小块重组。 */
+@Composable
+private fun HeroDigits(
+    version: String,
+    size: androidx.compose.runtime.State<Float>,
+    color: androidx.compose.runtime.State<Color>,
+    modifier: Modifier,
+) {
+    Column(
+        modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        val c = color.value
+        MorphVersionText(version, size.value.sp, c, Modifier.testTag("update_hero"))
+        Text(
+            stringResource(R.string.update_hero_app),
+            style = COUITheme.textStyles.description.copy(fontSize = 12.sp, lineHeight = 16.sp),
+            color = c.copy(alpha = .92f),
+            modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+}
+
+/** 卡片视频层的布局坐标（放置阶段写入，绘制阶段读取；不是状态，不触发重组）。 */
+internal class HeroMediaClip {
+    var media: LayoutCoordinates? = null
+}
+
+/**
+ * 被裁切一方自己的布局坐标。必须 remember 在调用处：修饰符链在翻转时会重组重建，若坐标容器跟着重建，
+ * 静止不动的面板不会再触发 onPlaced，容器一直为空，裁切就失效了（恰好是收起时）。
+ */
+internal class ClipSelf {
+    var coords: LayoutCoordinates? = null
+    val path = androidx.compose.ui.graphics.Path()
+}
+
+/** 预测性返回手势是否正在驱动展开进度；提交后的收起要用 COUI 的提交弹簧。 */
+@Stable
+internal class UpdateBackGesture {
+    var active by mutableStateOf(false)
+    var commitPending = false
+}
+
+/** fadeIn() / fadeOut() 的库默认动画参数（androidx.compose.animation EnterExitTransition.kt）。 */
+private val CrossfadeSpring = spring<Float>(stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)
+
+/** padding(horizontal = inset) 的布局阶段版本：inset 每帧变时只重新测量 / 放置，不重组。 */
+private fun Modifier.horizontalInset(inset: () -> Dp): Modifier = layout { measurable, constraints ->
+    val px = inset().roundToPx().coerceAtLeast(0)
+    val placeable = measurable.measure(constraints.offset(horizontal = -2 * px))
+    layout(constraints.constrainWidth(placeable.width + 2 * px), constraints.constrainHeight(placeable.height)) {
+        placeable.place(px, 0)
+    }
+}
+
+/** height(h) 的布局阶段版本。 */
+private fun Modifier.animatedHeight(height: () -> Dp): Modifier = layout { measurable, constraints ->
+    val h = constraints.constrainHeight(height().roundToPx().coerceAtLeast(0))
+    val placeable = measurable.measure(constraints.copy(minHeight = h, maxHeight = h))
+    layout(placeable.width, h) { placeable.place(0, 0) }
+}
+
+/**
+ * 常驻组合的淡入淡出层：透明度在图层阶段读；[shown] 为假时不接收按下、不进无障碍树，
+ * 淡到 0 后报告 0 高度（不撑大滚动范围）。拖动不拦截，页面照常可滚。
+ */
+private fun Modifier.crossfadeLayer(shown: Boolean, alpha: () -> Float): Modifier =
+    (if (shown) this else this.clearAndSetSemantics { }.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                awaitPointerEvent(PointerEventPass.Initial).changes.forEach { if (it.changedToDown()) it.consume() }
+            }
+        }
+    }).layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        val h = if (!shown && alpha() <= 0f) 0 else placeable.height
+        layout(placeable.width, h) { placeable.placeWithLayer(0, 0) { this.alpha = alpha() } }
+    }
+
+/**
+ * 只在卡片视频层当前的圆角矩形之内绘制（[active] 为真时）。卡片矩形取自 [HeroMediaClip]，
+ * 在绘制阶段换算到本节点坐标；读取 [expansion] 让动画的每一帧都重绘这一层（只重绘，不重组、不重排）。
+ */
+private fun Modifier.clipToHeroMedia(
+    clip: HeroMediaClip,
+    self: ClipSelf,
+    radius: () -> Dp,
+    expansion: () -> Float,
+    active: () -> Boolean,
+): Modifier {
+    val path = self.path
+    return onPlaced { self.coords = it }.drawWithContent {
+        expansion()
+        val media = clip.media
+        val me = self.coords
+        if (!active() || media == null || me == null || !media.isAttached || !me.isAttached) {
+            drawContent()
+            return@drawWithContent
+        }
+        val topLeft = me.localPositionOf(media, Offset.Zero)
+        val r = radius().toPx().coerceAtLeast(0f)
+        path.reset()
+        path.addRoundRect(
+            androidx.compose.ui.geometry.RoundRect(
+                androidx.compose.ui.geometry.Rect(topLeft, Size(media.size.width.toFloat(), media.size.height.toFloat())),
+                androidx.compose.ui.geometry.CornerRadius(r, r),
+            ),
+        )
+        clipPath(path) { this@drawWithContent.drawContent() }
+    }
+}

@@ -137,4 +137,24 @@ class UpdateExpansionTest {
         assertEquals(androidx.compose.ui.unit.Dp(0f), sharedCornerRadius(isPage = true, visible = true, cardRadius = card))
         assertEquals(card, sharedCornerRadius(isPage = true, visible = false, cardRadius = card))
     }
+
+    // sync10：面板只画在卡片视频层之内——展开途中、收起途中、手势中都裁，只有展开且到位时不裁。
+    @Test fun panelIsClippedToCardEverywhereExceptSettledExpanded() {
+        assertTrue("展开起步", UpdateExpansion.panelClipActive(true, 0f))
+        assertTrue("展开途中", UpdateExpansion.panelClipActive(true, .6f))
+        assertFalse("展开到位", UpdateExpansion.panelClipActive(true, 1f))
+        assertTrue("收起一开始就裁（双层文字的复发点）", UpdateExpansion.panelClipActive(false, 1f))
+        assertTrue("收起途中", UpdateExpansion.panelClipActive(false, .4f))
+        assertTrue("预测性返回手势中（目标仍是展开、进度已离开 1）", UpdateExpansion.panelClipActive(true, .9f))
+    }
+
+    @Test fun backGestureFollowsFingerFromWhereverTheCardIs() {
+        // 停在全屏时抓住：锚点 0，1:1 跟手。
+        assertEquals(1f, UpdateExpansion.gestureExpansion(0f, 0f), 1e-4f)
+        assertEquals(.75f, UpdateExpansion.gestureExpansion(0f, .25f), 1e-4f)
+        // 展开动画进行到 0.8 时抓住：第一帧就是 0.8，不跳回 1。
+        assertEquals(.8f, UpdateExpansion.gestureExpansion(.2f, 0f), 1e-4f)
+        // 永远到不了完全收起（COUI MAX_FINGER_PROGRESS），提交后由弹簧收完。
+        assertTrue(UpdateExpansion.gestureExpansion(0f, 1f) > 0f)
+    }
 }

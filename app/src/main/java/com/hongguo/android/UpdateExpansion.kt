@@ -59,6 +59,16 @@ internal object UpdateExpansion {
         else -> true
     }
 
+    /**
+     * sync10：面板 / 底栏是否按卡片视频层裁切。只有“展开且已到位”时不裁（此时视频层就是整页，且页面可滚动，
+     * 裁切矩形不再跟随内容）；展开途中、收起途中、预测性返回手势中都裁——面板永远不会画到卡片之外。
+     */
+    fun panelClipActive(expandedTarget: Boolean, expansion: Float): Boolean =
+        !(expandedTarget && expansion >= 1f - SettleEpsilon)
+
+    /** sync10：预测性返回手势中的展开进度（COUI coui-nav 抓取锚点模型，见 [CouiBackMotion.follow]）。 */
+    fun gestureExpansion(anchor: Float, progress: Float): Float = CouiBackMotion.follow(anchor, progress)
+
     enum class BackAction { CloseMenu, Collapse, Leave }
 
     /** 返回（返回键与系统返回 / 预测性返回共用）：先关菜单，再收起回卡片（收起途中再按才离开页面），最后离开。 */

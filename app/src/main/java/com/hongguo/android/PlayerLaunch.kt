@@ -1,0 +1,244 @@
+package com.hongguo.android
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import io.github.suqi8.coui.kmp.basic.CardDefaults
+import io.github.suqi8.coui.kmp.squircle.addSquircleRect
+import io.github.suqi8.coui.kmp.squircle.isSquircleEnabled
+import io.github.suqi8.coui.kmp.theme.COUIRoundCorner
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+/**
+ * sync9（用户 22:53 定的方案 a）：「继续追剧」/ 有续播点的片库条目 → 播放页 的一镜到底。
+ *
+ * 点卡片的同一帧：ViewModel 照旧立即开始取详情、起播（openLibrary → openDramaInternal → startEpisode，一行没改），
+ * 同时一个黑色容器带着该剧海报从卡片的位置、圆角变换到全屏；变换到位后播放器整页淡入盖上。播放器从一开始就已
+ * 组合、在准备 / 起播（alpha 0），ExoPlayer 与它的 SurfaceView 完全不参与变换（不缩放、不换 TextureView），
+ * 首帧先到也只是在透明层下面画好，等容器到位再一起淡出来。返回反过来：播放器淡出，同时容器带海报缩回卡片
+ * 当前所在的位置（卡片若因观看历史重排而移动，跟随它的实时位置）。
+ *
+ * 动效全部取 COUI 页面切换规格（coui-navigation3-ui androidx/navigation3/animation/NavTransitionEasing.kt
+ * `COUIPageTransition`，库内 internal，这里照抄数值）：推入 350ms OpenEnter (0.3,0.1,0.3,1)，返回 350ms
+ * CloseExit (0.25,0.1,0.3,1)；预测性返回照 NavDisplay.kt 的做法——手势中逐帧跟手（进度 = CloseExit 曲线
+ * 上的位置），松手提交用临界阻尼弹簧 stiffness 400、取消用 450（GESTURE_COMMIT / CANCEL_STIFFNESS）。
+ * 进度是一个 Animatable：任何时候改目标都从当前值、当前速度接着走（并行、可打断，不跳、不重启）。
+ */
+internal object PlayerLaunchOrigin {
+    /** 本次容器变换对应的剧；为空时播放器照旧从底部升起（默认转场）。 */
+    var cardId by mutableStateOf<String?>(null)
+        private set
+    var cover: String = ""
+        private set
+    var cornerRadius: Dp = CardDefaults.CornerRadius
+        private set
+    var squircle: Boolean = true
+        private set
+    private var anchor: LaunchAnchor? = null
+    private var offered: Offer? = null
+
+    private class Offer(val cardId: String, val cover: String, val anchor: LaunchAnchor, val radius: Dp, val squircle: Boolean)
+
+    /** 卡片被点时先登记自己（位置锚点、圆角）；是否真的走容器变换由 [armOffered] 决定（有续播点才走）。 */
+    fun offer(card: DramaCard, anchor: LaunchAnchor, cornerRadius: Dp, squircle: Boolean) {
+        offered = Offer(card.id, card.cover, anchor, cornerRadius, squircle)
+    }
+
+    fun armOffered(cardId: String): Boolean {
+        val o = offered?.takeIf { it.cardId == cardId } ?: return false.also { disarm() }
+        offered = null
+        cover = o.cover; cornerRadius = o.radius; squircle = o.squircle; anchor = o.anchor
+        this.cardId = cardId
+        return true
+    }
+
+    fun disarm() {
+        offered = null
+        anchor = null
+        cardId = null
+    }
+
+    /** 卡片当前在 [container] 坐标系里的位置；卡片已离开组合时用最后一次的位置。 */
+    fun cardBounds(container: LayoutCoordinates?): Rect? {
+        val coords = anchor?.coords
+        if (container != null && container.isAttached && coords != null && coords.isAttached) {
+            anchor?.lastBounds = container.localBoundingBoxOf(coords, clipBounds = false)
+        }
+        return anchor?.lastBounds
+    }
+}
+
+/** 卡片的位置锚点：onPlaced 只存一个引用，滚动时零额外工作；真正读位置只在变换进行中。 */
+@Stable
+internal class LaunchAnchor {
+    var coords: LayoutCoordinates? = null
+    var lastBounds: Rect? = null
+}
+
+@Composable
+internal fun rememberLaunchAnchor(): LaunchAnchor = remember { LaunchAnchor() }
+
+internal fun Modifier.launchAnchor(anchor: LaunchAnchor): Modifier = onPlaced { anchor.coords = it }
+
+private val OpenEasing = CubicBezierEasing(0.3f, 0.1f, 0.3f, 1f)
+private val CloseEasing = CubicBezierEasing(0.25f, 0.1f, 0.3f, 1f)
+private const val DurationMillis = 350
+private const val GestureCommitStiffness = 400f
+private const val GestureCancelStiffness = 450f
+
+/** 播放器淡入淡出与容器进度的关系（纯函数，便于单测）。 */
+internal object PlayerLaunchMotion {
+    /** 容器铺满的判定。 */
+    const val Full = .999f
+
+    /** 预测性返回中容器的可视进度：手势进度沿 COUI CloseExit 曲线（同 NavDisplay 的 seek）。 */
+    fun gestureProgress(gesture: Float): Float = 1f - CloseEasing.transform(gesture.coerceIn(0f, 1f))
+
+    /** 预测性返回中播放器的不透明度：容器缩回前 20% 内播放器淡完，之后只剩容器带海报在缩。 */
+    fun gestureReveal(progress: Float): Float = ((progress - .8f) / .2f).coerceIn(0f, 1f)
+
+    /** 播放器可以淡入：容器已铺满、播放器在（不看首帧——首帧早到也只是先画在透明层下）。 */
+    fun canReveal(open: Boolean, playerShown: Boolean, progress: Float): Boolean = open && playerShown && progress >= Full
+
+    /** 圆角：卡片圆角 → 0，随进度线性。 */
+    fun cornerRadius(card: Dp, progress: Float): Dp = card * (1f - progress.coerceIn(0f, 1f))
+
+    /** 盖住底下整棵树（停止绘制）只在播放器完全不透明且不在手势中时。 */
+    fun playerCovers(launchManaged: Boolean, reveal: Float): Boolean = !launchManaged || reveal >= 1f
+}
+
+@Stable
+internal class PlayerLaunchState {
+    val progress = Animatable(0f)
+    val reveal = Animatable(0f)
+    var gesture by mutableStateOf(false)
+    /** 预测性返回提交时由手势处理器设定，收起用 COUI 的提交弹簧而不是 350ms 补间。 */
+    var commitSpring = false
+
+    /** 系统预测性返回（PredictiveBackHandler 的进度流）：跟手、松手提交 / 取消。 */
+    suspend fun handleBack(events: Flow<androidx.activity.BackEventCompat>, scope: kotlinx.coroutines.CoroutineScope, close: () -> Unit) {
+        gesture = true
+        try {
+            events.collect { e ->
+                val p = PlayerLaunchMotion.gestureProgress(e.progress)
+                progress.snapTo(p)
+                reveal.snapTo(minOf(reveal.value, PlayerLaunchMotion.gestureReveal(p)))
+            }
+            commitSpring = true
+            gesture = false
+            close()
+        } catch (c: CancellationException) {
+            gesture = false
+            // 手势取消：回到全屏用 COUI 的取消弹簧（临界阻尼 450），播放器淡回。放在页面作用域里跑，不受手势协程取消影响。
+            scope.launch { progress.animateTo(1f, spring(dampingRatio = 1f, stiffness = GestureCancelStiffness)) }
+            scope.launch { reveal.animateTo(1f, com.hongguo.android.ui.AppMotion.fadeSpec()) }
+            throw c
+        }
+    }
+}
+
+@Composable
+internal fun rememberPlayerLaunchState(): PlayerLaunchState = remember { PlayerLaunchState() }
+
+/**
+ * 黑色容器 + 海报，画在页面栈之上、播放器之下。[open] 为真时变换到全屏，为假时缩回卡片；
+ * [playerShown] 播放器已在（开始准备 / 起播），用来决定何时淡入播放器。
+ */
+@Composable
+internal fun PlayerLaunchContainer(state: PlayerLaunchState, open: Boolean, playerShown: Boolean, onSettledClosed: () -> Unit) {
+    LaunchedEffect(open) {
+        if (state.gesture) return@LaunchedEffect
+        val spec: AnimationSpec<Float> = when {
+            open -> tween(DurationMillis, easing = OpenEasing)
+            state.commitSpring -> spring(dampingRatio = 1f, stiffness = GestureCommitStiffness)
+            else -> tween(DurationMillis, easing = CloseEasing)
+        }
+        state.commitSpring = false
+        coroutineScope {
+            if (!open) launch { state.reveal.animateTo(0f, com.hongguo.android.ui.AppMotion.fadeSpec()) }
+            state.progress.animateTo(if (open) 1f else 0f, spec)
+        }
+        if (!open) onSettledClosed()
+    }
+    LaunchedEffect(open, playerShown) {
+        if (!open || !playerShown) return@LaunchedEffect
+        snapshotFlow { PlayerLaunchMotion.canReveal(open, playerShown, state.progress.value) && !state.gesture }.first { it }
+        state.reveal.animateTo(1f, com.hongguo.android.ui.AppMotion.fadeSpec())
+    }
+    val visible by remember { androidx.compose.runtime.derivedStateOf { state.progress.value > 0f } }
+    if (!open && !visible) return
+    val container = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val squircleOn = PlayerLaunchOrigin.squircle && isSquircleEnabled()
+    val cardRadius = PlayerLaunchOrigin.cornerRadius
+    val shape = remember(squircleOn, cardRadius) {
+        LaunchShape({ PlayerLaunchMotion.cornerRadius(cardRadius, state.progress.value) }, squircleOn)
+    }
+    val cover = PlayerLaunchOrigin.cover
+    Box(Modifier.fillMaxSize().onPlaced { container[0] = it }) {
+        Box(
+            Modifier
+                .layout { measurable, constraints ->
+                    val full = Rect(0f, 0f, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+                    val from = PlayerLaunchOrigin.cardBounds(container[0]) ?: full
+                    val p = state.progress.value
+                    val left = lerpF(from.left, full.left, p)
+                    val top = lerpF(from.top, full.top, p)
+                    val w = lerpF(from.width, full.width, p).roundToInt().coerceAtLeast(1)
+                    val h = lerpF(from.height, full.height, p).roundToInt().coerceAtLeast(1)
+                    val placeable = measurable.measure(Constraints.fixed(w, h))
+                    layout(constraints.maxWidth, constraints.maxHeight) {
+                        placeable.place(left.roundToInt(), top.roundToInt())
+                    }
+                }
+                .graphicsLayer { this.shape = shape; clip = true }
+                .background(Color.Black),
+        ) {
+            // 海报按 Fit 放在黑底中间：卡片大小时是缩小的海报，全屏时就是播放器首帧前的那张竖版海报。
+            if (cover.isNotEmpty()) PosterArtwork(cover, Modifier.fillMaxSize())
+        }
+    }
+}
+
+private fun lerpF(a: Float, b: Float, t: Float) = a + (b - a) * t
+
+/** 随进度变化的圆角（平滑圆角与 COUI Card 一致）；在绘制层读圆角，不触发重组。 */
+private class LaunchShape(private val radius: () -> Dp, private val squircle: Boolean) : Shape {
+    override fun createOutline(size: androidx.compose.ui.geometry.Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val path = Path()
+        path.addSquircleRect(size.width, size.height, with(density) { radius().toPx() }, COUIRoundCorner.Normal.Weight, squircleEnabled = squircle)
+        return Outline.Generic(path)
+    }
+}

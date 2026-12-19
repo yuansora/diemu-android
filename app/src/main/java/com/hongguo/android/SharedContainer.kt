@@ -173,13 +173,20 @@ private class AnimatedCornerClip(
 
 /** 点卡片进详情：先记下这张卡，再走原来的 openDrama。 */
 internal fun HongguoViewModel.openDramaShared(card: DramaCard) {
+    PlayerLaunchOrigin.disarm()
     SharedContainerOrigin.arm(dramaSharedKey(card.id))
     openDrama(card)
 }
 
 /** 收藏 / 观看历史 / 片单条目：没有续播点时进详情（一镜到底）；有续播点时照旧直接进播放器。 */
 internal fun HongguoViewModel.openLibraryShared(entry: LibraryEntry) {
-    // 有续播点的条目直接进播放器，不走详情页，也就不挂一镜到底。
-    if (state.value.libraryResumeFor(entry.card.id) == null) SharedContainerOrigin.arm(dramaSharedKey(entry.card.id))
+    // 没有续播点：进详情页（卡片 → 详情的一镜到底）。有续播点：直接进播放器——sync9（方案 a）起走黑容器带海报的
+    // 一镜到底（PlayerLaunch.kt），卡片点击时已登记锚点；起播逻辑（openLibrary）不变、照样立即开始。
+    if (state.value.libraryResumeFor(entry.card.id) == null) {
+        PlayerLaunchOrigin.disarm()
+        SharedContainerOrigin.arm(dramaSharedKey(entry.card.id))
+    } else {
+        PlayerLaunchOrigin.armOffered(entry.card.id)
+    }
     openLibrary(entry)
 }

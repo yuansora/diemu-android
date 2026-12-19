@@ -20,6 +20,10 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.derivedStateOf
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -295,7 +299,17 @@ class MainActivity : ComponentActivity() {
                             playerVisibility.targetState = playerShown
                             // Once an opaque player fully covers the app, the tree underneath stays composed but stops
                             // drawing — no overdraw (and no backdrop recording) behind the video.
-                            val playerCovers = playerVisibility.currentState && playerVisibility.isIdle
+                            // sync9（方案 a）：有续播点的片库条目 → 播放页走黑容器带海报的一镜到底（PlayerLaunch.kt）。
+                            val playerLaunch = rememberPlayerLaunchState()
+                            val playerLaunchScope = rememberCoroutineScope()
+                            val launchCardId = PlayerLaunchOrigin.cardId
+                            val launchOpen = launchCardId != null && launchCardId == state.selectedCard?.id &&
+                                (playerShown || (state.loadingDetail && !showDetailPage))
+                            val launchManaged = launchCardId != null
+                            val launchRevealed by remember { derivedStateOf { playerLaunch.reveal.value >= 1f } }
+                            // 容器变换期间（播放器还透明）底下的页面必须照常绘制；播放器完全不透明后才停画（同 sync8 的省电逻辑）。
+                            val playerCovers = playerVisibility.currentState && playerVisibility.isIdle &&
+                                PlayerLaunchMotion.playerCovers(launchManaged, if (launchRevealed) 1f else 0f)
                             ImmersiveVideoHost(immersivePlayback) {
                             // sync8（D 项）：卡片 → 详情页的一镜到底共用一个 SharedTransitionLayout（见 SharedContainer.kt）。
                             SharedTransitionScope { sharedModifier ->
@@ -559,6 +573,9 @@ class MainActivity : ComponentActivity() {
                                 }
                                 }
                             }
+                            if (launchManaged) {
+                                PlayerLaunchContainer(playerLaunch, launchOpen, playerShown) { PlayerLaunchOrigin.disarm() }
+                            }
                             AnimatedVisibility(
                                 visible = directPlayLoading,
                                 enter = fadeIn(AppMotion.fadeSpec()),
@@ -580,17 +597,28 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier.fillMaxSize(),
                                 // Full-screen tier of the shared spec (AppMotion), opaque-first: the player rises over the
                                 // page, which stays put underneath; closing mirrors it.
-                                enter = slideInVertically(AppMotion.offsetSpring()) { it / AppMotion.OverlayRiseDivisor },
-                                exit = slideOutVertically(AppMotion.offsetSpring()) { it / AppMotion.OverlayRiseDivisor },
+                                // sync9：容器变换接管时播放器不再从底部升起：立即组合（准备 / 起播不等动画），透明度跟
+                                // playerLaunch.reveal 走；退出时由 reveal 淡出，这里只把它多留一个淡出时长（.99 不可见）。
+                                enter = if (launchManaged) EnterTransition.None
+                                    else slideInVertically(AppMotion.offsetSpring()) { it / AppMotion.OverlayRiseDivisor },
+                                exit = if (launchManaged) fadeOut(tween(AppMotion.FadeMillis), targetAlpha = .99f)
+                                    else slideOutVertically(AppMotion.offsetSpring()) { it / AppMotion.OverlayRiseDivisor },
                             ) {
                                 // False as soon as the player starts closing, not when the exit animation ends.
                                 val playerOpenActive = transition.targetState == EnterExitState.Visible
                                 // Registered after the page stack's NavDisplay, so Back on the player closes the player
                                 // instead of driving the (covered) page stack's predictive back underneath it.
-                                BackHandler(enabled = playerOpenActive && state.playerOpen) { model.closePlayer() }
+                                BackHandler(enabled = !launchManaged && playerOpenActive && state.playerOpen) { model.closePlayer() }
+                                // sync9：容器变换接管时用预测性返回：手势中播放器淡出、容器带海报跟手缩向卡片，松手提交 / 取消
+                                // 用 COUI NavDisplay 同款临界阻尼弹簧（400 / 450）。
+                                PredictiveBackHandler(enabled = launchManaged && playerOpenActive && state.playerOpen) { events ->
+                                    playerLaunch.handleBack(events, playerLaunchScope) { model.closePlayer() }
+                                }
+                                Box(Modifier.fillMaxSize().graphicsLayer { if (launchManaged) alpha = playerLaunch.reveal.value }) {
                                 HongguoTheme(layout, dark = true, applyToWindow = false) {
                                     EpisodePlayerScreen(state, model, accountModel, active = playerOpenActive,
                                         onCommentsLogin = openCommentLogin, snackbarHostState = playerSnackbar)
+                                }
                                 }
                             }
                             }

@@ -54,6 +54,7 @@ import com.hongguo.android.ui.coui.CouiTopBarStyle
 import com.hongguo.android.ui.coui.isWideWindow
 import com.hongguo.android.ui.coui.panelBlur
 import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.CardDefaults
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.TabRow
@@ -355,10 +356,12 @@ private fun TheaterResumeCard(
         ((ep.toFloat() / entry.card.episodeCount).coerceIn(0.01f, 1f) * 100).toInt()
     } else null
     val colors = COUITheme.colorScheme
+    // sync9（方案 a）：有续播点时从这张卡做黑容器一镜到底进播放器；锚点只存布局引用，滚动零开销。
+    val anchor = rememberLaunchAnchor()
     Card(
-        modifier = Modifier.width(264.dp).sharedContainerSource(dramaSharedKey(entry.card.id)).testTag("chase_resume_${entry.card.id}"),
+        modifier = Modifier.width(264.dp).sharedContainerSource(dramaSharedKey(entry.card.id)).launchAnchor(anchor).testTag("chase_resume_${entry.card.id}"),
         insideMargin = PaddingValues(10.dp),
-        onClick = onOpen,
+        onClick = { PlayerLaunchOrigin.offer(entry.card, anchor, CardDefaults.CornerRadius, squircle = true); onOpen() },
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -472,11 +475,13 @@ private fun CinemaPosterTile(
         else -> "查看剧集"
     }
     val showBar = isHistory || progressEntry.episodeIndex > 0
+    val anchor = rememberLaunchAnchor()
 
     Column(
         modifier = modifier
             .sharedContainerSource(dramaSharedKey(entry.card.id), cornerRadius = 8.dp, squircle = false)
-            .clickable(role = Role.Button, onClick = onOpen)
+            .launchAnchor(anchor)
+            .clickable(role = Role.Button, onClick = { PlayerLaunchOrigin.offer(entry.card, anchor, 8.dp, squircle = false); onOpen() })
             .testTag(itemTag),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -563,10 +568,12 @@ internal fun LibraryPosterCell(
     badge: @Composable BoxScope.() -> Unit = {},
     footer: @Composable ColumnScope.() -> Unit = {},
 ) {
+    val anchor = rememberLaunchAnchor()
     Column(
         modifier
             .sharedContainerSource(dramaSharedKey(entry.card.id), cornerRadius = 8.dp, squircle = false)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onOpen)
+            .launchAnchor(anchor)
+            .clickable(enabled = enabled, role = Role.Button, onClick = { PlayerLaunchOrigin.offer(entry.card, anchor, 8.dp, squircle = false); onOpen() })
             .testTag(tag),
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {

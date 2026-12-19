@@ -23,7 +23,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.derivedStateOf
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -115,6 +114,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.Theme_Hongguo)
         super.onCreate(savedInstanceState)
+        PerfLog.install(window) // sync10：卡顿 / 重组日志，默认关闭（见 PerfLog.kt）
         if (TvMode.redirectFromPhoneIfNeeded(this)) return
         OfflineDownloadManager.get(this)
         if (intent?.getBooleanExtra(OfflineDownloadService.EXTRA_OPEN_DOWNLOADS, false) == true) {
@@ -279,6 +279,8 @@ class MainActivity : ComponentActivity() {
                         ) { CircularProgressIndicator(size = 24.dp) }
                         StartupLoginRoute.HOME -> {
                             Box(Modifier.fillMaxSize().clipToBounds()) {
+                            // sync10：首开详情无一镜到底的修法——空闲时把详情页在屏幕外预组合一次（见 DetailWarmup.kt）。
+                            DetailWarmup(state, model, accountModel)
                             Box(if (updateCoversPage) Modifier.fillMaxSize().clearAndSetSemantics { hideFromAccessibility() }
                                 .pointerInput(Unit) {
                                     awaitPointerEventScope {
@@ -611,9 +613,14 @@ class MainActivity : ComponentActivity() {
                                 BackHandler(enabled = !launchManaged && playerOpenActive && state.playerOpen) { model.closePlayer() }
                                 // sync9：容器变换接管时用预测性返回：手势中播放器淡出、容器带海报跟手缩向卡片，松手提交 / 取消
                                 // 用 COUI NavDisplay 同款临界阻尼弹簧（400 / 450）。
-                                PredictiveBackHandler(enabled = launchManaged && playerOpenActive && state.playerOpen) { events ->
-                                    playerLaunch.handleBack(events, playerLaunchScope) { model.closePlayer() }
-                                }
+                                // sync10：换成 COUI 自带的预测性返回桥（coui-nav gesture/PredictiveBackHandler.kt:81），跟手 / 收敛见
+                                // CouiBackMotion（COUI 抓取锚点模型 + NavDisplay 的 400 / 450 临界阻尼弹簧）。
+                                io.github.suqi8.coui.kmp.nav.gesture.PredictiveBackHandler(
+                                    enabled = launchManaged && playerOpenActive && state.playerOpen,
+                                    onProgress = { events -> playerLaunch.followBack(events) },
+                                    onCommit = { playerLaunch.commitBack(); model.closePlayer() },
+                                    onCancel = { playerLaunch.cancelBack(playerLaunchScope) },
+                                )
                                 Box(Modifier.fillMaxSize().graphicsLayer { if (launchManaged) alpha = playerLaunch.reveal.value }) {
                                 HongguoTheme(layout, dark = true, applyToWindow = false) {
                                     EpisodePlayerScreen(state, model, accountModel, active = playerOpenActive,

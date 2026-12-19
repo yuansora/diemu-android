@@ -124,9 +124,6 @@ internal object PlayerLaunchMotion {
     /** 容器铺满的判定。 */
     const val Full = .999f
 
-    /** 预测性返回中容器的可视进度：手势进度沿 COUI CloseExit 曲线（同 NavDisplay 的 seek）。 */
-    fun gestureProgress(gesture: Float): Float = 1f - CloseEasing.transform(gesture.coerceIn(0f, 1f))
-
     /** 预测性返回中播放器的不透明度：容器缩回前 20% 内播放器淡完，之后只剩容器带海报在缩。 */
     fun gestureReveal(progress: Float): Float = ((progress - .8f) / .2f).coerceIn(0f, 1f)
 
@@ -148,25 +145,34 @@ internal class PlayerLaunchState {
     /** 预测性返回提交时由手势处理器设定，收起用 COUI 的提交弹簧而不是 350ms 补间。 */
     var commitSpring = false
 
-    /** 系统预测性返回（PredictiveBackHandler 的进度流）：跟手、松手提交 / 取消。 */
-    suspend fun handleBack(events: Flow<androidx.activity.BackEventCompat>, scope: kotlinx.coroutines.CoroutineScope, close: () -> Unit) {
+    /**
+     * sync10：预测性返回改用 COUI coui-nav 的 PredictiveBackHandler（onProgress / onCommit / onCancel 三段），
+     * 跟手照 COUI 抓取锚点模型（[CouiBackMotion.follow]：先 stop() 再取锚点，1:1 线性），不再用 sync9 自己拼的
+     * “手势进度过 CloseExit 曲线”。播放器透明度仍按容器进度在最后 20% 内淡掉（[PlayerLaunchMotion.gestureReveal]）。
+     */
+    suspend fun followBack(events: Flow<io.github.suqi8.coui.kmp.nav.gesture.NavBackEvent>) {
         gesture = true
-        try {
-            events.collect { e ->
-                val p = PlayerLaunchMotion.gestureProgress(e.progress)
-                progress.snapTo(p)
-                reveal.snapTo(minOf(reveal.value, PlayerLaunchMotion.gestureReveal(p)))
-            }
-            commitSpring = true
-            gesture = false
-            close()
-        } catch (c: CancellationException) {
-            gesture = false
-            // 手势取消：回到全屏用 COUI 的取消弹簧（临界阻尼 450），播放器淡回。放在页面作用域里跑，不受手势协程取消影响。
-            scope.launch { progress.animateTo(1f, spring(dampingRatio = 1f, stiffness = GestureCancelStiffness)) }
-            scope.launch { reveal.animateTo(1f, com.hongguo.android.ui.AppMotion.fadeSpec()) }
-            throw c
+        progress.stop()
+        val anchor = 1f - progress.value
+        events.collect { e ->
+            val p = CouiBackMotion.follow(anchor, e.progress)
+            progress.snapTo(p)
+            reveal.snapTo(minOf(reveal.value, PlayerLaunchMotion.gestureReveal(p)))
         }
+    }
+
+    /** 松手提交：收起改用 COUI 的提交弹簧（400）；返回键这类无手势的提交照旧 350ms CloseExit 补间。 */
+    fun commitBack() {
+        if (gesture) commitSpring = true
+        gesture = false
+    }
+
+    /** 手势取消：COUI 的取消弹簧（450）回到全屏，播放器淡回。 */
+    fun cancelBack(scope: kotlinx.coroutines.CoroutineScope) {
+        if (!gesture) return
+        gesture = false
+        scope.launch { progress.animateTo(1f, CouiBackMotion.cancelSpring) }
+        scope.launch { reveal.animateTo(1f, com.hongguo.android.ui.AppMotion.fadeSpec()) }
     }
 }
 
@@ -183,7 +189,7 @@ internal fun PlayerLaunchContainer(state: PlayerLaunchState, open: Boolean, play
         if (state.gesture) return@LaunchedEffect
         val spec: AnimationSpec<Float> = when {
             open -> tween(DurationMillis, easing = OpenEasing)
-            state.commitSpring -> spring(dampingRatio = 1f, stiffness = GestureCommitStiffness)
+            state.commitSpring -> spring(dampingRatio = 1f, stiffness = GestureCommitStiffness, visibilityThreshold = 0.001f)
             else -> tween(DurationMillis, easing = CloseEasing)
         }
         state.commitSpring = false

@@ -54,6 +54,12 @@ internal object SharedContainerOrigin {
     fun arm(key: String) {
         armedKey = key
     }
+
+    /** 这张卡还没挂上共享边界（第一次点它）：要先等它挂上、布局一帧再导航。 */
+    /** 每次点卡片递增；推迟的导航只在期间没有更新的点按时执行（连点不会打开两次）。 */
+    var openToken = 0
+
+    fun needsArmFrame(key: String): Boolean = armedKey != key
 }
 
 internal fun dramaSharedKey(id: String) = "drama_$id"
@@ -174,8 +180,20 @@ private class AnimatedCornerClip(
 /** 点卡片进详情：先记下这张卡，再走原来的 openDrama。 */
 internal fun HongguoViewModel.openDramaShared(card: DramaCard) {
     PlayerLaunchOrigin.disarm()
-    SharedContainerOrigin.arm(dramaSharedKey(card.id))
-    openDrama(card)
+    val key = dramaSharedKey(card.id)
+    val token = ++SharedContainerOrigin.openToken
+    if (!SharedContainerOrigin.needsArmFrame(key)) {
+        openDrama(card)
+        return
+    }
+    // sync10：这张卡之前没挂 sharedBounds。先登记，让它在下一帧挂上并完成一次布局（共享元素要有起飞前的边界），
+    // 再推入详情——否则起点和终点在同一帧才出现，匹配不上就直接切换（首开无一镜到底的第二个成因）。
+    // 只多一帧（~16ms），按压反馈本身是即时的。
+    SharedContainerOrigin.arm(key)
+    val choreographer = android.view.Choreographer.getInstance()
+    choreographer.postFrameCallback {
+        choreographer.postFrameCallback { if (SharedContainerOrigin.openToken == token) openDrama(card) }
+    }
 }
 
 /** 收藏 / 观看历史 / 片单条目：没有续播点时进详情（一镜到底）；有续播点时照旧直接进播放器。 */

@@ -13,6 +13,9 @@
     <string name="update_automatic">启动时检查更新</string>
     <string name="update_software_version">软件版本</string>
     <string name="update_notes">更新说明</string>
+    <string name="update_current_notes">本版更新说明</string>
+    <string name="update_open_release_page">前往发布页下载正式版</string>
+    <string name="update_preview_install_hint">正式版与预览版包名不同，会作为独立应用另外安装，不会覆盖或删除预览版。</string>
     <string name="update_expanded">已展开</string>
     <string name="update_collapsed">已收起</string>
     <string name="update_collapse_notes">收起更新说明</string>

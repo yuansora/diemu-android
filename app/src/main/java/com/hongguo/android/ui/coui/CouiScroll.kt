@@ -30,11 +30,13 @@ private fun Modifier.shortContentBounce(hasScrollRange: Boolean): Modifier =
     if (hasScrollRange) this else overScrollVertical().couiScrollEndHaptic()
 
 @Composable
-internal fun Modifier.couiVerticalScroll(state: ScrollState): Modifier {
+internal fun Modifier.couiVerticalScroll(state: ScrollState, enabled: Boolean = true): Modifier {
     val hasScrollRange by remember(state) { derivedStateOf { state.maxValue > 0 } }
-    return shortContentBounce(hasScrollRange).verticalScroll(
+    // enabled = false（sync8，更新页一镜到底展开中）：不收拖动、不回弹，页面纹丝不动。
+    return (if (enabled) shortContentBounce(hasScrollRange) else this).verticalScroll(
         state = state,
-        overscrollEffect = rememberOverscrollEffect().takeIf { hasScrollRange },
+        enabled = enabled,
+        overscrollEffect = rememberOverscrollEffect().takeIf { hasScrollRange && enabled },
         flingBehavior = rememberCOUIFlingBehavior(),
     )
 }

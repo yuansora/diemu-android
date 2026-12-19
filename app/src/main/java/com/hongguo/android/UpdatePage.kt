@@ -1,5 +1,17 @@
 package com.hongguo.android
 
+import android.net.Uri
+import android.content.Intent
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.unit.Density
+import androidx.compose.foundation.ScrollState
+import androidx.compose.ui.zIndex
+import io.github.suqi8.coui.kmp.basic.TopAppBarDefaults
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.coroutineScope
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.MutableTransitionState
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -338,12 +350,22 @@ private fun UpdatePageContent(
         wasDownloading = state.downloading
     }
     val readOnlyRelease = state.publishedRelease?.takeUnless { state.canInstallOfficialUpdates }
-    val displayedRelease = state.update ?: readOnlyRelease
-    val sections = remember(displayedRelease?.notes) { parseUpdateNotes(displayedRelease?.notes.orEmpty()) }
+    // sync8（需求 C）：没有新版本时卡片也能展开，展开后显示当前版本与本版更新说明。说明取自
+    // 更新清单里与已安装版本同一发布的条目（正式包：versionCode 相同；预览包：同一基础版本号）。
+    val currentRelease = state.publishedRelease?.takeIf {
+        it.versionCode == BuildConfig.VERSION_CODE.toLong() ||
+            (!state.canInstallOfficialUpdates && updateHeroVersion(it.versionName) == updateHeroVersion())
+    }
     // The release State 2 presents: an installable update, or — for preview builds that
     // cannot install — a newer published release shown read-only. Every value the morph
     // animates between comes from this state or from BuildConfig, never from a constant.
     val target = state.update ?: readOnlyRelease?.takeIf { it.isNewerThan(BuildConfig.VERSION_CODE.toLong()) }
+    // The release the expanded panel presents: the found one, or — up to date — this build's own.
+    val displayedRelease = target ?: state.update ?: currentRelease
+    val upToDate = target == null
+    // 预览包发现了更新的正式版：按钮照样出现（需求 A），行为是打开发布页、提示另装。
+    val previewNewer = !state.canInstallOfficialUpdates && target != null && state.update == null
+    val sections = remember(displayedRelease?.notes) { parseUpdateNotes(displayedRelease?.notes.orEmpty()) }
     val scroll = rememberScrollState()
     // One COUIScrollBehavior, created the way the COUI example app creates it
     // (example/shared/src/commonMain/kotlin/ui/AppPage.kt: AppPageScaffold makes a
@@ -393,35 +415,68 @@ private fun UpdatePageContent(
         AppMotion.springSpec(), label = "update expansion",
     )
     val videoDone = heroVideo.status == HeroVideoStatus.Done
-    LaunchedEffect(target?.versionCode, expandRequested, videoDone) {
-        when {
-            target == null -> {
-                phase = 0
-                expandRequested = false
-            }
-            !expandRequested -> {
-                // The expansion, reversed stage by stage, ending on the card (phase 1),
-                // which keeps showing the found release and its last video frame.
-                if (phase >= 3) {
-                    phase = 2
-                    delay(360)
+    // sync8：分段编排一镜到底，每一段等上一段真正结束才开始，杜绝录屏里的重影与硬切：
+    // 展开：卡片下方的资料区先淡出（restDetails=false，等它淡完）→ 页面与顶栏回到顶部、锁住滚动 →
+    // 卡片放大到整页（phase 2，视频照常播）→ 视频播完且放大到位 → 更新面板与底部按钮出场（panelShown）。
+    // 收起：面板与按钮先淡出（等动画结束）→ 页面与顶栏回到顶部 → 卡片缩回（phase 回到 0/1）→ 缩回到位后资料区淡入。
+    var restDetails by remember { mutableStateOf(true) }
+    var panelShown by remember { mutableStateOf(false) }
+    val restDetailsState = remember { MutableTransitionState(true) }
+    restDetailsState.targetState = restDetails
+    val panelState = remember { MutableTransitionState(false) }
+    LaunchedEffect(target?.versionCode, expandRequested, videoDone, state.checking) {
+        val rest = if (target != null) 1 else 0
+        suspend fun settleToTop() {
+            // 回顶用 COUI 顶栏自己的吸附弹簧（TopAppBarDefaults.SnapAnimationSpec），不另造曲线。
+            coroutineScope {
+                launch { scroll.animateScrollTo(0, TopAppBarDefaults.SnapAnimationSpec) }
+                launch {
+                    val from = scrollBehavior.state.heightOffset
+                    if (from != 0f) animate(from, 0f, animationSpec = TopAppBarDefaults.SnapAnimationSpec) { v, _ ->
+                        scrollBehavior.state.heightOffset = v
+                    }
                 }
-                if (phase >= 2) phase = 1
-                if (phase == 0) phase = 1
             }
-            (state.downloading || state.downloadedFile != null) && phase == 0 -> phase = 3
+            scrollBehavior.state.contentOffset = 0f
+        }
+        when {
+            !expandRequested || state.checking -> {
+                if (panelShown || phase >= 3) {
+                    panelShown = false
+                    snapshotFlow { panelState.isIdle && !panelState.currentState }.first { it }
+                }
+                if (phase >= 2) {
+                    settleToTop()
+                    if (phase >= 3) phase = 2
+                    phase = rest
+                    snapshotFlow { expansionAnim.value }.first { it <= .005f }
+                }
+                phase = rest
+                restDetails = true
+            }
+            (state.downloading || state.downloadedFile != null) && phase == 0 && target != null -> {
+                restDetails = false
+                phase = 3
+                panelShown = true
+            }
             else -> {
-                if (phase < 1) {
+                if (target != null && phase < 1) {
                     phase = 1
                     delay(720)
                 }
-                if (phase < 2) phase = 2
+                if (phase < 2) {
+                    restDetails = false
+                    snapshotFlow { restDetailsState.isIdle && !restDetailsState.currentState }.first { it }
+                    settleToTop()
+                    phase = 2
+                }
                 // The update content waits for the video: it comes in only once the card has
                 // reached full screen AND the video has played out (or was already done).
                 if (videoDone && phase == 2) {
                     snapshotFlow { expansionAnim.value }.first { it >= .995f }
                     phase = 3
                 }
+                if (phase >= 3) panelShown = true
             }
         }
     }
@@ -438,7 +493,7 @@ private fun UpdatePageContent(
     // the same physics instead of rewinding a tween.
     val expansion by expansionAnim
     val showFooter = !state.checking && (state.error != null || state.downloading || state.downloadedFile != null ||
-        state.installPermissionRequired || (phase >= 3 && state.update != null))
+        state.installPermissionRequired || (panelShown && (state.update != null || previewNewer)))
     val topInsets = WindowInsets.statusBars.union(WindowInsets.displayCutout)
     val bottomInsets = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
     val horizontalInsets = topInsets.union(bottomInsets).only(WindowInsetsSides.Horizontal)
@@ -595,11 +650,20 @@ private fun UpdatePageContent(
                     modifier = Modifier.fillMaxSize().alpha(if (fullBleedStill) 1f else 0f)
                         .then(if (artwork != null && fullBleedStill) Modifier.layerBackdrop(artwork) else Modifier),
                 )
+                // sync8 问题 1/6：展开过程与视频全屏时（phase 2，以及收起途中）页面不接收拖动、不回弹、
+                // 不带动顶栏折叠——全屏视频层的位置是按“页面不动”算的，录屏里它跟着拖动/大标题折叠位移，
+                // 底部露出黑带、大小标题突变，都来自这里。面板出场后（panelShown）恢复正常滚动。
+                val scrollEnabled = phase <= 1 && restDetails || panelShown
+                // sync8 问题 2/3：夜色展开态下，内容滚到顶栏下沿时按 COUI 滚动视图的 fading edge 淡出
+                // （照 coui-ui layout/DialogScrollFadingEdge.kt：DstIn 渐隐，长度随已滚距离增长，32dp 同 FullPageStatement），
+                // 「0.9.3」与面板不再和顶栏标题、返回键叠字；顶栏 TopAppBarGlow 模糊保持不变。
+                val fadeEdge = phase >= 3
                 Column(
                     modifier = Modifier.align(Alignment.TopCenter).fillMaxSize().windowInsetsPadding(horizontalInsets)
+                        .then(if (fadeEdge) Modifier.barFadingEdge(scroll, { headerSpace.toPx() }, 32.dp) else Modifier)
                         // The nested-scroll variant also receives drags when the page fits entirely.
-                        .nestedScroll(scrollBehavior.nestedScrollConnection)
-                        .couiVerticalScroll(scroll)
+                        .then(if (scrollEnabled) Modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else Modifier)
+                        .couiVerticalScroll(scroll, enabled = scrollEnabled)
                         .padding(top = headerSpace, bottom = bottomSpace + 14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -607,24 +671,31 @@ private fun UpdatePageContent(
                         state, target, phase, expansion, heroHeight, heroInset, heroRadius, heroShift,
                         heroVideo, firstFrame, lastFrame, active,
                         { pageCoords[0] }, pageSize,
+                        // 放置阶段读取滚动与顶栏偏移：任何一个变了，全屏视频层都重新对齐到整页。
+                        { scroll.value; scrollBehavior.state.heightOffset; scrollBehavior.state.displayedHeightOffset },
                         model::checkForUpdates, { expandRequested = true },
+                        // sync8 问题 5：卡片在放大/缩回途中画在下方资料区之上（zIndex），底层页面再也不会透到视频上。
+                        Modifier.zIndex(if (phase <= 2 && expansion > 0f || phase == 2) 1f else 0f),
                     )
                     AnimatedVisibility(
-                        visible = phase <= 1,
+                        visibleState = restDetailsState,
                         enter = fadeIn(tween(200, easing = COUIEaseEasing)),
                         exit = fadeOut(tween(260, easing = COUIEaseEasing)),
                     ) {
                         UpdateStateOneDetails(state, target, phase, readOnlyRelease, model)
                     }
+                    panelState.targetState = panelShown
                     AnimatedVisibility(
-                        visible = phase >= 3 && displayedRelease != null,
+                        visibleState = panelState,
                         // 第二十四轮：更新内容在视频播完后出场，照 COUI 示例 app 的写法
                         // （example/.../demo/preference/SwitchPreferenceDemo.kt:155–156：fadeIn() + expandVertically()，库默认参数）。
-                        enter = fadeIn() + expandVertically(),
-                        exit = fadeOut() + shrinkVertically(),
+                        // sync8 问题 4：同一组过渡只关掉裁剪（clip = false）：收起时面板随高度收拢整体淡出，
+                        // 不再先切掉顶部「最新正式版」、截断「性能」行留下半截残影。
+                        enter = fadeIn() + expandVertically(clip = false),
+                        exit = fadeOut() + shrinkVertically(clip = false),
                     ) {
                         Box(Modifier.offset(y = (-16).dp)) {
-                            UpdateInfoPanel(state, displayedRelease, sections, model, artwork, blurHeightLimit)
+                            UpdateInfoPanel(state, displayedRelease, sections, model, artwork, blurHeightLimit, upToDate)
                         }
                     }
                     // The merged 关于软件 content closes State 1 only (round 10):
@@ -638,7 +709,7 @@ private fun UpdatePageContent(
                     // settled expanded state it is not composed at all: no
                     // leftover sheet, no blank rounded block.
                     AnimatedVisibility(
-                        visible = phase <= 1,
+                        visibleState = restDetailsState,
                         enter = fadeIn(tween(200, easing = COUIEaseEasing)),
                         exit = fadeOut(tween(260, easing = COUIEaseEasing)),
                     ) {
@@ -659,7 +730,7 @@ private fun UpdatePageContent(
                 exit = slideOutVertically(AppMotion.offsetSpring()) { it } + fadeOut(tween(140, easing = COUIEaseEasing)),
             ) {
                 UpdateActions(
-                    state, model, activity,
+                    state, model, activity, previewNewer,
                     Modifier.onSizeChanged { footerHeight = it.height }
                         .windowInsetsPadding(bottomInsets.only(WindowInsetsSides.Bottom))
                         .windowInsetsPadding(horizontalInsets),
@@ -694,8 +765,10 @@ private fun UpdateHeroCard(
     pageActive: Boolean,
     pageCoords: () -> LayoutCoordinates?,
     pageSize: IntSize,
+    trackPagePosition: () -> Unit,
     onCheck: () -> Unit,
     onExpand: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     // The morph's two ends are both data: the installed version while State 1 rests, the
     // found release's version from phase 1 on — flipped inside the still-inset card.
@@ -717,11 +790,19 @@ private fun UpdateHeroCard(
     // Round 24: once a release is found the card rests (phase 1) and a tap opens the
     // full-screen presentation instead — never on its own. While checking, or once the
     // card has started expanding, it is inert.
+    // sync8（需求 C）：已是最新版本时点卡片同样一镜到底展开（当前版本 + 本版说明）；检查失败时点卡片仍是重试。
+    // 状态胶囊保持原来的“点按重新检查”，两个入口各司其职。
     val cardAction: (() -> Unit)? = when {
         state.checking -> null
-        phase == 0 -> onCheck
+        phase == 0 && state.error != null -> onCheck
+        phase == 0 -> onExpand
         phase == 1 && target != null -> onExpand
         else -> null
+    }
+    val pillAction: (() -> Unit)? = when {
+        state.checking -> null
+        phase == 0 -> onCheck
+        else -> cardAction
     }
     val haptic = rememberCouiHaptic()
     val pressSource = remember { MutableInteractionSource() }
@@ -741,7 +822,7 @@ private fun UpdateHeroCard(
     // depth), since it now sits behind the card instead of inside its scaled clip.
     val mediaSink by animateFloatAsState(if (pressed) .985f else 1f, spring(.8f, 600f), label = "update hero media sink")
     Box(
-        Modifier.widthIn(max = UpdateWidth).fillMaxWidth().padding(horizontal = inset).padding(top = 6.dp),
+        modifier.widthIn(max = UpdateWidth).fillMaxWidth().padding(horizontal = inset).padding(top = 6.dp),
     ) {
         // Round 24: the card's picture is the hero video. It is laid out as a sibling BEHIND
         // the card (outside the card's clip) so that, when the card is tapped, the very same
@@ -755,7 +836,7 @@ private fun UpdateHeroCard(
             // At phase 3 with the video done the page's full-bleed still has taken over.
             hidden = phase >= 3 && video.status == HeroVideoStatus.Done,
             modifier = Modifier
-                .heroMediaBounds(height, expansion, pageCoords, pageSize)
+                .heroMediaBounds(height, expansion, pageCoords, pageSize, trackPagePosition)
                 .graphicsLayer {
                     scaleX = mediaSink
                     scaleY = mediaSink
@@ -842,7 +923,7 @@ private fun UpdateHeroCard(
                 // transparent fill instead of the backdrop glass (provider cleared
                 // explicitly so no outer recording is picked up).
                 CompositionLocalProvider(LocalMaterialBackdrop provides null) {
-                    UpdateStatusPill(state, target != null, cardAction)
+                    UpdateStatusPill(state, target != null, pillAction)
                 }
             }
         }
@@ -878,6 +959,7 @@ private fun Modifier.heroMediaBounds(
     expansion: Float,
     pageCoords: () -> LayoutCoordinates?,
     pageSize: IntSize,
+    trackPagePosition: () -> Unit,
 ): Modifier = layout { measurable, constraints ->
     val cardW = constraints.maxWidth
     val cardH = cardHeight.roundToPx()
@@ -886,6 +968,9 @@ private fun Modifier.heroMediaBounds(
     val h = (cardH + (pageSize.height - cardH) * e).roundToInt().coerceAtLeast(1)
     val placeable = measurable.measure(Constraints.fixed(w, h))
     layout(cardW, cardH) {
+        // sync8 问题 1：只有祖先在动（大标题折叠改了顶部留白、页面滚动、回弹）时，这个放置块原本不会重跑，
+        // 全屏视频层就停在旧位置、跟着内容走，底部露出黑带。在这里读取这些状态，让它们变化时重新放置。
+        if (e > 0f) trackPagePosition()
         val page = pageCoords()
         val self = coordinates
         val origin = if (e > 0f && page != null && self != null && page.isAttached && self.isAttached) {
@@ -1194,6 +1279,7 @@ private fun UpdateInfoPanel(
     model: UpdateViewModel,
     artwork: LayerBackdrop?,
     blurHeightLimit: Int,
+    upToDate: Boolean = false,
 ) {
     var panelHeight by remember { mutableStateOf(0) }
     // A long changelog must not allocate a blur layer taller than the window.
@@ -1208,11 +1294,12 @@ private fun UpdateInfoPanel(
             .onSizeChanged { panelHeight = it.height }.clip(UpdatePanelShape).then(panel).border(1.dp, Color.White.copy(alpha = .11f), UpdatePanelShape)
             .padding(horizontal = 18.dp, vertical = 18.dp),
     ) {
-        Text(stringResource(if (state.canInstallOfficialUpdates || release == null) R.string.update_software_version else R.string.update_published_version),
+        Text(stringResource(if (upToDate || state.canInstallOfficialUpdates || release == null) R.string.update_software_version else R.string.update_published_version),
             style = styles.bodyL.copy(fontSize = 20.sp), color = Color.White,
             fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
         val size = release?.sizeBytes?.takeIf { it > 0 }?.let(::updateSize)
-        val versionLine = listOfNotNull(release?.versionName ?: BuildConfig.VERSION_NAME, size).joinToString(" | ")
+        val versionLine = if (upToDate) BuildConfig.VERSION_NAME
+            else listOfNotNull(release?.versionName ?: BuildConfig.VERSION_NAME, size).joinToString(" | ")
         AnimatedContent(
             targetState = versionLine,
             transitionSpec = {
@@ -1224,7 +1311,10 @@ private fun UpdateInfoPanel(
         ) { value ->
             Text(value, style = styles.bodyS.copy(fontSize = 16.sp), color = Color.White.copy(alpha = .9f))
         }
-        if (!state.canInstallOfficialUpdates && release != null) {
+        if (upToDate) {
+            Text(stringResource(R.string.update_latest), modifier = Modifier.padding(top = 8.dp).testTag("update_up_to_date"),
+                style = styles.description, color = Color.White.copy(alpha = .78f))
+        } else if (!state.canInstallOfficialUpdates && release != null) {
             Text(stringResource(R.string.update_published_preview_notice, BuildConfig.VERSION_NAME),
                 modifier = Modifier.padding(top = 8.dp), style = styles.description,
                 color = Color.White.copy(alpha = .78f))
@@ -1241,7 +1331,7 @@ private fun UpdateInfoPanel(
             Spacer(Modifier.height(16.dp))
             HorizontalDivider(color = Color.White.copy(alpha = .12f))
             Text(
-                stringResource(R.string.update_notes), style = styles.bodyL.copy(fontSize = 20.sp),
+                stringResource(if (upToDate) R.string.update_current_notes else R.string.update_notes), style = styles.bodyL.copy(fontSize = 20.sp),
                 color = Color.White, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(top = 12.dp).semantics { heading() },
             )
@@ -1547,7 +1637,7 @@ private fun UpdateError(state: UpdateUiState, model: UpdateViewModel, dark: Bool
 }
 
 @Composable
-private fun UpdateActions(state: UpdateUiState, model: UpdateViewModel, activity: Activity, modifier: Modifier) {
+private fun UpdateActions(state: UpdateUiState, model: UpdateViewModel, activity: Activity, previewNewer: Boolean, modifier: Modifier) {
     Box(
         Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .91f))))
             .then(modifier),
@@ -1568,6 +1658,7 @@ private fun UpdateActions(state: UpdateUiState, model: UpdateViewModel, activity
                     state.downloadedFile != null -> 2
                     state.error != null -> 3
                     state.update != null -> 4
+                    previewNewer -> 6
                     else -> 5
                 },
                 transitionSpec = {
@@ -1585,6 +1676,18 @@ private fun UpdateActions(state: UpdateUiState, model: UpdateViewModel, activity
                     }
                     4 -> UpdateButton(stringResource(R.string.update_download_install), "update_download") {
                         model.downloadUpdate()
+                    }
+                    // sync8（需求 A）：预览包（.uipreview）发现更新的正式版时，原来 state.update 为空 → 底部按钮整块不出，
+                    // 用户看到的就是“按钮没了”。现在照样给出 COUI 主按钮：打开 GitHub 发布页下载正式版，并写明会另装、不覆盖预览版。
+                    6 -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.update_preview_install_hint), style = COUITheme.textStyles.description,
+                            color = Color.White.copy(alpha = .78f), textAlign = TextAlign.Center)
+                        UpdateButton(stringResource(R.string.update_open_release_page), "update_open_release") {
+                            runCatching {
+                                activity.startActivity(Intent(Intent.ACTION_VIEW,
+                                    Uri.parse("https://github.com/${BuildConfig.UPDATE_REPOSITORY}/releases/latest")))
+                            }
+                        }
                     }
                 }
             }
@@ -1653,3 +1756,25 @@ private fun updateSize(size: Long): String = when {
     size >= 1024L * 1024 -> String.format(Locale.ROOT, "%.1f MB", size / (1024.0 * 1024))
     else -> "${size / 1024} KB"
 }
+
+/**
+ * sync8：顶栏下沿的滚动淡出，移植自 COUI 的 `dialogFadingEdges`（coui-ui layout/DialogScrollFadingEdge.kt，
+ * 库内 internal）：DstIn 渐隐，淡出长度随已滚距离增长、滚满 [fadeLength] 才到全长；区别只在淡出边放在
+ * 顶栏下沿（[edgePx]）而不是视口顶，边以上（钻到顶栏下的部分）完全隐去。
+ */
+private fun Modifier.barFadingEdge(scrollState: ScrollState, edgePx: Density.() -> Float, fadeLength: Dp): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val fadePx = fadeLength.toPx()
+        val length = fadePx * (scrollState.value / fadePx).coerceIn(0f, 1f)
+        if (length <= 0f) return@drawWithContent
+        val edge = edgePx()
+        drawRect(Color.Transparent, size = Size(size.width, edge), blendMode = BlendMode.Clear)
+        drawRect(
+            brush = Brush.verticalGradient(listOf(Color.Transparent, Color.Black), startY = edge, endY = edge + length),
+            topLeft = Offset(0f, edge),
+            size = Size(size.width, length),
+            blendMode = BlendMode.DstIn,
+        )
+    }

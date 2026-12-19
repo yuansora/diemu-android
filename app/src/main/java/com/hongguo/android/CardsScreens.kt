@@ -446,7 +446,7 @@ private fun CardsDiscoverList(state: HongguoUiState, model: HongguoViewModel, li
             item { EmptyPrompt("没有符合条件的剧集", "试试减少筛选条件，或切换类型。") }
         itemsIndexed(items, key = { _, card -> card.id }) { index, card ->
             Card(onClick = { model.openDramaShared(card) },
-                modifier = Modifier.fillMaxWidth().sharedContainerSource(dramaSharedKey(card.id)).animateItem(fadeInSpec = AppMotion.fadeSpec(), placementSpec = AppMotion.offsetSpring(), fadeOutSpec = AppMotion.fadeSpec()).testTag("cards_discover_$index"),
+                modifier = Modifier.fillMaxWidth().sharedContainerSource(dramaSharedKey(card.id), cornerRadius = 16.dp).animateItem(fadeInSpec = AppMotion.fadeSpec(), placementSpec = AppMotion.offsetSpring(), fadeOutSpec = AppMotion.fadeSpec()).testTag("cards_discover_$index"),
                 cornerRadius = 16.dp) {
                 Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Cover(card.cover, Modifier.width(73.dp).height(104.dp))

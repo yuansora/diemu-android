@@ -475,7 +475,7 @@ private fun CinemaPosterTile(
 
     Column(
         modifier = modifier
-            .sharedContainerSource(dramaSharedKey(entry.card.id), RoundedCornerShape(8.dp))
+            .sharedContainerSource(dramaSharedKey(entry.card.id), cornerRadius = 8.dp, squircle = false)
             .clickable(role = Role.Button, onClick = onOpen)
             .testTag(itemTag),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -565,7 +565,7 @@ internal fun LibraryPosterCell(
 ) {
     Column(
         modifier
-            .sharedContainerSource(dramaSharedKey(entry.card.id), RoundedCornerShape(8.dp))
+            .sharedContainerSource(dramaSharedKey(entry.card.id), cornerRadius = 8.dp, squircle = false)
             .clickable(enabled = enabled, role = Role.Button, onClick = onOpen)
             .testTag(tag),
         verticalArrangement = Arrangement.spacedBy(5.dp),

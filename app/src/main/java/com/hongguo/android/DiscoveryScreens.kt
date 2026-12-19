@@ -496,7 +496,7 @@ private fun CatalogGrid(
 
 @Composable
 private fun CatalogPoster(card: DramaCard, tag: String, tall: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Column(modifier.fillMaxWidth().sharedContainerSource(dramaSharedKey(card.id), RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onClick).testTag(tag),
+    Column(modifier.fillMaxWidth().sharedContainerSource(dramaSharedKey(card.id), cornerRadius = 8.dp, squircle = false).clickable(role = Role.Button, onClick = onClick).testTag(tag),
         verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Cover(card.cover, Modifier.fillMaxWidth().aspectRatio(DramaPosterRatio))
         Text(card.title, color = COUITheme.colorScheme.labelPrimary,

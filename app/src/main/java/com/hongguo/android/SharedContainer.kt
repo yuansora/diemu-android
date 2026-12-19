@@ -4,20 +4,30 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateDp
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import io.github.suqi8.coui.kmp.basic.CardDefaults
+import io.github.suqi8.coui.kmp.squircle.addSquircleRect
+import io.github.suqi8.coui.kmp.squircle.isSquircleEnabled
+import io.github.suqi8.coui.kmp.theme.COUIRoundCorner
 import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import androidx.navigation3.ui.NavDisplay
 
@@ -38,6 +48,9 @@ internal object SharedContainerOrigin {
     /** 最近一次被点中的卡片的共享键；为空时一切照旧（COUI 默认推入/返回）。 */
     var armedKey by mutableStateOf<String?>(null)
 
+    /** 被点中卡片的外形（圆角、是否平滑圆角），页面一侧用它从同一个圆角展开。 */
+    var armedShape by mutableStateOf(CardDefaults.CornerRadius to true)
+
     fun arm(key: String) {
         armedKey = key
     }
@@ -45,57 +58,116 @@ internal object SharedContainerOrigin {
 
 internal fun dramaSharedKey(id: String) = "drama_$id"
 
-/** coui_open_slide_enter_translate_interpolator / coui_close_slide_exit_translate_interpolator（COUIPageTransition）。 */
+// COUIPageTransition（coui-navigation3-ui androidx/navigation3/animation/NavTransitionEasing.kt，库内 internal，
+// 这里照抄数值）：每段 350ms；推入用 OpenEnter，返回用 CloseExit；淡化用 coui_ease（DimEasing）。
 private val OpenEasing = CubicBezierEasing(0.3f, 0.1f, 0.3f, 1f)
 private val CloseEasing = CubicBezierEasing(0.25f, 0.1f, 0.3f, 1f)
+private val FadeEasing = CubicBezierEasing(0.33f, 0f, 0.67f, 1f)
 private const val DurationMillis = 350
+private const val HalfMillis = DurationMillis / 2
 
 /**
- * 详情页条目的转场元数据：已经从卡片点进来时，页面本身不再横滑（由 sharedBounds 从卡片放大），
- * 被盖住的页面原地保留到转场结束；返回（含预测性返回手势）时反过来缩回卡片。没点卡片进来（深链、直接播放回落等）
- * 返回空表，NavDisplay 用 COUI 默认翻页。
+ * 详情页条目的转场元数据。sync9：页面层面不再自己淡入/淡出（sync8 的页面淡入 175ms + 共享元素淡入 350ms
+ * 叠在一起，中途卡片与页面半透明互相透出），全部交给 sharedBounds：页面条目进出都 KeepUntilTransitionsFinished，
+ * 保证共享元素动画跑完前两页都在。被盖住的页面照 COUI 默认压暗（NavDisplayTransitionEffects.dimAmount 0.5）。
+ * 打断与预测性返回：NavDisplay 用 SeekableTransitionState 驱动同一个 Transition（NavDisplay.kt 455–760：
+ * 手势中 seekTo、松手临界阻尼弹簧 400/450、半路返回 animateTo 反向），这里所有子动画（边界、圆角、淡化）都挂在
+ * 这个 Transition 上，所以拖动时逐帧跟手、中途松手/反向都从当前值继续，不跳、不重启。
  */
 internal fun containerTransformMetadata(key: String): Map<String, Any> =
     NavDisplay.transitionSpec {
-        fadeIn(tween(DurationMillis / 2, easing = OpenEasing)) togetherWith ExitTransition.KeepUntilTransitionsFinished
+        EnterTransition.None togetherWith ExitTransition.KeepUntilTransitionsFinished
     } + NavDisplay.popTransitionSpec {
-        EnterTransition.None togetherWith fadeOut(tween(DurationMillis, easing = CloseEasing))
+        EnterTransition.None togetherWith ExitTransition.KeepUntilTransitionsFinished
     } + NavDisplay.predictivePopTransitionSpec {
-        EnterTransition.None togetherWith fadeOut(tween(DurationMillis, easing = CloseEasing))
+        EnterTransition.None togetherWith ExitTransition.KeepUntilTransitionsFinished
     }
 
-/** 被点中的卡片：挂上共享边界（只在它是 armedKey 时）。[shape] 是卡片自己的圆角，放大/缩回期间按它裁剪。 */
+/**
+ * 被点中的卡片：挂上共享边界（只在它是 armedKey 时）。[cornerRadius]/[squircle] 必须与卡片自己的外形一致
+ * （COUI Card 默认 CardDefaults.CornerRadius 20dp 平滑圆角；sync8 一律按 16dp 圆角裁，与 20dp 卡片对不上，
+ * 起飞/落回那一帧圆角会跳）。
+ */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-internal fun Modifier.sharedContainerSource(key: String, shape: Shape = RoundedCornerShape(16.dp)): Modifier {
+internal fun Modifier.sharedContainerSource(
+    key: String,
+    cornerRadius: Dp = CardDefaults.CornerRadius,
+    squircle: Boolean = true,
+): Modifier {
     if (SharedContainerOrigin.armedKey != key) return this
-    return sharedContainer(key, shape)
+    return sharedContainer(key, isPage = false, cornerRadius = cornerRadius, squircle = squircle)
 }
 
-/** 目标页面的根（详情页）：始终挂着，同一时刻只有一页，开销固定。 */
+/** 目标页面的根（详情页）：同一时刻只有一页，开销固定。 */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun Modifier.sharedContainerTarget(key: String): Modifier {
     if (SharedContainerOrigin.armedKey != key) return this
-    return sharedContainer(key, RoundedCornerShape(0.dp))
+    val origin = SharedContainerOrigin.armedShape
+    return sharedContainer(key, isPage = true, cornerRadius = origin.first, squircle = origin.second)
 }
+
+/**
+ * 一镜到底的圆角：在“完全是卡片”时等于卡片圆角，“完全是页面”时为 0，中间按同一个导航 Transition 插值。
+ * 卡片一侧：可见（停在列表里）= 卡片圆角，被盖住 = 0；页面一侧反过来。两侧同曲线、同进度，任一时刻圆角相同。
+ */
+internal fun sharedCornerRadius(isPage: Boolean, visible: Boolean, cardRadius: Dp): Dp =
+    if (isPage == visible) 0.dp else cardRadius
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-private fun Modifier.sharedContainer(key: String, shape: Shape): Modifier {
+private fun Modifier.sharedContainer(key: String, isPage: Boolean, cornerRadius: Dp, squircle: Boolean): Modifier {
     val scope = LocalSharedTransitionScope.current ?: return this
     val animated = LocalNavAnimatedContentScope.current
+    if (!isPage) SharedContainerOrigin.armedShape = cornerRadius to squircle
+    val squircleOn = squircle && isSquircleEnabled()
+    val radius = animated.transition.animateDp(
+        transitionSpec = {
+            val opening = if (isPage) targetState == EnterExitState.Visible else targetState != EnterExitState.Visible
+            tween(DurationMillis, easing = if (opening) OpenEasing else CloseEasing)
+        },
+        label = "shared container corner",
+    ) { state -> sharedCornerRadius(isPage, state == EnterExitState.Visible, cornerRadius) }
+    val clip = remember(squircleOn) { AnimatedCornerClip({ radius.value }, squircleOn) }
     return with(scope) {
         this@sharedContainer.sharedBounds(
             sharedContentState = rememberSharedContentState(key),
             animatedVisibilityScope = animated,
-            enter = fadeIn(tween(DurationMillis, easing = OpenEasing)),
-            exit = fadeOut(tween(DurationMillis, easing = CloseEasing)),
-            boundsTransform = { _, _ -> tween(DurationMillis, easing = OpenEasing) },
+            // 内容淡入时机（sync9）：页面叠在卡片之上（zIndexInOverlay 1），推入时在前半程（175ms）淡入、后半程只剩
+            // 放大；返回时页面先保持不透明地缩回，后半程才淡出露出卡片——落回原位时看到的就是卡片本身。
+            // 卡片一侧始终不透明垫底，所以任一时刻边界框内都不会透出背后的列表（不再有半透明重影）。
+            enter = if (isPage) fadeIn(tween(HalfMillis, easing = FadeEasing)) else EnterTransition.None,
+            exit = if (isPage) fadeOut(tween(HalfMillis, delayMillis = HalfMillis, easing = FadeEasing)) else ExitTransition.None,
+            boundsTransform = { initial, target ->
+                val opening = target.width * target.height >= initial.width * initial.height
+                tween(DurationMillis, easing = if (opening) OpenEasing else CloseEasing)
+            },
             // ScaleToBounds：页面只按最终尺寸量一次、过程中缩放，不每帧重排整页（同效果更省）。
             resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(),
-            clipInOverlayDuringTransition = OverlayClip(shape),
+            zIndexInOverlay = if (isPage) 1f else 0f,
+            clipInOverlayDuringTransition = clip,
         )
+    }
+}
+
+/** 随导航进度变化的圆角裁剪：每帧只在绘制阶段读圆角，不触发重组。 */
+@OptIn(ExperimentalSharedTransitionApi::class)
+private class AnimatedCornerClip(
+    private val radius: () -> Dp,
+    private val squircle: Boolean,
+) : SharedTransitionScope.OverlayClip {
+    private val path = Path()
+    override fun getClipPath(
+        sharedContentState: SharedTransitionScope.SharedContentState,
+        bounds: Rect,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Path {
+        path.reset()
+        val r = with(density) { radius().toPx() }
+        path.addSquircleRect(bounds, r, COUIRoundCorner.Normal.Weight, squircleEnabled = squircle)
+        return path
     }
 }
 

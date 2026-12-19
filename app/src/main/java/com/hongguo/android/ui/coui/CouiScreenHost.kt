@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.Color
 import io.github.suqi8.coui.kmp.basic.Scaffold
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
 import io.github.suqi8.coui.kmp.effect.LocalMaterialBackdrop
+import io.github.suqi8.coui.kmp.effect.LocalPanelMaterialBlur
 import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
 
 /**
@@ -58,6 +59,7 @@ fun CouiScreenHost(
                     // 内容区不提供材质背景（null）：防止自采样。
                     LocalMaterialBackdrop provides null,
                     LocalPopupMaterialBlur provides popupBlur,
+                    LocalPanelMaterialBlur provides popupBlur, // COUI 2.3.0：照示例 AppPage.kt:226，库自己开的对话框/底部弹窗也用 COUI 17 模糊
                 ) {
                     content(innerPadding)
                 }

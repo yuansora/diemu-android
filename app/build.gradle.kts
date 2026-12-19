@@ -20,8 +20,8 @@ android {
         applicationId = "com.hongguo.android"
         minSdk = 33
         targetSdk = 36
-        // 上游同步至 da69d7b（v0.9.3-beta.4 + #94）后的 COUI 版本；versionCode 必须高于上一版才能覆盖安装（sync1 = 62，COUI 第二十二轮 sync2 = 63，第二十三轮 sync3 = 64，第二十四轮 sync4 = 65，第二十五轮 sync5 = 66，第二十六轮 sync6 = 67，第二十七轮 sync7 = 68）。
-        versionCode = providers.gradleProperty("appVersionCode").orElse("68").get().toInt()
+        // 上游同步至 da69d7b（v0.9.3-beta.4 + #94）后的 COUI 版本；versionCode 必须高于上一版才能覆盖安装（sync1 = 62，COUI 第二十二轮 sync2 = 63，第二十三轮 sync3 = 64，第二十四轮 sync4 = 65，第二十五轮 sync5 = 66，第二十六轮 sync6 = 67，第二十七轮 sync7 = 68，第二十八轮 sync8 = 69）。
+        versionCode = providers.gradleProperty("appVersionCode").orElse("69").get().toInt()
         versionName = providers.gradleProperty("appVersionName").orElse("0.9.3-beta.4-COUI").get()
         buildConfigField("String", "UPDATE_REPOSITORY", "\"NHXXHNWAN/hongguo-android-COUI\"")
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"https://github.com/NHXXHNWAN/hongguo-android-COUI/releases/latest/download/update.json\"")
@@ -38,14 +38,14 @@ android {
         }
         debug {
             applicationIdSuffix = ".uipreview"
-            versionNameSuffix = "-sync7"
+            versionNameSuffix = "-sync8"
         }
         // 仅本地预览：与 release 同样的编译优化（不可调试、ART 正常 JIT/AOT、无 Live Literals），
         // 用本机 debug 证书签名、.uipreview 包名，便于与正式版共存地测真实流畅度。随 release 一起开 R8（上游配置）。
         create("preview") {
             initWith(getByName("release"))
             applicationIdSuffix = ".uipreview"
-            versionNameSuffix = "-sync7"
+            versionNameSuffix = "-sync8"
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
         }
@@ -81,14 +81,14 @@ dependencies {
     // 2.1.0 是唯一覆盖 phase9 反编译里全部 104 个 COUI import 的版本：
     // 1.1.0 缺 31 个（含整个 effect 包和 COUIThemeColors），2.0.0 缺
     // COUIFlingBehaviorKt。见 PORTING_NOTES.md。
-    implementation("io.github.suqi8.coui.kmp:coui-ui-android:2.1.0")
-    implementation("io.github.suqi8.coui.kmp:coui-preference-android:2.1.0")
-    implementation("io.github.suqi8.coui.kmp:coui-icons-android:2.1.0")
-    implementation("io.github.suqi8.coui.kmp:coui-blur-android:2.1.0")
-    implementation("io.github.suqi8.coui.kmp:coui-squircle-android:2.1.0")
+    implementation("io.github.suqi8.coui.kmp:coui-ui-android:2.3.0")
+    implementation("io.github.suqi8.coui.kmp:coui-preference-android:2.3.0")
+    implementation("io.github.suqi8.coui.kmp:coui-icons-android:2.3.0")
+    implementation("io.github.suqi8.coui.kmp:coui-blur-android:2.3.0")
+    implementation("io.github.suqi8.coui.kmp:coui-squircle-android:2.3.0")
     // COUI 第二十四轮：页面栈改用 COUI 官方示例 app 同款的 coui-navigation3-ui NavDisplay
     // （example/shared/build.gradle.kts:71–74，版本同 gradle/libs.versions.toml:10–11）。
-    implementation("io.github.suqi8.coui.kmp:coui-navigation3-ui-android:2.1.0")
+    implementation("io.github.suqi8.coui.kmp:coui-navigation3-ui-android:2.3.0")
     implementation("androidx.navigation3:navigation3-runtime-android:1.1.4")
     implementation("androidx.navigationevent:navigationevent-compose-android:1.1.2")
     testImplementation("junit:junit:4.13.2")

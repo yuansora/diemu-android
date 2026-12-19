@@ -8,7 +8,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import io.github.suqi8.coui.kmp.basic.ScrollBehavior
-import io.github.suqi8.coui.kmp.basic.glowScrollOffsetPx
 import io.github.suqi8.coui.kmp.blur.Backdrop
 import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.blur.MaterialBlendMode
@@ -50,10 +49,8 @@ val LocalPageBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
 fun rememberPageBackdrop(): LayerBackdrop? {
     if (!LocalCouiBlurEnabled.current || !isRuntimeShaderSupported()) return null
     val background = COUITheme.colorScheme.backgroundWithCard
-    return rememberLayerBackdrop(rememberGraphicsLayer()) {
-        drawRect(background)
-        drawContent()
-    }
+    // COUI 2.3.0：底色交给 backgroundColor，内容每帧只录一次（屏幕与捕获共用），效果相同、开销更小。
+    return rememberLayerBackdrop(rememberGraphicsLayer(), backgroundColor = background)
 }
 
 /**
@@ -133,7 +130,7 @@ internal fun topBarGlow(
     return {
         TopAppBarGlow(
             backdrop = backdrop,
-            scrollOffsetPx = scrollBehavior.glowScrollOffsetPx(),
+            scrollOffsetPx = { scrollBehavior.state.glowScrollOffsetPx },
             isDark = dark ?: colors.isDark,
             baseColor = baseColor ?: colors.backgroundWithCard,
             enabled = true,

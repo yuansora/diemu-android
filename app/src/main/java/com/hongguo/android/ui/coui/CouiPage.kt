@@ -49,6 +49,7 @@ import io.github.suqi8.coui.kmp.basic.rememberScrollBarAdapter
 import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
 import io.github.suqi8.coui.kmp.effect.LocalMaterialBackdrop
+import io.github.suqi8.coui.kmp.effect.LocalPanelMaterialBlur
 import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
 import io.github.suqi8.coui.kmp.interfaces.ExperimentalScrollBarApi
 
@@ -168,6 +169,7 @@ fun CouiPageScaffold(
                 LocalPageBackdrop provides backdrop,
                 LocalMaterialBackdrop provides null,
                 LocalPopupMaterialBlur provides popupBlur,
+                LocalPanelMaterialBlur provides popupBlur, // COUI 2.3.0：照示例 AppPage.kt:226，库自己开的对话框/底部弹窗也用 COUI 17 模糊
             ) {
                 content(scope)
             }

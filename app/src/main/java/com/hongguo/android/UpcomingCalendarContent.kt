@@ -203,7 +203,6 @@ internal fun UpcomingCalendarContent(
                     onClick = { showMine = false },
                     label = "官方预约榜",
                     modifier = Modifier.testTag("calendar_official_upcoming"),
-                    materialEffect = false,
                 )
                 val myCount = account.reservations.size
                 ChipTab(
@@ -211,7 +210,6 @@ internal fun UpcomingCalendarContent(
                     onClick = { showMine = true },
                     label = if (signedIn && myCount > 0) "我的预约 ($myCount)" else "我的预约",
                     modifier = Modifier.testTag("calendar_my_upcoming"),
-                    materialEffect = false,
                 )
                 Spacer(Modifier.weight(1f))
                 if (!showMine) {

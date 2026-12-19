@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- sync8 E：引导动画 WebP 按名字（getIdentifier）加载，禁止资源收缩删掉它们。 -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@raw/guide_page_*" />

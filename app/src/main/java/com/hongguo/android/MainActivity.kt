@@ -91,6 +91,7 @@ import com.hongguo.account.AccountSessionStatus
 import com.hongguo.account.AccountViewModel
 import com.hongguo.android.ui.AppMotion
 import com.hongguo.android.ui.coui.rememberPageBackdrop
+import com.hongguo.android.ui.coui.LocalPageBackdrop
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
 import com.hongguo.android.ui.coui.rememberMaterialBackdropProvider
 import io.github.suqi8.coui.kmp.effect.LocalMaterialBackdrop
@@ -117,6 +118,8 @@ class MainActivity : ComponentActivity() {
         }
         applyThemeWindow(storedThemePalette())
         val startupPreferences = StartupLoginPreferences(this)
+        // sync8 E：与启动登录标志同一个偏好文件（已在读），不增加冷启动磁盘读取。
+        val onboardingFlow = OnboardingFlow(OnboardingPreferences(getSharedPreferences(StartupLoginPreferences.FILE, MODE_PRIVATE)))
         setContent {
             val model: HongguoViewModel = viewModel()
             LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
@@ -238,6 +241,11 @@ class MainActivity : ComponentActivity() {
                 }
                 // This host outlives page/player transitions, and draws global dialogs above app navigation.
                 AppOverlayHost {
+                // 首次启动的声明/引导弹窗需要背后的画面来做 COUI 17 模糊：只在弹窗期间录制根内容，
+                // 平时不挂录制层，零额外开销。
+                val onboardingBackdrop = rememberPageBackdrop()
+                val recordRoot = onboardingFlow.active && onboardingBackdrop != null
+                Box(Modifier.fillMaxSize().then(if (recordRoot) Modifier.layerBackdrop(onboardingBackdrop!!) else Modifier)) {
                 AnimatedContent(
                     targetState = startupRoute,
                     label = "startup_route",
@@ -613,6 +621,10 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+                } // onboarding backdrop Box
+                CompositionLocalProvider(LocalPageBackdrop provides onboardingBackdrop.takeIf { recordRoot }) {
+                    OnboardingHost(onboardingFlow, onExit = { finish() })
+                }
                 }
                 val updateNotice = updateState.notice.takeIf { showMain }
                 LaunchedEffect(updateNotice, state.playerOpen) {

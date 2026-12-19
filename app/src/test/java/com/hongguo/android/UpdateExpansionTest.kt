@@ -131,11 +131,10 @@ class UpdateExpansionTest {
 
     @Test fun sharedCornerRadiusMatchesOnBothSides() {
         val card = androidx.compose.ui.unit.Dp(20f)
-        // 卡片停在列表 = 卡片圆角；页面停住 = 0；被盖住的卡片 / 未进场的页面 = 对方的值，两侧任一端点相同。
-        assertEquals(card, sharedCornerRadius(isPage = false, visible = true, cardRadius = card))
-        assertEquals(androidx.compose.ui.unit.Dp(0f), sharedCornerRadius(isPage = false, visible = false, cardRadius = card))
-        assertEquals(androidx.compose.ui.unit.Dp(0f), sharedCornerRadius(isPage = true, visible = true, cardRadius = card))
-        assertEquals(card, sharedCornerRadius(isPage = true, visible = false, cardRadius = card))
+        // sync11：圆角由共享边界进度推出，两侧共用同一边界：卡片端 = 卡片圆角，页面端 = 0。
+        assertEquals(card, SharedContainerMotion.cornerRadius(card, 0f))
+        assertEquals(androidx.compose.ui.unit.Dp(0f), SharedContainerMotion.cornerRadius(card, 1f))
+        assertEquals(androidx.compose.ui.unit.Dp(10f), SharedContainerMotion.cornerRadius(card, .5f))
     }
 
     // sync10：面板只画在卡片视频层之内——展开途中、收起途中、手势中都裁，只有展开且到位时不裁。

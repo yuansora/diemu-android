@@ -2,9 +2,7 @@ package com.hongguo.android
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +29,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import io.github.suqi8.coui.kmp.anim.couiSpring
 import io.github.suqi8.coui.kmp.basic.CardDefaults
 import io.github.suqi8.coui.kmp.squircle.addSquircleRect
 import io.github.suqi8.coui.kmp.squircle.isSquircleEnabled
@@ -51,7 +50,8 @@ import kotlin.math.roundToInt
  * 首帧先到也只是在透明层下面画好，等容器到位再一起淡出来。返回反过来：播放器淡出，同时容器带海报缩回卡片
  * 当前所在的位置（卡片若因观看历史重排而移动，跟随它的实时位置）。
  *
- * 动效全部取 COUI 页面切换规格（coui-navigation3-ui androidx/navigation3/animation/NavTransitionEasing.kt
+ * sync11 更新：推入 / 收起改为 COUI 弹簧 couiSpring(0.3, 0)（见 launchSpring），下面关于 350ms 补间的描述是 sync9 的历史。
+ * 原：动效全部取 COUI 页面切换规格（coui-navigation3-ui androidx/navigation3/animation/NavTransitionEasing.kt
  * `COUIPageTransition`，库内 internal，这里照抄数值）：推入 350ms OpenEnter (0.3,0.1,0.3,1)，返回 350ms
  * CloseExit (0.25,0.1,0.3,1)；预测性返回照 NavDisplay.kt 的做法——手势中逐帧跟手（进度 = CloseExit 曲线
  * 上的位置），松手提交用临界阻尼弹簧 stiffness 400、取消用 450（GESTURE_COMMIT / CANCEL_STIFFNESS）。
@@ -113,9 +113,13 @@ internal fun rememberLaunchAnchor(): LaunchAnchor = remember { LaunchAnchor() }
 
 internal fun Modifier.launchAnchor(anchor: LaunchAnchor): Modifier = onPlaced { anchor.coords = it }
 
-private val OpenEasing = CubicBezierEasing(0.3f, 0.1f, 0.3f, 1f)
-private val CloseEasing = CubicBezierEasing(0.25f, 0.1f, 0.3f, 1f)
-private const val DurationMillis = 350
+/**
+ * sync11：容器变换的推入 / 收起改用与关于页更新卡、卡片→详情同一个 COUI 弹簧（couiSpring(0.3, 0)，临界阻尼，
+ * 打断时带速度转向），取代 sync9/10 的 350ms OpenEnter / CloseExit 补间。visibilityThreshold 0.001：进度驱动的是
+ * 整屏像素，0.01 的默认阈值会在收尾时跳一二十像素。
+ */
+private fun launchSpring(): AnimationSpec<Float> =
+    couiSpring(response = com.hongguo.android.ui.AppMotion.SpringResponse, bounce = com.hongguo.android.ui.AppMotion.SpringBounce, visibilityThreshold = 0.001f)
 private const val GestureCommitStiffness = 400f
 private const val GestureCancelStiffness = 450f
 
@@ -124,11 +128,17 @@ internal object PlayerLaunchMotion {
     /** 容器铺满的判定。 */
     const val Full = .999f
 
+    /**
+     * sync11：播放器开始淡入的容器进度。弹簧尾巴很长（0.3/0 临界阻尼到 0.999 约 440ms），等它完全静止才淡入
+     * 播放器会明显迟出；0.98 约在 280ms（比原 350ms 补间到位还早），此时容器离铺满只差 2%，被淡入的整屏播放器盖住。
+     */
+    const val RevealAt = .98f
+
     /** 预测性返回中播放器的不透明度：容器缩回前 20% 内播放器淡完，之后只剩容器带海报在缩。 */
     fun gestureReveal(progress: Float): Float = ((progress - .8f) / .2f).coerceIn(0f, 1f)
 
     /** 播放器可以淡入：容器已铺满、播放器在（不看首帧——首帧早到也只是先画在透明层下）。 */
-    fun canReveal(open: Boolean, playerShown: Boolean, progress: Float): Boolean = open && playerShown && progress >= Full
+    fun canReveal(open: Boolean, playerShown: Boolean, progress: Float): Boolean = open && playerShown && progress >= RevealAt
 
     /** 圆角：卡片圆角 → 0，随进度线性。 */
     fun cornerRadius(card: Dp, progress: Float): Dp = card * (1f - progress.coerceIn(0f, 1f))
@@ -139,7 +149,7 @@ internal object PlayerLaunchMotion {
 
 @Stable
 internal class PlayerLaunchState {
-    val progress = Animatable(0f)
+    val progress = Animatable(0f, visibilityThreshold = 0.001f)
     val reveal = Animatable(0f)
     var gesture by mutableStateOf(false)
     /** 预测性返回提交时由手势处理器设定，收起用 COUI 的提交弹簧而不是 350ms 补间。 */
@@ -161,7 +171,7 @@ internal class PlayerLaunchState {
         }
     }
 
-    /** 松手提交：收起改用 COUI 的提交弹簧（400）；返回键这类无手势的提交照旧 350ms CloseExit 补间。 */
+    /** 松手提交：收起用 COUI 的提交弹簧（400，与 NavDisplay 一致）；返回键这类无手势的提交用主弹簧 couiSpring(0.3, 0)。 */
     fun commitBack() {
         if (gesture) commitSpring = true
         gesture = false
@@ -188,9 +198,9 @@ internal fun PlayerLaunchContainer(state: PlayerLaunchState, open: Boolean, play
     LaunchedEffect(open) {
         if (state.gesture) return@LaunchedEffect
         val spec: AnimationSpec<Float> = when {
-            open -> tween(DurationMillis, easing = OpenEasing)
+            open -> launchSpring()
             state.commitSpring -> spring(dampingRatio = 1f, stiffness = GestureCommitStiffness, visibilityThreshold = 0.001f)
-            else -> tween(DurationMillis, easing = CloseEasing)
+            else -> launchSpring()
         }
         state.commitSpring = false
         coroutineScope {

@@ -219,14 +219,24 @@ private fun CinemaDetailContent(
     LaunchedEffect(card.id, detail?.id, pageActive) {
         if (pageActive && detail?.id == card.id) model.preloadReviewSummary(card.id)
     }
+    // sync12：卡片上已经显示的封面（card.cover）排第一：它就在 Coil 内存缓存里，详情一打开就是同一张图，
+    // 和一镜到底里卡片海报连成一张。原来优先 detail.cover，详情数据一到换成另一个地址，封面就退回灰色占位等网络。
     val coverCandidates = remember(detail?.cover, card.cover) {
-        listOfNotNull(detail?.cover, card.cover).map(String::trim).filter(String::isNotEmpty).distinct()
+        listOfNotNull(card.cover, detail?.cover).map(String::trim).filter(String::isNotEmpty).distinct()
     }
     var failedCoverUrls by remember(card.id, coverCandidates) { mutableStateOf(emptySet<String>()) }
     val coverUrl = coverCandidates.firstOrNull { it !in failedCoverUrls }.orEmpty()
     val coverContext = LocalContext.current
     val coverRequest = remember(coverContext, coverUrl) {
-        coverUrl.takeIf(String::isNotEmpty)?.let { ImageRequest.Builder(coverContext).data(it).crossfade(AppMotion.ImageCrossfadeMillis).build() }
+        coverUrl.takeIf(String::isNotEmpty)?.let { url ->
+            ImageRequest.Builder(coverContext).data(url).crossfade(AppMotion.ImageCrossfadeMillis)
+                .apply {
+                    // 卡片封面加载失败、退到 detail.cover 时，先用卡片那张（若在内存缓存里）垫着，不出现空白。
+                    val cardCover = card.cover.trim()
+                    if (cardCover.isNotEmpty() && cardCover != url) placeholderMemoryCacheKey(cardCover)
+                }
+                .build()
+        }
     }
     var posterLoaded by remember(card.id, coverUrl) { mutableStateOf(false) }
     val title = detail?.title?.takeIf { it.isNotBlank() } ?: card.title

@@ -1,5 +1,7 @@
 <resources>
     <string name="update_title">关于软件</string>
+    <!-- sync9：卡片展开后的完整页面标题，同 ColorOS 17 设置里的「软件更新」页。 -->
+    <string name="update_expanded_title">软件更新</string>
     <string name="update_back">返回</string>
     <string name="update_more">更多选项</string>
     <string name="update_hero_app">红果独立版</string>

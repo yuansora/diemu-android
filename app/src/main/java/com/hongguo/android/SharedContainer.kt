@@ -18,6 +18,11 @@ import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.ui.graphics.graphicsLayer
 import com.hongguo.android.ui.AppMotion
 import io.github.suqi8.coui.kmp.anim.couiSpring
+import androidx.compose.animation.core.spring
+import io.github.suqi8.coui.kmp.nav.transition.NavSettleSpec
+import io.github.suqi8.coui.kmp.utils.getRoundedCorner
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +69,16 @@ internal object SharedContainerOrigin {
      * 只在绘制 / 图层阶段读（getClipPath、graphicsLayer），不触发重组。没有转场时为空，按“完全是页面”处理。
      */
     var progress: State<Float>? = null
+
+    /**
+     * sync13：屏幕自身的圆角半径（px，COUI coui-core `getRoundedCorner()`，读系统 RoundedCorner insets）。
+     * 一镜到底的圆角从卡片圆角过渡到它，而不是过渡到 0——铺满时裁剪与屏幕物理圆角重合，看起来圆角一直都在。
+     * 为 0（拿不到）时退回“离屏幕边缘多远”规则，见 [SharedContainerMotion.cornerPx]。
+     */
+    var screenCornerPx = 0f
+    /** sync13：容器（窗口）尺寸 px，仅供上面的退回规则用。 */
+    var containerW = 0f
+    var containerH = 0f
 
     /** sync12：本次打开的首帧补偿（详情页每次首次组合时新建，见 [FirstFrameLag]）。 */
     var openLag = FirstFrameLag()
@@ -114,14 +129,41 @@ internal object SharedContainerMotion {
 
     fun compensation(lag: Long): Long = if (lag < MinCompensationNanos) 0L else (lag - FrameNanos).coerceIn(0L, MaxCompensationNanos)
 
-    /** 圆角：卡片圆角 → 0，随进度线性；两侧共用同一进度，任一时刻圆角相同。 */
+    /**
+     * sync13 圆角（用户 06:50：“圆角消失太快了 显得很生硬”）。sync12 是卡片圆角 × (1 − 进度)，临界阻尼弹簧开头最快，
+     * 圆角在前 100ms 左右就没了。改为 COUI 页面转场的做法：移动中的页面圆角“跟随屏幕圆角”
+     * （coui-nav transition/NavTransitions.kt 91–93 `setHasRoundedCorners`、NavDisplayEffects 角裁剪默认取
+     * NavSystemCornerRadius）。所以：
+     * - [screenPx] > 0：圆角从卡片圆角插值到屏幕圆角，从不归零；铺满时裁剪与屏幕物理圆角重合，转场结束撤掉裁剪也看不出变化。
+     * - [screenPx] = 0（取不到屏幕圆角）：圆角只在容器贴近屏幕边缘时才收：r = min(卡片圆角, max(离最近边缘的距离, 卡片圆角 × (1 − 进度)))，
+     *   靠边那一侧最后贴边时才归零，返回时同理先长出来。
+     */
+    fun cornerPx(cardPx: Float, screenPx: Float, progress: Float, minInsetPx: Float): Float {
+        val p = progress.coerceIn(0f, 1f)
+        return if (screenPx > 0f) cardPx + (screenPx - cardPx) * p
+        else minOf(cardPx, maxOf(minInsetPx.coerceAtLeast(0f), cardPx * (1f - p)))
+    }
+
+    /** 容器边界离窗口四边的最小距离（px）；窗口尺寸未知时视为离边缘足够远。 */
+    fun minInset(bounds: Rect, w: Float, h: Float): Float =
+        if (w <= 0f || h <= 0f) Float.MAX_VALUE else minOf(minOf(bounds.left, bounds.top), minOf(w - bounds.right, h - bounds.bottom))
+
+    /** 兼容旧单测的 Dp 版本（屏幕圆角未知、离边缘足够远的情况）。 */
     fun cornerRadius(card: Dp, progress: Float): Dp = card * (1f - progress.coerceIn(0f, 1f))
 
     /**
-     * 页面透明度：打开时进度走完前一半就淡满；返回时页面先不透明地缩，后一半才淡出露出卡片（sync9 定的时机）。
-     * 推入、返回、中途掉头都是同一个函数。
+     * sync13 页面透明度（用户：“动画也太快了 也很生硬”）。sync12 是 min(1, 2×进度)，详情在开头约 80ms 就冒出来。
+     * 现在按几何进度 0.2 → 0.8 平滑淡入（smoothstep）：在新弹簧上约 70ms → 250ms，淡入时长约 180ms，与 sync9 照抄的
+     * COUI 页面转场淡化时长（350ms 的一半 = 175ms，NavTransitionEasing DimEasing）同量级；卡片海报在下面一起长大，
+     * 详情封面就是同一张图（sync12 封面复用缓存），所以是同一张图在交叉淡化、不会闪。返回时同一函数反过来：
+     * 页面先不透明地缩，进度降到 0.8 以下才开始淡出，0.2 以下完全露出卡片。
      */
-    fun pageAlpha(progress: Float): Float = (progress * 2f).coerceIn(0f, 1f)
+    const val FadeStart = .2f
+    const val FadeEnd = .8f
+    fun pageAlpha(progress: Float): Float {
+        val x = ((progress - FadeStart) / (FadeEnd - FadeStart)).coerceIn(0f, 1f)
+        return x * x * (3f - 2f * x)
+    }
 }
 
 internal fun dramaSharedKey(id: String) = "drama_$id"
@@ -133,8 +175,25 @@ internal fun dramaSharedKey(id: String) = "drama_$id"
  * 临界阻尼弹簧是线性的，归一化后的轨迹与位移大小无关，所以边界（Rect）和进度（0→1）两个弹簧逐帧同步。
  */
 internal fun <T> containerSpring(threshold: T, lag: FirstFrameLag?): FiniteAnimationSpec<T> {
-    val spring = couiSpring(response = AppMotion.SpringResponse, bounce = AppMotion.SpringBounce, visibilityThreshold = threshold)
+    val spring = spring(dampingRatio = ContainerMotion.DampingRatio, stiffness = ContainerMotion.Stiffness, visibilityThreshold = threshold)
     return if (lag != null) LagCompensatedSpec(lag, spring) else spring
+}
+
+/**
+ * sync13：一镜到底（小卡飞满全屏、大位移）的弹簧。用户 06:50 真机：sync12 用更新卡那个 couiSpring(0.3, 0)
+ * “动画也太快了 也很生硬”——更新卡起点已是近全宽大卡、位移小，同一弹簧放在小卡→全屏上就太急（约 190ms 走完九成）。
+ *
+ * 取 COUI 页面导航整步切换的弹簧：coui-nav `NavSettleSpec.Spring()` 默认值（transition/NavMotion.kt 33–37 →
+ * runtime/NavDriver.kt 71/81 `NavDriverSpec.DAMPING_RATIO = 1`、`STIFFNESS = 146`），库注释原文是
+ * “a full one-step push/pop settles in roughly half a second … matching the established miuix navigation feel (a ~500ms transition)”，
+ * 也就是 COUI 给“整页一步切换”这种最大位移定的手感。这里直接读库里的公开默认值，不抄数字。
+ * 等价 couiSpring(response ≈ 0.52, bounce 0)：仍是临界阻尼弹簧、可带速度掉头；约 140ms 过半、约 320ms 走完九成、
+ * 约 480ms 走完 98%（sync12 分别约 80 / 190 / 270ms）。更新卡不变（用户满意），仍是 AppMotion.springSpec()。
+ */
+internal object ContainerMotion {
+    private val Settle = NavSettleSpec.Spring()
+    val DampingRatio: Float = Settle.dampingRatio
+    val Stiffness: Float = Settle.stiffness
 }
 
 /** 进度用的阈值：驱动整屏像素，0.001 才不会在收尾跳一下。 */
@@ -222,6 +281,12 @@ private fun Modifier.sharedContainer(key: String, isPage: Boolean, cornerRadius:
     val scope = LocalSharedTransitionScope.current ?: return this
     val animated = LocalNavAnimatedContentScope.current
     if (!isPage) SharedContainerOrigin.armedShape = cornerRadius to squircle
+    // sync13：屏幕圆角与窗口尺寸（组合时读一次，绘制阶段用）。
+    val density = LocalDensity.current
+    SharedContainerOrigin.screenCornerPx = with(density) { getRoundedCorner().toPx() }
+    val window = LocalWindowInfo.current.containerSize
+    SharedContainerOrigin.containerW = window.width.toFloat()
+    SharedContainerOrigin.containerH = window.height.toFloat()
     val progress: State<Float>? = if (isPage) {
         // 组合阶段注册到 NavDisplay 转场里的进度子动画（见 containerTransformMetadata 的根因说明）。
         // 打开（PreEnter → Visible）用带首帧补偿的弹簧，其余（返回、中途掉头）用同一弹簧、不补偿。
@@ -281,7 +346,12 @@ private class AnimatedCornerClip(
     ): Path {
         val p = SharedContainerOrigin.progress?.value ?: 1f
         path.reset()
-        val r = with(density) { SharedContainerMotion.cornerRadius(cardRadius, p).toPx() }
+        val r = SharedContainerMotion.cornerPx(
+            cardPx = with(density) { cardRadius.toPx() },
+            screenPx = SharedContainerOrigin.screenCornerPx,
+            progress = p,
+            minInsetPx = SharedContainerMotion.minInset(bounds, SharedContainerOrigin.containerW, SharedContainerOrigin.containerH),
+        )
         path.addSquircleRect(bounds, r, COUIRoundCorner.Normal.Weight, squircleEnabled = squircle)
         return path
     }

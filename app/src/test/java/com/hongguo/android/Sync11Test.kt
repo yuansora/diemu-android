@@ -15,9 +15,11 @@ class Sync11Test {
     private val floatConv = TwoWayConverter<Float, AnimationVector1D>({ AnimationVector1D(it) }, { it.value })
 
     @Test fun pageFadesInDuringFirstHalfAndOutDuringSecondHalfOfReturn() {
+        // sync13：改为几何进度 0.2 → 0.8 的 smoothstep 淡入（见 Sync13Test）。
         assertEquals(0f, SharedContainerMotion.pageAlpha(0f), 1e-4f)
-        assertEquals(.5f, SharedContainerMotion.pageAlpha(.25f), 1e-4f)
-        assertEquals(1f, SharedContainerMotion.pageAlpha(.5f), 1e-4f)
+        assertEquals(0f, SharedContainerMotion.pageAlpha(.2f), 1e-4f)
+        assertEquals(.5f, SharedContainerMotion.pageAlpha(.5f), 1e-4f)
+        assertEquals(1f, SharedContainerMotion.pageAlpha(.8f), 1e-4f)
         assertEquals(1f, SharedContainerMotion.pageAlpha(.9f), 1e-4f)
     }
 
@@ -28,12 +30,12 @@ class Sync11Test {
     }
 
     @Test fun playerRevealsBeforeTheSpringTailSettles() {
-        // couiSpring(0.3, 0) 到 0.98 ≈ 280ms，比原 350ms 补间到位还早；到 0.999 要约 440ms。
-        val s = couiSpring<Float>(AppMotion.SpringResponse, AppMotion.SpringBounce, 0.001f).vectorize(floatConv)
+        // sync13：容器改用大位移弹簧（ContainerMotion），淡入阈值 0.95 约 390ms 到达（0.98 要约 480ms）。
+        val s = spring(ContainerMotion.DampingRatio, ContainerMotion.Stiffness, 0.001f).vectorize(floatConv)
         val a = AnimationVector1D(0f); val b = AnimationVector1D(1f); val v = AnimationVector1D(0f)
         var t = 0L
         while (s.getValueFromNanos(t, a, b, v).value < PlayerLaunchMotion.RevealAt) t += 1_000_000L
-        assertTrue("到达淡入阈值的时间 ${t / 1_000_000}ms 应不晚于 300ms", t <= 300_000_000L)
-        assertTrue(PlayerLaunchMotion.canReveal(open = true, playerShown = true, progress = .98f))
+        assertTrue("到达淡入阈值的时间 ${t / 1_000_000}ms 应不晚于 420ms", t <= 420_000_000L)
+        assertTrue(PlayerLaunchMotion.canReveal(open = true, playerShown = true, progress = .95f))
     }
 }

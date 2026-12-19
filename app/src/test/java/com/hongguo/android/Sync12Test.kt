@@ -169,7 +169,19 @@ class Sync12Test {
         assertEquals(20.dp, SharedContainerMotion.cornerRadius(20.dp, 0f))
         assertEquals(0.dp, SharedContainerMotion.cornerRadius(20.dp, 1f))
         assertEquals(0f, SharedContainerMotion.pageAlpha(0f), 1e-4f)
-        assertEquals(1f, SharedContainerMotion.pageAlpha(.5f), 1e-4f)
+        assertEquals(1f, SharedContainerMotion.pageAlpha(.8f), 1e-4f)
+    }
+
+    @Test fun sync13_openAndReturnPlayLongerWithTheFullStepSpring() {
+        // sync13：大位移弹簧（COUI NavSettleSpec.Spring 146/1）下打开、返回都比 sync12 的 couiSpring(0.3) 多出明显帧数。
+        val old = run(withChild = true) { couiSpring(AppMotion.SpringResponse, AppMotion.SpringBounce, ProgressThreshold) }
+        val open = run(withChild = true)
+        val back = run(withChild = true, back = true)
+        assertTrue("打开帧数 ${open.size} 应明显多于 sync12 的 ${old.size}", open.size >= old.size + 15)
+        assertTrue("返回帧数 ${back.size} 应 ≥ 40", back.size >= 40)
+        val p = open.map { it.second }
+        // 约 133ms（第 8 帧）时进度应仍未过 0.6（sync12 约 80ms 就过半）。
+        assertTrue("第 8 帧进度 ${p[8]} 应 < 0.6", p[8] < 0.6f)
     }
 
     @Test fun tweenSanity_harnessPlaysFixedDurationChildOverManyFrames() {

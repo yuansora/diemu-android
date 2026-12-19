@@ -20,8 +20,8 @@ android {
         applicationId = "com.hongguo.android"
         minSdk = 33
         targetSdk = 36
-        // 上游同步至 da69d7b（v0.9.3-beta.4 + #94）后的 COUI 版本；versionCode 必须高于上一版才能覆盖安装（sync1 = 62，COUI 第二十二轮 sync2 = 63，第二十三轮 sync3 = 64，第二十四轮 sync4 = 65，第二十五轮 sync5 = 66，第二十六轮 sync6 = 67，第二十七轮 sync7 = 68，第二十八轮 sync8 = 69，第二十九轮 sync9 = 70，第三十轮 sync10 = 71，第三十一轮 sync11 = 72，第三十二轮 sync12 = 73）。
-        versionCode = providers.gradleProperty("appVersionCode").orElse("73").get().toInt()
+        // 上游同步至 da69d7b（v0.9.3-beta.4 + #94）后的 COUI 版本；versionCode 必须高于上一版才能覆盖安装（sync1 = 62，COUI 第二十二轮 sync2 = 63，第二十三轮 sync3 = 64，第二十四轮 sync4 = 65，第二十五轮 sync5 = 66，第二十六轮 sync6 = 67，第二十七轮 sync7 = 68，第二十八轮 sync8 = 69，第二十九轮 sync9 = 70，第三十轮 sync10 = 71，第三十一轮 sync11 = 72，第三十二轮 sync12 = 73，第三十三轮 sync13 = 74）。
+        versionCode = providers.gradleProperty("appVersionCode").orElse("74").get().toInt()
         versionName = providers.gradleProperty("appVersionName").orElse("0.9.3-beta.4-COUI").get()
         buildConfigField("String", "UPDATE_REPOSITORY", "\"NHXXHNWAN/hongguo-android-COUI\"")
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"https://github.com/NHXXHNWAN/hongguo-android-COUI/releases/latest/download/update.json\"")
@@ -38,14 +38,14 @@ android {
         }
         debug {
             applicationIdSuffix = ".uipreview"
-            versionNameSuffix = "-sync12"
+            versionNameSuffix = "-sync13"
         }
         // 仅本地预览：与 release 同样的编译优化（不可调试、ART 正常 JIT/AOT、无 Live Literals），
         // 用本机 debug 证书签名、.uipreview 包名，便于与正式版共存地测真实流畅度。随 release 一起开 R8（上游配置）。
         create("preview") {
             initWith(getByName("release"))
             applicationIdSuffix = ".uipreview"
-            versionNameSuffix = "-sync12"
+            versionNameSuffix = "-sync13"
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
         }

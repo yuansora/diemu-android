@@ -119,7 +119,8 @@ internal fun Modifier.launchAnchor(anchor: LaunchAnchor): Modifier = onPlaced { 
  * 整屏像素，0.01 的默认阈值会在收尾时跳一二十像素。
  */
 private fun launchSpring(): AnimationSpec<Float> =
-    couiSpring(response = com.hongguo.android.ui.AppMotion.SpringResponse, bounce = com.hongguo.android.ui.AppMotion.SpringBounce, visibilityThreshold = 0.001f)
+    // sync13：与卡片→详情同一个大位移弹簧（COUI coui-nav NavSettleSpec.Spring() 默认 = 整页切换手感，见 ContainerMotion）。
+    spring(dampingRatio = ContainerMotion.DampingRatio, stiffness = ContainerMotion.Stiffness, visibilityThreshold = 0.001f)
 private const val GestureCommitStiffness = 400f
 private const val GestureCancelStiffness = 450f
 
@@ -129,10 +130,12 @@ internal object PlayerLaunchMotion {
     const val Full = .999f
 
     /**
+     * sync13：换成大位移弹簧后 0.98 要约 480ms 才到，播放器会迟出；改 0.95（约 390ms，几何上离铺满只差 5%，
+     * 被淡入的整屏播放器盖住）。以下为 sync11 原注释。
      * sync11：播放器开始淡入的容器进度。弹簧尾巴很长（0.3/0 临界阻尼到 0.999 约 440ms），等它完全静止才淡入
      * 播放器会明显迟出；0.98 约在 280ms（比原 350ms 补间到位还早），此时容器离铺满只差 2%，被淡入的整屏播放器盖住。
      */
-    const val RevealAt = .98f
+    const val RevealAt = .95f
 
     /** 预测性返回中播放器的不透明度：容器缩回前 20% 内播放器淡完，之后只剩容器带海报在缩。 */
     fun gestureReveal(progress: Float): Float = ((progress - .8f) / .2f).coerceIn(0f, 1f)
@@ -140,7 +143,7 @@ internal object PlayerLaunchMotion {
     /** 播放器可以淡入：容器已铺满、播放器在（不看首帧——首帧早到也只是先画在透明层下）。 */
     fun canReveal(open: Boolean, playerShown: Boolean, progress: Float): Boolean = open && playerShown && progress >= RevealAt
 
-    /** 圆角：卡片圆角 → 0，随进度线性。 */
+    /** 圆角：卡片圆角 → 0，随进度线性（sync12 及以前；保留给旧单测，界面已改用 [SharedContainerMotion.cornerPx]）。 */
     fun cornerRadius(card: Dp, progress: Float): Dp = card * (1f - progress.coerceIn(0f, 1f))
 
     /** 盖住底下整棵树（停止绘制）只在播放器完全不透明且不在手势中时。 */
@@ -217,10 +220,24 @@ internal fun PlayerLaunchContainer(state: PlayerLaunchState, open: Boolean, play
     val visible by remember { androidx.compose.runtime.derivedStateOf { state.progress.value > 0f } }
     if (!open && !visible) return
     val container = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val launchBounds = remember { arrayOfNulls<Rect>(1) }
     val squircleOn = PlayerLaunchOrigin.squircle && isSquircleEnabled()
     val cardRadius = PlayerLaunchOrigin.cornerRadius
-    val shape = remember(squircleOn, cardRadius) {
-        LaunchShape({ PlayerLaunchMotion.cornerRadius(cardRadius, state.progress.value) }, squircleOn)
+    // sync13：圆角从卡片圆角过渡到屏幕圆角（COUI 页面转场“跟随屏幕圆角”），取不到屏幕圆角时只在贴边时收，
+    // 规则与卡片→详情相同（SharedContainerMotion.cornerPx）。圆角只在 createOutline（图层阶段）读。
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val screenPx = with(density) { io.github.suqi8.coui.kmp.utils.getRoundedCorner().toPx() }
+    val shape = remember(squircleOn, cardRadius, screenPx) {
+        LaunchShape({ size, d ->
+            val full = container[0]?.size
+            val b = launchBounds[0]
+            SharedContainerMotion.cornerPx(
+                cardPx = with(d) { cardRadius.toPx() },
+                screenPx = screenPx,
+                progress = state.progress.value,
+                minInsetPx = if (full != null && b != null) SharedContainerMotion.minInset(b, full.width.toFloat(), full.height.toFloat()) else Float.MAX_VALUE,
+            )
+        }, squircleOn)
     }
     val cover = PlayerLaunchOrigin.cover
     Box(Modifier.fillMaxSize().onPlaced { container[0] = it }) {
@@ -234,6 +251,7 @@ internal fun PlayerLaunchContainer(state: PlayerLaunchState, open: Boolean, play
                     val top = lerpF(from.top, full.top, p)
                     val w = lerpF(from.width, full.width, p).roundToInt().coerceAtLeast(1)
                     val h = lerpF(from.height, full.height, p).roundToInt().coerceAtLeast(1)
+                    launchBounds[0] = Rect(left, top, left + w, top + h)
                     val placeable = measurable.measure(Constraints.fixed(w, h))
                     layout(constraints.maxWidth, constraints.maxHeight) {
                         placeable.place(left.roundToInt(), top.roundToInt())
@@ -251,10 +269,10 @@ internal fun PlayerLaunchContainer(state: PlayerLaunchState, open: Boolean, play
 private fun lerpF(a: Float, b: Float, t: Float) = a + (b - a) * t
 
 /** 随进度变化的圆角（平滑圆角与 COUI Card 一致）；在绘制层读圆角，不触发重组。 */
-private class LaunchShape(private val radius: () -> Dp, private val squircle: Boolean) : Shape {
+private class LaunchShape(private val radiusPx: (androidx.compose.ui.geometry.Size, Density) -> Float, private val squircle: Boolean) : Shape {
     override fun createOutline(size: androidx.compose.ui.geometry.Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val path = Path()
-        path.addSquircleRect(size.width, size.height, with(density) { radius().toPx() }, COUIRoundCorner.Normal.Weight, squircleEnabled = squircle)
+        path.addSquircleRect(size.width, size.height, radiusPx(size, density), COUIRoundCorner.Normal.Weight, squircleEnabled = squircle)
         return Outline.Generic(path)
     }
 }

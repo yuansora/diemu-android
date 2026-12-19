@@ -212,7 +212,7 @@ private fun CardsHomeGrid(state: HongguoUiState, model: HongguoViewModel,
         }
         staggeredItemsIndexed(rest, key = { _, card -> card.id }) { index, card ->
             WaterfallCard(card, "cards_result_${index + 5}",
-                Modifier.animateItem(fadeInSpec = AppMotion.fadeSpec(), placementSpec = AppMotion.offsetSpring(), fadeOutSpec = AppMotion.fadeSpec())) { model.openDrama(card) }
+                Modifier.animateItem(fadeInSpec = AppMotion.fadeSpec(), placementSpec = AppMotion.offsetSpring(), fadeOutSpec = AppMotion.fadeSpec())) { model.openDramaShared(card) }
         }
         state.home.error?.let { error -> item(span = StaggeredGridItemSpan.FullLine) {
             FailurePanel(error, if (items.isNotEmpty() && state.home.hasMore) model::loadMoreHome else model::retryHome, "cards_retry")
@@ -302,7 +302,7 @@ private fun CardsHomeRanking(state: HongguoUiState, ranked: List<DramaCard>, mod
 private fun WaterfallCard(card: DramaCard, tag: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val colors = COUITheme.colorScheme
     val styles = COUITheme.textStyles
-    Card(onClick = onClick, modifier = modifier.testTag(tag)) {
+    Card(onClick = onClick, modifier = modifier.sharedContainerSource(dramaSharedKey(card.id)).testTag(tag)) {
         Column {
             PosterImage(card.cover, Modifier.fillMaxWidth().aspectRatio(DramaPosterRatio).background(colors.container4))
             Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -445,8 +445,8 @@ private fun CardsDiscoverList(state: HongguoUiState, model: HongguoViewModel, li
         if (state.category.loaded && !state.category.loading && items.isEmpty() && state.category.error == null)
             item { EmptyPrompt("没有符合条件的剧集", "试试减少筛选条件，或切换类型。") }
         itemsIndexed(items, key = { _, card -> card.id }) { index, card ->
-            Card(onClick = { model.openDrama(card) },
-                modifier = Modifier.fillMaxWidth().animateItem(fadeInSpec = AppMotion.fadeSpec(), placementSpec = AppMotion.offsetSpring(), fadeOutSpec = AppMotion.fadeSpec()).testTag("cards_discover_$index"),
+            Card(onClick = { model.openDramaShared(card) },
+                modifier = Modifier.fillMaxWidth().sharedContainerSource(dramaSharedKey(card.id)).animateItem(fadeInSpec = AppMotion.fadeSpec(), placementSpec = AppMotion.offsetSpring(), fadeOutSpec = AppMotion.fadeSpec()).testTag("cards_discover_$index"),
                 cornerRadius = 16.dp) {
                 Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Cover(card.cover, Modifier.width(73.dp).height(104.dp))

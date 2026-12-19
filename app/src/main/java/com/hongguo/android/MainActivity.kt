@@ -1,5 +1,8 @@
+@file:OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+
 package com.hongguo.android
 
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
@@ -286,7 +289,10 @@ class MainActivity : ComponentActivity() {
                             // drawing — no overdraw (and no backdrop recording) behind the video.
                             val playerCovers = playerVisibility.currentState && playerVisibility.isIdle
                             ImmersiveVideoHost(immersivePlayback) {
-                            Box(Modifier.fillMaxSize()) {
+                            // sync8（D 项）：卡片 → 详情页的一镜到底共用一个 SharedTransitionLayout（见 SharedContainer.kt）。
+                            SharedTransitionScope { sharedModifier ->
+                            CompositionLocalProvider(LocalSharedTransitionScope provides this) {
+                            Box(Modifier.fillMaxSize().then(sharedModifier)) {
                             val playerActive = !playerShown
                             Box(Modifier.fillMaxSize().then(
                                 if (sharedPlayerShown || playerCovers) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier)) {
@@ -367,7 +373,9 @@ class MainActivity : ComponentActivity() {
                                     // COUI scaffolds own their insets. Full-bleed pages reserve only the bottom controls area here.
                                     val fullBleed = keyTab == null || keyTab == AppTab.ACCOUNT ||
                                         (layout == AppThemeStyle.IMMERSIVE && keyTab == AppTab.HOME)
-                                    Box(Modifier.fillMaxSize().then(if (fullBleed && !pageHasFloatingNav) {
+                                    Box(Modifier.fillMaxSize()
+                                        .then(if (keyTab == null) Modifier.sharedContainerTarget(dramaSharedKey(key.removePrefix("detail_"))) else Modifier)
+                                        .then(if (fullBleed && !pageHasFloatingNav) {
                                         Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Bottom))
                                     } else Modifier)) {
                                     val immersiveHomeKey = layout == AppThemeStyle.IMMERSIVE && keyTab == AppTab.HOME
@@ -528,7 +536,11 @@ class MainActivity : ComponentActivity() {
                                     val navEntries = rememberDecoratedNavEntries(
                                         backStack = navStack,
                                         entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
-                                        entryProvider = { key -> NavEntry(key) { currentNavPage(key) } },
+                                        entryProvider = { key ->
+                                            val shared = key.startsWith("detail_") &&
+                                                SharedContainerOrigin.armedKey == dramaSharedKey(key.removePrefix("detail_"))
+                                            NavEntry(key, metadata = if (shared) containerTransformMetadata(key) else emptyMap()) { currentNavPage(key) }
+                                        },
                                     )
                                     NavDisplay(
                                         entries = navEntries,
@@ -572,6 +584,8 @@ class MainActivity : ComponentActivity() {
                                     EpisodePlayerScreen(state, model, accountModel, active = playerOpenActive,
                                         onCommentsLogin = openCommentLogin, snackbarHostState = playerSnackbar)
                                 }
+                            }
+                            }
                             }
                             }
                             }

@@ -106,7 +106,7 @@ internal fun HomeScreen(state: HongguoUiState, model: HongguoViewModel) {
     ) { scope ->
         CatalogGrid(
             feed = state.home, tagPrefix = "home", emptyTitle = "这一页暂时没有剧集", columns = warmColumns(),
-            emptyHint = "可以刷新，或切换上方内容类型。", onOpen = model::openDrama,
+            emptyHint = "可以刷新，或切换上方内容类型。", onOpen = model::openDramaShared,
             onRefresh = model::retryHome, onMore = model::loadMoreHome, skipLeading = 1,
             scope = scope,
             feedTabs = if (wide) null else ({ HomeFeedTabs(state, model) }),
@@ -291,7 +291,7 @@ internal fun CategoryScreen(state: HongguoUiState, model: HongguoViewModel) {
     ) { scope ->
         CatalogGrid(
             feed = state.category, tagPrefix = "category", emptyTitle = "没有符合条件的剧集",
-            emptyHint = "试试减少筛选条件，或切换内容类型。", onOpen = model::openDrama,
+            emptyHint = "试试减少筛选条件，或切换内容类型。", onOpen = model::openDramaShared,
             onRefresh = model::applyBrowse, onMore = model::loadMoreBrowse, canLoadMore = !dirty,
             scope = scope,
             header = {
@@ -496,7 +496,7 @@ private fun CatalogGrid(
 
 @Composable
 private fun CatalogPoster(card: DramaCard, tag: String, tall: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Column(modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).testTag(tag),
+    Column(modifier.fillMaxWidth().sharedContainerSource(dramaSharedKey(card.id), RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onClick).testTag(tag),
         verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Cover(card.cover, Modifier.fillMaxWidth().aspectRatio(DramaPosterRatio))
         Text(card.title, color = COUITheme.colorScheme.labelPrimary,

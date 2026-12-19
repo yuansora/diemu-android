@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import com.hongguo.android.ui.AppMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -220,7 +221,7 @@ internal fun CinemaChaseScreen(
                             TheaterResumeCard(
                                 entry = entry,
                                 managing = managing,
-                                onOpen = { model.openLibrary(entry) },
+                                onOpen = { model.openLibraryShared(entry) },
                                 onRemove = { model.removeHistory(entry.card.id) },
                             )
                         }
@@ -309,7 +310,7 @@ internal fun CinemaChaseScreen(
                             itemTag = "${itemPrefix}_item_$index",
                             removeTag = "${itemPrefix}_remove_$index",
                             modifier = Modifier.weight(1f),
-                            onOpen = { model.openLibrary(entry) },
+                            onOpen = { model.openLibraryShared(entry) },
                             onRemove = {
                                 if (favorite == null) {
                                     model.removeHistory(entry.card.id)
@@ -355,7 +356,7 @@ private fun TheaterResumeCard(
     } else null
     val colors = COUITheme.colorScheme
     Card(
-        modifier = Modifier.width(264.dp).testTag("chase_resume_${entry.card.id}"),
+        modifier = Modifier.width(264.dp).sharedContainerSource(dramaSharedKey(entry.card.id)).testTag("chase_resume_${entry.card.id}"),
         insideMargin = PaddingValues(10.dp),
         onClick = onOpen,
     ) {
@@ -474,6 +475,7 @@ private fun CinemaPosterTile(
 
     Column(
         modifier = modifier
+            .sharedContainerSource(dramaSharedKey(entry.card.id), RoundedCornerShape(8.dp))
             .clickable(role = Role.Button, onClick = onOpen)
             .testTag(itemTag),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -563,6 +565,7 @@ internal fun LibraryPosterCell(
 ) {
     Column(
         modifier
+            .sharedContainerSource(dramaSharedKey(entry.card.id), RoundedCornerShape(8.dp))
             .clickable(enabled = enabled, role = Role.Button, onClick = onOpen)
             .testTag(tag),
         verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -626,7 +629,7 @@ internal fun LocalLibraryList(
                         tag = "${itemPrefix}_item_$index",
                         modifier = Modifier.weight(1f),
                         showProgress = history,
-                        onOpen = { model.openLibrary(entry) },
+                        onOpen = { model.openLibraryShared(entry) },
                         badge = {
                             if (managing) RemoveBadge(
                                 if (history) "从本设备移除《${entry.card.title}》的观看记录" else "取消收藏${entry.card.title}",

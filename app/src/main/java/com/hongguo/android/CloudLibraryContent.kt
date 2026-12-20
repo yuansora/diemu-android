@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import com.hongguo.android.ui.couiClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -301,7 +302,7 @@ private fun AccountLibraryCell(
 
     Column(
         modifier = modifier
-            .clickable(enabled = canOpen, role = Role.Button, onClick = onOpen)
+            .couiClickable(enabled = canOpen, role = Role.Button, onClick = onOpen)
             .testTag("account_entry_${entry.card.id}"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {

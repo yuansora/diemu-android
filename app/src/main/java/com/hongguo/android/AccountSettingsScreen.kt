@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import com.hongguo.android.ui.couiClickable
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -452,7 +453,7 @@ private fun AccountSettingsIdentityCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onOpenAccount)
+                    .couiClickable(onClick = onOpenAccount)
                     .padding(horizontal = 16.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),

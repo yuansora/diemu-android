@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import com.hongguo.android.ui.couiClickable
 import io.github.suqi8.coui.kmp.anim.COUIMoveEaseEasing
 import io.github.suqi8.coui.kmp.anim.COUIEaseEasing
 import com.hongguo.android.ui.AnimatedIconSwap
@@ -1172,7 +1173,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 // The title opens the drama's detail page, which the player covers; back there returns to this
                 // episode. Only the words and the chevron respond.
                 Row(Modifier.padding(end = 56.dp).heightIn(min = 36.dp).testTag("player_drama_title")
-                    .clickable(onClickLabel = "打开短剧详情") { model.showDetailFromPlayer() },
+                    .couiClickable(onClickLabel = "打开短剧详情") { model.showDetailFromPlayer() },
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(detail.title, style = COUITheme.textStyles.headlineXS, modifier = Modifier.weight(1f, fill = false),
                         color = COUITheme.colorScheme.labelOnColor, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -1793,7 +1794,7 @@ internal fun PlayerTopBar(
             Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
                 if (title != null) {
                     Row(Modifier.heightIn(min = 30.dp).testTag("player_top_title")
-                        .then(if (onTitle != null) Modifier.clickable(onClickLabel = "打开短剧详情", onClick = onTitle) else Modifier),
+                        .then(if (onTitle != null) Modifier.couiClickable(onClickLabel = "打开短剧详情", onClick = onTitle) else Modifier),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text(title, style = COUITheme.textStyles.headlineXS, modifier = Modifier.weight(1f, fill = false),
                             color = COUITheme.colorScheme.labelOnColor, fontWeight = FontWeight.SemiBold,

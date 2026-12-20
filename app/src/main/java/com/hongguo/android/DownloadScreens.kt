@@ -8,6 +8,8 @@ package com.hongguo.android
 // - 对话框：AlertDialog → OverlayDialog + DialogButtonBar（删除放 neutral 红色槽）。
 // - Switch / RadioButton / 分段 / 进度条 / 按钮 / 提示条 / 空状态 → COUI 对应组件。
 
+import com.hongguo.android.ui.collectCouiPressedAsState
+import io.github.suqi8.coui.kmp.utils.couiTouchFeedback
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -1399,12 +1401,15 @@ private fun DownloadDramaCard(
     val styles = COUITheme.textStyles
     // clickable 放在外层 modifier 上，让 testTag 节点合并卡内文字（原 Surface 语义一致，
     // androidTest 用 assertTextContains 查「已下载 n/m 集」）；按压由 holdDownState 驱动 COUI 卡片按压色。
+    // sync15：按压态与 COUI Card 同口径（isPressed || isTouched，basic/Card.kt 152–158），手指按下那一帧就开始变色，
+    // 不再等 clickable 在列表里的 tap timeout。
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
+    val pressed by interaction.collectCouiPressedAsState()
     Card(
         modifier = CardInset.then(modifier).then(
             if (onOpen != null) {
                 Modifier.clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onOpen)
+                    .couiTouchFeedback(interaction)
             } else {
                 Modifier
             },

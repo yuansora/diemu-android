@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import com.hongguo.android.ui.couiClickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.hongguo.android.ui.AppMotion
 import androidx.compose.foundation.background
@@ -481,7 +482,7 @@ private fun CinemaPosterTile(
         modifier = modifier
             .sharedContainerSource(dramaSharedKey(entry.card.id), cornerRadius = 8.dp, squircle = false)
             .launchAnchor(anchor)
-            .clickable(role = Role.Button, onClick = { PlayerLaunchOrigin.offer(entry.card, anchor, 8.dp, squircle = false); onOpen() })
+            .couiClickable(role = Role.Button, onClick = { PlayerLaunchOrigin.offer(entry.card, anchor, 8.dp, squircle = false); onOpen() })
             .testTag(itemTag),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -573,7 +574,7 @@ internal fun LibraryPosterCell(
         modifier
             .sharedContainerSource(dramaSharedKey(entry.card.id), cornerRadius = 8.dp, squircle = false)
             .launchAnchor(anchor)
-            .clickable(enabled = enabled, role = Role.Button, onClick = { PlayerLaunchOrigin.offer(entry.card, anchor, 8.dp, squircle = false); onOpen() })
+            .couiClickable(enabled = enabled, role = Role.Button, onClick = { PlayerLaunchOrigin.offer(entry.card, anchor, 8.dp, squircle = false); onOpen() })
             .testTag(tag),
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {

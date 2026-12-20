@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.hongguo.android
 
+import com.hongguo.android.ui.couiClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -310,7 +311,7 @@ internal fun EditorialPosterTile(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onClick)
+            .couiClickable(role = Role.Button, onClick = onClick)
             .testTag(tag),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {

@@ -1,5 +1,13 @@
 package com.hongguo.android
 
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.rememberUpdatedState
+import io.github.suqi8.coui.kmp.utils.CouiHapticEffect
+import io.github.suqi8.coui.kmp.utils.rememberCouiHaptic
+import io.github.suqi8.coui.kmp.utils.couiTouchFeedback
+import com.hongguo.android.ui.collectCouiPressedAsState
 import io.github.suqi8.coui.kmp.anim.COUIEaseEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -538,8 +546,19 @@ private fun nativeStyle(fontFamily: FontFamily, fontSize: TextUnit, lineHeight: 
  */
 internal fun Modifier.quietSelectable(selected: Boolean, role: Role = Role.Tab, onClick: () -> Unit): Modifier = composed {
     val source = remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
+    // sync15：照 COUI TabRow（coui-ui basic/TabRow.kt 686–693 `tabTouchDownPress`）——tab 在手指按下那一帧就进入按压态，
+    // 不等 selectable 在滚动容器里的 tap timeout；按下未选中的 tab 时震一下 CouiHapticEffect.Switch（同处，COUITabView 302）。
+    val pressed by source.collectCouiPressedAsState()
+    val haptic = rememberCouiHaptic()
+    val currentSelected by rememberUpdatedState(selected)
     val dim by animateFloatAsState(if (pressed) .55f else 1f, tween(if (pressed) 60 else 160, easing = COUIEaseEasing), label = "tab_press") // 动画第六轮：曲线改 COUIEase；按下 60ms 要跟手，COUI 无对应时长
     this.selectable(selected = selected, interactionSource = source, indication = null, role = role, onClick = onClick)
+        .couiTouchFeedback(source)
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false)
+                if (!currentSelected) haptic(CouiHapticEffect.Switch)
+            }
+        }
         .graphicsLayer { alpha = dim }
 }

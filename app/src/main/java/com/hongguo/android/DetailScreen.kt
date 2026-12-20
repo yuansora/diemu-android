@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import com.hongguo.android.ui.couiClickable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -384,7 +385,7 @@ private fun CinemaDetailContent(
                                     .background(COUITheme.colorScheme.containerSolid)
                                     .border(1.dp, COUITheme.colorScheme.labelOnColor.copy(alpha = 0.24f), posterShape)
                                     .testTag("detail_poster")
-                                    .clickable(enabled = posterLoaded) { posterPreviewOpen = true },
+                                    .couiClickable(enabled = posterLoaded) { posterPreviewOpen = true },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (!posterLoaded) {
@@ -1070,7 +1071,7 @@ internal fun CastSection(cast: List<CastMember>) {
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                     modifier = Modifier
                         .width(68.dp)
-                        .clickable(enabled = member.intro.isNotBlank()) {
+                        .couiClickable(enabled = member.intro.isNotBlank()) {
                             expandedId = if (expandedId == member.id) null else member.id
                         },
                 ) {

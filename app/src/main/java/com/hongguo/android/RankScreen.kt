@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import com.hongguo.android.ui.couiClickable
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -171,7 +172,7 @@ private fun RankList(state: HongguoUiState, model: HongguoViewModel, listState: 
 @Composable
 private fun ActorRankRow(entry: ActorRankEntry, onSearch: () -> Unit) {
     Row(Modifier.fillMaxWidth().testTag("rank_actor_${entry.id}")
-        .clickable(role = Role.Button, onClickLabel = "搜索${entry.name}的作品", onClick = onSearch)
+        .couiClickable(role = Role.Button, onClickLabel = "搜索${entry.name}的作品", onClick = onSearch)
         .heightIn(min = 72.dp).padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(if (entry.rank > 0) entry.rank.toString() else "–", Modifier.widthIn(min = 30.dp),
@@ -207,7 +208,7 @@ internal fun RankEntry.toCard() = DramaCard(series.id, series.title, series.cove
 
 @Composable
 private fun RankRow(entry: RankEntry, onOpen: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen).testTag("rank_${entry.series.id}").padding(12.dp),
+    Row(Modifier.fillMaxWidth().couiClickable(role = Role.Button, onClick = onOpen).testTag("rank_${entry.series.id}").padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(if (entry.rank > 0) entry.rank.toString() else "–", Modifier.widthIn(min = 30.dp),
             color = if (entry.rank in 1..3) COUITheme.colorScheme.primaryText else COUITheme.colorScheme.labelSecondary,

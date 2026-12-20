@@ -1,5 +1,10 @@
 package com.hongguo.android
 
+import kotlin.math.roundToInt
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.layout
+import com.hongguo.android.ui.couiClickable
 import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -188,13 +193,16 @@ internal fun ImmersiveHome(
     var commentsCardId by rememberSaveable { mutableStateOf<String?>(null) }
     var commentsRequested by rememberSaveable { mutableStateOf(false) }
     val hasCommentsCard = previewEnabled && commentsCardId != null && items.any { it.id == commentsCardId }
-    val drawerFraction by animateFloatAsState(
+    // sync15：展开进度不再在组合阶段读（原来每帧让整个沉浸页重组 260ms），只在 layout / offset 的 lambda 里读；
+    // 组合只关心「是否 > 0」这一个阈值。动画规格、时长、高度与位移完全不变。
+    val drawerFraction = animateFloatAsState(
         targetValue = if (hasCommentsCard && commentsRequested) 1f else 0f,
         animationSpec = tween(260, easing = COUIMoveEaseEasing),
         label = "immersive_comments_reveal",
         finishedListener = { if (it == 0f && !commentsRequested) commentsCardId = null },
     )
-    val commentsVisible = hasCommentsCard && (commentsRequested || drawerFraction > 0f)
+    val drawerMoving by remember { derivedStateOf { drawerFraction.value > 0f } }
+    val commentsVisible = hasCommentsCard && (commentsRequested || drawerMoving)
     var topHolding by remember { mutableStateOf(false) }
     val reportCommentsVisibility by rememberUpdatedState(onCommentsVisibilityChanged)
     LaunchedEffect(previewEnabled) {
@@ -224,8 +232,9 @@ internal fun ImmersiveHome(
             .testTag("immersive_home"),
     ) {
         val drawerHeight = episodeCommentsDrawerHeight(maxHeight)
-        val revealHeight = if (commentsVisible) drawerHeight * drawerFraction else 0.dp
-        val previewHeight = (maxHeight - revealHeight).coerceAtLeast(1.dp)
+        val drawerHeightPx = with(LocalDensity.current) { drawerHeight.toPx() }
+        val maxHeightPx = constraints.maxHeight.toFloat()
+        val revealPx: () -> Float = { if (commentsVisible) drawerHeightPx * drawerFraction.value else 0f }
         when {
             items.isEmpty() && (state.home.loading || !state.home.loaded) -> Column(
                 Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
@@ -338,7 +347,14 @@ internal fun ImmersiveHome(
                             pagerOriginInWindow = pagerOriginInWindow,
                             visible = visible && previewEnabled,
                             openingPlayer = state.selectedCard?.id == card.id && !state.playerReturnsToDetail,
-                            modifier = if (drawerOpen) Modifier.fillMaxWidth().height(previewHeight) else Modifier.fillMaxSize(),
+                            modifier = if (drawerOpen) {
+                                // = Modifier.height(maxHeight − revealHeight，至少 1dp)，高度在 layout 阶段才读进度。
+                                Modifier.fillMaxWidth().layout { measurable, c ->
+                                    val h = (maxHeightPx - revealPx()).coerceAtLeast(1.dp.toPx()).roundToInt().coerceIn(c.minHeight, c.maxHeight)
+                                    val placeable = measurable.measure(c.copy(minHeight = h, maxHeight = h))
+                                    layout(placeable.width, h) { placeable.place(0, 0) }
+                                }
+                            } else Modifier.fillMaxSize(),
                             onDismissComments = dismissComments,
                             onOpenComments = {
                                 if (previewEnabled && pager.settledPage == page && !pager.isScrollInProgress) {
@@ -379,7 +395,7 @@ internal fun ImmersiveHome(
                         accountModel = accountModel,
                         onLogin = onCommentsLogin,
                         onDismiss = dismissComments,
-                        modifier = Modifier.align(Alignment.BottomCenter).offset(y = drawerHeight - revealHeight)
+                        modifier = Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, (drawerHeightPx - revealPx()).roundToInt()) }
                             .fillMaxWidth().height(drawerHeight),
                     )
                 }
@@ -391,7 +407,7 @@ internal fun ImmersiveHome(
         Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(
             0f to Color.Black.copy(alpha = .60f), .6f to Color.Black.copy(alpha = .32f), 1f to Color.Transparent,
         ))) {
-            Row(Modifier.fillMaxWidth().alpha(topBarAlpha).statusBarsPadding().padding(start = 8.dp + railClearance, end = 8.dp, bottom = 8.dp),
+            Row(Modifier.fillMaxWidth().graphicsLayer { alpha = topBarAlpha; clip = topBarAlpha != 1f }.statusBarsPadding().padding(start = 8.dp + railClearance, end = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = model::refreshHome, modifier = Modifier.testTag("immersive_refresh")) {
                     val refreshLabel = if (state.homeFeed == HomeFeed.LIVE_ACTION) "刷新真人剧" else "刷新推荐"
@@ -581,7 +597,7 @@ private fun ImmersiveFeedPage(card: DramaCard, page: Int, favorite: Boolean, wat
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .alpha(chromeAlpha)
+                .graphicsLayer { alpha = chromeAlpha; clip = chromeAlpha != 1f }
                 .padding(start = 16.dp + railClearance, end = 10.dp, bottom = 16.dp + LocalNavClearance.current),
             contentAlignment = Alignment.BottomCenter,
         ) {
@@ -645,7 +661,7 @@ private fun FeedTitle(card: DramaCard, page: Int, roomy: Boolean, onOpenDetail: 
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
-            .clickable(role = Role.Button, onClickLabel = "查看详情", onClick = onOpenDetail)
+            .couiClickable(role = Role.Button, onClickLabel = "查看详情", onClick = onOpenDetail)
             .testTag("immersive_detail_$page")
             .padding(end = 2.dp, top = 1.dp, bottom = 1.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -741,7 +757,8 @@ private fun FeedPlayButton(card: DramaCard, page: Int, preview: FeedPreviewUi?, 
     val ended = preview?.ended == true
     val scale by animateFloatAsState(if (targetEpisode != null) 1.02f else 1f, AppMotion.microSpringSpec(), label = "immersive_play_scale")
     val targetProgress = preview?.progress?.coerceIn(0f, 1f) ?: 0f
-    val animatedProgress by animateFloatAsState(
+    // sync15：进度一直在追播放位置（几乎每帧都在补间），只在 layout 阶段读，按钮不再逐帧重组。
+    val animatedProgress = animateFloatAsState(
         targetValue = targetProgress,
         // COUI 第二十二轮：进度跟随统一走 AppMotion.progressSpec（COUI 进度条同款线性 300ms）。
         animationSpec = AppMotion.progressSpec(),
@@ -768,12 +785,18 @@ private fun FeedPlayButton(card: DramaCard, page: Int, preview: FeedPreviewUi?, 
             .testTag("immersive_play_$page"),
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            if (!ended && animatedProgress > 0f) {
+            val hasProgress by remember { derivedStateOf { animatedProgress.value > 0f } }
+            if (!ended && hasProgress) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .fillMaxHeight()
-                        .fillMaxWidth(animatedProgress)
+                        // = fillMaxWidth(animatedProgress)
+                        .layout { measurable, c ->
+                            val w = (c.maxWidth * animatedProgress.value.coerceIn(0f, 1f)).roundToInt().coerceIn(c.minWidth, c.maxWidth)
+                            val placeable = measurable.measure(c.copy(minWidth = w, maxWidth = w))
+                            layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                        }
                         .background(
                             Brush.horizontalGradient(
                                 listOf(
@@ -993,7 +1016,7 @@ private fun TheaterGrid(state: HongguoUiState, model: HongguoViewModel, grid: an
                 modifier = Modifier.padding(top = 4.dp))
         }
         itemsIndexed(items.subList(featuredCount, items.size), key = { _, card -> card.id }) { index, card ->
-            Column(Modifier.animateItem(fadeInSpec = AppMotion.fadeSpec(), placementSpec = AppMotion.offsetSpring(), fadeOutSpec = AppMotion.fadeSpec()).clickable(role = Role.Button) { model.openDrama(card) }.testTag("theater_result_${index + featuredCount}"),
+            Column(Modifier.animateItem(fadeInSpec = AppMotion.fadeSpec(), placementSpec = AppMotion.offsetSpring(), fadeOutSpec = AppMotion.fadeSpec()).couiClickable(role = Role.Button) { model.openDrama(card) }.testTag("theater_result_${index + featuredCount}"),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Cover(card.cover, Modifier.fillMaxWidth().aspectRatio(DramaPosterRatio))
                 Text(card.title, color = colors.labelPrimary, style = styles.bodyS,

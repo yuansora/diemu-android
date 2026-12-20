@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.hongguo.android
 
+import com.hongguo.android.ui.couiClickable
 import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -393,7 +394,7 @@ private fun HeatmapGrid(
                 } else {
                     val millis = stats.millisOn(date)
                     val mark = if (date == shown) Modifier.border(1.3.dp, scheme.labelPrimary, RoundedCornerShape(5.dp)) else Modifier
-                    Box(cell.then(modifier).clickable(role = Role.Button) { onPick(date) }
+                    Box(cell.then(modifier).couiClickable(role = Role.Button) { onPick(date) }
                         .semantics {
                             selected = date == shown
                             contentDescription = date.monthDay() + "，" +

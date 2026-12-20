@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import com.hongguo.android.ui.couiClickable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -308,7 +309,7 @@ private fun ColumnScope.PhoneLoginForm(
                     modifier = Modifier
                         .padding(start = 6.dp, end = 2.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .clickable(enabled = !state.busy, onClickLabel = "选择国家或地区区号") { showRegionPicker = true }
+                        .couiClickable(enabled = !state.busy, onClickLabel = "选择国家或地区区号") { showRegionPicker = true }
                         .padding(horizontal = 4.dp, vertical = 6.dp)
                         .testTag("account_phone_region"),
                     verticalAlignment = Alignment.CenterVertically,

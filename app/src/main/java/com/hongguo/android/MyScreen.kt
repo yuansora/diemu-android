@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import com.hongguo.android.ui.couiClickable
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.Image
@@ -269,7 +270,7 @@ private fun RefinedAccountCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("my_account_card")
-                    .clickable(onClick = onAccount)
+                    .couiClickable(onClick = onAccount)
                     .padding(horizontal = 16.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -345,7 +346,7 @@ private fun RefinedAccountCard(
 @Composable
 private fun AccountShortcut(label: String, modifier: Modifier, onClick: () -> Unit) {
     Row(
-        modifier = modifier.clickable(role = Role.Button, onClick = onClick)
+        modifier = modifier.couiClickable(role = Role.Button, onClick = onClick)
             .heightIn(min = 48.dp).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -391,7 +392,7 @@ internal fun AccountQuickStat(
         modifier = modifier
             .heightIn(min = 48.dp)
             .clip(SquircleShape(12.dp))
-            .clickable(role = Role.Button, onClick = onClick)
+            .couiClickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 4.dp, vertical = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
@@ -458,7 +459,7 @@ private fun ContinueWatchingCard(latest: LibraryEntry?, titleLines: Int, modifie
         modifier.fillMaxHeight().clip(DramaPosterShape)
             .background(if (hasPoster) colors.container4 else colors.cardBackground)
             .testTag("my_continue_watching")
-            .clickable(role = Role.Button, onClickLabel = if (latest == null) "前往首页" else "打开剧集详情", onClick = onClick),
+            .couiClickable(role = Role.Button, onClickLabel = if (latest == null) "前往首页" else "打开剧集详情", onClick = onClick),
     ) {
         if (hasPoster) {
             PosterArtwork(latest.card.cover, Modifier.matchParentSize().testTag("my_continue_poster"))

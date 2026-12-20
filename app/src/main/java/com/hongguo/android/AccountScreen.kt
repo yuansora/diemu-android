@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import com.hongguo.android.ui.couiClickable
 import com.hongguo.android.ui.AppMotion
 import com.hongguo.android.ui.AnimatedLoadingSwap
 import com.hongguo.android.ui.AppHaptic
@@ -821,7 +822,7 @@ private fun AccountSignedInHero(
                                     if (state.syncEnabled) COUITheme.colorScheme.success.copy(alpha = 0.45f) else COUITheme.colorScheme.labelOnColor.copy(alpha = 0.26f),
                                     CircleShape,
                                 )
-                                .clickable(role = Role.Button, onClick = onAccountSettings),
+                                .couiClickable(role = Role.Button, onClick = onAccountSettings),
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),

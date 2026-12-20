@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import com.hongguo.android.ui.couiClickable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -98,7 +99,7 @@ internal fun RelatedWorksSection(
                     modifier = Modifier
                         .width(104.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable(enabled = cardClickable, role = Role.Button) {
+                        .couiClickable(enabled = cardClickable, role = Role.Button) {
                             if (work.upcoming) onReserve() else model.openDrama(work.toCard())
                         }
                         .testTag("related_${work.series.id}"),

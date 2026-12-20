@@ -4,6 +4,10 @@ import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExperimentalAnimationApi
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.Transition
+import androidx.compose.runtime.LaunchedEffect
+import androidx.navigationevent.NavigationEventTransitionState
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
 import androidx.compose.animation.ExitTransition
@@ -82,6 +86,8 @@ internal object SharedContainerOrigin {
 
     /** sync12：本次打开的首帧补偿（详情页每次首次组合时新建，见 [FirstFrameLag]）。 */
     var openLag = FirstFrameLag()
+    /** sync14：本进程上一次打开实测的首帧补偿需求（null = 还没打开过）。 */
+    var lastMeasuredLag: Long? = null
 
     fun arm(key: String) {
         armedKey = key
@@ -101,16 +107,28 @@ internal object SharedContainerOrigin {
  * 记下来，打开用的弹簧（进度和共享边界两个）都推迟同样时长起步，于是弹簧从头完整播放。
  * 只决定一次、两边共用同一个对象，所以进度和边界始终同步。
  */
-internal class FirstFrameLag {
-    private var decided = false
+internal class FirstFrameLag(
+    /**
+     * sync14：这次打开预留给补偿的时长（报告进转场总时长）。sync12/13 固定 300ms，补偿没用完的部分就是转场在终点
+     * 空等的时间（用户：“还是不跟手”的一部分）。现在按本进程上一次实测的首帧耗时预留（[SharedContainerMotion.reserveFor]），
+     * 首帧耗时稳定时，转场在弹簧到位那一帧就结束。
+     */
+    val reserveNanos: Long = SharedContainerMotion.MaxCompensationNanos,
+) {
+    var decided = false
+        private set
     var delayNanos = 0L
+        private set
+    /** 实测的补偿需求（只受 300ms 总上限约束，不受本次预留约束），给下一次打开定预留用。 */
+    var measuredNanos = 0L
         private set
 
     fun delayFor(playTimeNanos: Long): Long {
         if (decided) return delayNanos
         if (playTimeNanos <= 0L) return 0L
         decided = true
-        delayNanos = SharedContainerMotion.compensation(playTimeNanos)
+        measuredNanos = SharedContainerMotion.compensation(playTimeNanos)
+        delayNanos = measuredNanos.coerceAtMost(reserveNanos)
         return delayNanos
     }
 }
@@ -128,6 +146,14 @@ internal object SharedContainerMotion {
     const val MaxCompensationNanos = 300_000_000L
 
     fun compensation(lag: Long): Long = if (lag < MinCompensationNanos) 0L else (lag - FrameNanos).coerceIn(0L, MaxCompensationNanos)
+
+    /**
+     * sync14：下一次打开的预留 = 上一次实测补偿（上限 300ms）；本进程第一次打开没有实测值，仍预留 300ms。
+     * 不加余量：多 1 帧余量转场就晚 1 帧结束。首帧比上次更慢时，超出部分不补偿（弹簧少播那几毫秒的开头）。
+     */
+    fun reserveFor(previousMeasuredNanos: Long?): Long =
+        if (previousMeasuredNanos == null) MaxCompensationNanos
+        else previousMeasuredNanos.coerceIn(0L, MaxCompensationNanos)
 
     /**
      * sync13 圆角（用户 06:50：“圆角消失太快了 显得很生硬”）。sync12 是卡片圆角 × (1 − 进度)，临界阻尼弹簧开头最快，
@@ -174,9 +200,10 @@ internal fun dramaSharedKey(id: String) = "drama_$id"
  * 依据：coui-ui anim/COUISpringEasing.kt `couiSpring`（COUISpringForce：stiffness (2π/response)²、damping 1 − bounce）。
  * 临界阻尼弹簧是线性的，归一化后的轨迹与位移大小无关，所以边界（Rect）和进度（0→1）两个弹簧逐帧同步。
  */
-internal fun <T> containerSpring(threshold: T, lag: FirstFrameLag?): FiniteAnimationSpec<T> {
+internal fun <T> containerSpring(threshold: T, lag: FirstFrameLag?, bounds: Boolean = false): FiniteAnimationSpec<T> {
     val spring = spring(dampingRatio = ContainerMotion.DampingRatio, stiffness = ContainerMotion.Stiffness, visibilityThreshold = threshold)
-    return if (lag != null) LagCompensatedSpec(lag, spring) else spring
+    // sync14：外面包一层手势跟随（预测性返回时按手势进度 1:1 取值，见 ContainerGesture.kt）；平时就是原弹簧。
+    return GestureFollowSpec(if (lag != null) LagCompensatedSpec(lag, spring) else spring, bounds)
 }
 
 /**
@@ -225,7 +252,7 @@ internal class LagCompensatedVectorizedSpec<V : AnimationVector>(
     }
 
     override fun getDurationNanos(initialValue: V, targetValue: V, initialVelocity: V): Long =
-        SharedContainerMotion.MaxCompensationNanos + inner.getDurationNanos(initialValue, targetValue, initialVelocity)
+        lag.reserveNanos + inner.getDurationNanos(initialValue, targetValue, initialVelocity)
 }
 
 /**
@@ -270,7 +297,12 @@ internal fun Modifier.sharedContainerSource(
 internal fun Modifier.sharedContainerTarget(key: String): Modifier {
     if (SharedContainerOrigin.armedKey != key) return this
     // 页面第一次组合：这一次打开用一份新的首帧补偿（进度与边界两个弹簧共用）。
-    remember(key) { SharedContainerOrigin.openLag = FirstFrameLag(); Unit }
+    remember(key) {
+        val prev = SharedContainerOrigin.openLag
+        if (prev.decided) SharedContainerOrigin.lastMeasuredLag = prev.measuredNanos
+        SharedContainerOrigin.openLag = FirstFrameLag(SharedContainerMotion.reserveFor(SharedContainerOrigin.lastMeasuredLag))
+        Unit
+    }
     val origin = SharedContainerOrigin.armedShape
     return sharedContainer(key, isPage = true, cornerRadius = origin.first, squircle = origin.second)
 }
@@ -300,6 +332,22 @@ private fun Modifier.sharedContainer(key: String, isPage: Boolean, cornerRadius:
         ) { if (it == EnterExitState.Visible) 1f else 0f }
         SharedContainerOrigin.progress = state
         DisposableEffect(state) { onDispose { if (SharedContainerOrigin.progress === state) SharedContainerOrigin.progress = null } }
+        // sync14：预测性返回 1:1 跟手（ContainerGesture.kt）。手势状态读 NavDisplay 同一个 androidx.navigationevent 分发器；
+        // fraction 的分母是 NavDisplay 根转场的总时长。只在转场边界（落定 / 离开）重组两次，不逐帧。
+        val dispatcher = LocalNavigationEventDispatcherOwner.current?.navigationEventDispatcher
+        val root = remember(animated.transition) {
+            var t: Transition<*> = animated.transition
+            while (true) t = t.parentTransition ?: break
+            t
+        }
+        ContainerGesture.inProgress = { dispatcher?.transitionState?.value is NavigationEventTransitionState.InProgress }
+        ContainerGesture.rootTotalNanos = { root.totalDurationNanos }
+        val t = animated.transition
+        val settledAt = if (t.currentState == t.targetState) t.currentState else null
+        LaunchedEffect(settledAt) {
+            if (settledAt != null) ContainerGesture.settle(if (settledAt == EnterExitState.Visible) 1f else 0f)
+        }
+        DisposableEffect(Unit) { onDispose { ContainerGesture.reset() } }
         state
     } else null
     val squircleOn = squircle && isSquircleEnabled()
@@ -314,7 +362,7 @@ private fun Modifier.sharedContainer(key: String, isPage: Boolean, cornerRadius:
             exit = ExitTransition.None,
             boundsTransform = { initial, target ->
                 val opening = target.width * target.height >= initial.width * initial.height
-                containerSpring(Rect.VisibilityThreshold, if (opening) SharedContainerOrigin.openLag else null)
+                containerSpring(Rect.VisibilityThreshold, if (opening) SharedContainerOrigin.openLag else null, bounds = true)
             },
             // 页面：ScaleToBounds，只按最终尺寸量一次、过程中缩放，不每帧重排整页（同效果更省）。
             // 卡片：sync12 改 RemeasureToBounds——卡片按当前边界重新排版（海报跟着边界长大、标题保持原字号），

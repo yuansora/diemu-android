@@ -23,6 +23,7 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.zIndex
 import io.github.suqi8.coui.kmp.basic.TopAppBarDefaults
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.coroutineScope
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.MutableTransitionState
@@ -95,6 +96,7 @@ import com.hongguo.android.ui.rememberAppHaptics
 import com.hongguo.android.ui.coui.CouiBackButton
 import com.hongguo.android.ui.coui.couiVerticalScroll
 import com.hongguo.android.ui.coui.topBarGlow
+import com.hongguo.android.ui.coui.updateBarGlow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -201,6 +203,8 @@ import io.github.suqi8.coui.kmp.icon.extended.ExpandLess
 import io.github.suqi8.coui.kmp.icon.extended.More
 import io.github.suqi8.coui.kmp.overlay.OverlayListPopup
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.ThemeController
+import io.github.suqi8.coui.kmp.theme.ColorSchemeMode
 import io.github.suqi8.coui.kmp.utils.CouiHapticEffect
 import io.github.suqi8.coui.kmp.utils.rememberCouiHaptic
 import java.util.Locale
@@ -285,6 +289,13 @@ internal fun parseUpdateNotes(raw: String): List<ReleaseNoteSection> {
     }
     flush()
     return sections
+}
+
+/** sync16：顶栏按钮在夜色页上用 COUI 深色配色作用域（同一个 IconButton 的深色材质）。 */
+@Composable
+private fun UpdateBarButtons(controller: ThemeController, content: @Composable () -> Unit) {
+    // 始终同一层 COUITheme（只换 controller），切换时按钮节点与按压状态不重建。
+    COUITheme(controller) { content() }
 }
 
 /** A background transfer can ask for installation even when the update page is closed. */
@@ -488,11 +499,26 @@ private fun UpdatePageContent(
     // presentation collapses back to State 1, and only State 1's back leaves
     // the page. The system back gesture and the toolbar's back button share
     // this one handler, so both affordances behave identically.
+    // sync16：返回的判定在执行那一刻读实时状态（expandRequested / checking 的当前值 + 屏幕上的展开进度），
+    // 不用组合时捕获的 expandedTarget；页面在屏幕上仍是展开态时，返回只会收起（UpdateExpansion.onBack）。
+    val liveChecking by rememberUpdatedState(state.checking)
+    val liveDismiss by rememberUpdatedState(onDismiss)
+    fun liveBackAction(): UpdateExpansion.BackAction = UpdateExpansion.onBack(
+        showMenu, UpdateExpansion.expandedTarget(expandRequested, liveChecking), expansionAnim.value,
+    )
     fun handleBack() {
-        when (UpdateExpansion.onBack(showMenu, expandedTarget)) {
+        val action = liveBackAction()
+        perfLog { "update back: $action menu=$showMenu requested=$expandRequested checking=$liveChecking e=${expansionAnim.value}" }
+        when (action) {
             UpdateExpansion.BackAction.CloseMenu -> closeMenu()
-            UpdateExpansion.BackAction.Collapse -> expandRequested = false
-            UpdateExpansion.BackAction.Leave -> onDismiss()
+            UpdateExpansion.BackAction.Collapse -> if (expandRequested) {
+                expandRequested = false
+            } else {
+                // 目标已是收起、但画面还停在展开态（例如上一次收起被手势状态挡住）：直接把进度弹回卡片。
+                backGesture.active = false
+                gestureScope.launch { expansionAnim.animateTo(0f, AppMotion.springSpec()) }
+            }
+            UpdateExpansion.BackAction.Leave -> liveDismiss()
         }
     }
     // sync10：返回改用 COUI 自带的预测性返回桥（coui-nav gesture/PredictiveBackHandler.kt:81，挂在 androidx.navigationevent
@@ -504,7 +530,7 @@ private fun UpdatePageContent(
     PredictiveBackHandler(
         enabled = active,
         onProgress = { events ->
-            if (UpdateExpansion.onBack(showMenu, expandedTarget) == UpdateExpansion.BackAction.Collapse) {
+            if (liveBackAction() == UpdateExpansion.BackAction.Collapse) {
                 backGesture.active = true
                 // 先停下在跑的弹簧再取锚点（COUI drivePredictiveBack 的原子抓取），中途抓住也零跳变。
                 expansionAnim.stop()
@@ -530,10 +556,19 @@ private fun UpdatePageContent(
             }
         },
     )
-    val barTint by animateColorAsState(
-        if (expanded) Color.White else colors.labelPrimary,
-        tween(420, easing = COUIEaseEasing), label = "update bar tint",
-    )
+    // sync16 顶栏（用户 16:24 录屏 0:02–0:51：展开页顶栏折叠后是一条浅灰模糊带、白字看不清、下沿一道暗色硬边，
+    // 返回 / 菜单按钮是发白的圆底）。顶栏的所有颜色改为跟展开进度走，而不是在目标翻转那一帧跳：
+    // - 标题 / 图标色：labelPrimary → 白，按进度插值（量化到 1/24，只让顶栏这个槽在动画中重组，页面主体不重组）；
+    // - 标题字符串：进度过半才切（UpdateExpansion.titleExpanded），切换时两个标题已同色；
+    // - 模糊：两层 COUI TopAppBarGlow（页面配色参数 / 夜色深色参数）按进度在图层阶段交叉淡变（见 glow 槽）；
+    // - 按钮材质：进度过半换 COUI 深色主题下的同一个 IconButton 材质（见 navigationIcon / actions）。
+    val barProgressState = remember { derivedStateOf { (UpdateExpansion.barProgress(expansionAnim.value) * 24f).roundToInt() / 24f } }
+    val titleExpandedState = remember(expandedTarget) { derivedStateOf { UpdateExpansion.titleExpanded(expandedTarget, expansionAnim.value) } }
+    val pageDark = colors.isDark
+    val accentForBar = LocalThemeAccent.current
+    val darkBarController = remember(accentForBar) { ThemeController(colorSchemeMode = ColorSchemeMode.Dark, themeColor = accentForBar) }
+    // 与 HongguoTheme 相同的构造（AppTheme.kt 464：ThemeController(mode, themeColor = accent)）。
+    val lightBarController = remember(accentForBar) { ThemeController(colorSchemeMode = ColorSchemeMode.Light, themeColor = accentForBar) }
     // The chrome is the COUI example app's architecture, not a hand-rolled toolbar:
     // a real TopAppBar in the Scaffold's topBar slot — since round 15 the
     // collapsible large-title variant with the exact SettingsHome parameters
@@ -560,13 +595,21 @@ private fun UpdatePageContent(
             // 40dp size whose 20dp radius makes the panel a true circle — so
             // the artwork scrolling beneath the transparent bar shows through
             // the glass and the touch spotlight answers the finger.
+            // sync16：进度只在这个槽里读（量化后的 derivedStateOf），展开 / 收起动画中重组的只有顶栏。
+            val barP = barProgressState.value
+            val barTint = androidx.compose.ui.graphics.lerp(colors.labelPrimary, Color.White, barP)
+            val buttonsDark = UpdateExpansion.barButtonsDark(barP, pageDark)
+            // 顶栏按钮：COUI IconButton 的材质面板按 COUITheme.colorScheme.isDark 取浅 / 深两套参数
+            // （coui-ui effect/COUIMaterialEffect.kt materialPanel：isDark、bar、topBarFillLuminance(backgroundWithCard)）。
+            // 浅色主题下页面变成夜色时，用 COUI 自己的深色配色作用域包住按钮，材质就是 COUI 深色模式下的同一个按钮，
+            // 不再是浅色玻璃的白圆底。菜单弹窗不在作用域里，仍跟 App 主题。
             TopAppBar(
                 // sync9 需求 5：展开后是一个完整的「软件更新」页（ColorOS 17 设置 → 关于本机 → 软件更新 页的标题），
                 // 收起回「关于软件」。只换字符串：COUI TopAppBar 换标题时自己交叉淡变（basic/TopAppBar.kt
-                // TopAppBarTitleCrossfade，response 0.2 的 alpha 弹簧，中途再换从当前 alpha 继续），大小标题都是。
-                title = stringResource(if (expandedTarget) R.string.update_expanded_title else R.string.update_title),
+                // TopAppBarTitleCrossfade）。sync16：进度过半才换（UpdateExpansion.titleExpanded），见上。
+                title = stringResource(if (titleExpandedState.value) R.string.update_expanded_title else R.string.update_title),
                 color = if (page != null) Color.Transparent
-                    else if (expanded) UpdateNight else colors.backgroundWithCard,
+                    else androidx.compose.ui.graphics.lerp(colors.backgroundWithCard, UpdateNight, barP),
                 titleColor = barTint,
                 largeTitleColor = barTint,
                 // CouiTopBarStyle.SettingsHome's numbers, copied from
@@ -576,19 +619,21 @@ private fun UpdatePageContent(
                 largeTitleFontSize = 40.sp,
                 titlePadding = 24.dp,
                 largeTitleBottomMargin = 18.dp,
-                glow = topBarGlow(
-                    scrollBehavior, page,
-                    baseColor = if (expanded) UpdateNight else colors.backgroundWithCard,
-                    dark = expanded || colors.isDark,
-                ),
+                // sync16：两层 COUI TopAppBarGlow——页面配色（示例 AppPage.kt 的参数：isDark = colors.isDark、
+                // baseColor = backgroundWithCard）与夜色配色（isDark = true、baseColor = UpdateNight，COUI 深色渐变）——
+                // 按展开进度在图层阶段交叉淡变（graphicsLayer alpha 读 Animatable，不重组）。模糊半径、渐变、淡入规则
+                // 全是 TopAppBarGlow 自己的，不改不降。
+                glow = updateBarGlow(scrollBehavior, page, colors.backgroundWithCard, pageDark, UpdateNight) { UpdateExpansion.barProgress(expansion()) },
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
-                    CouiBackButton(
-                        onClick = ::handleBack,
-                        modifier = Modifier.testTag("coui_back"),
-                        tint = barTint,
-                        description = stringResource(R.string.update_back),
-                    )
+                    UpdateBarButtons(if (buttonsDark) darkBarController else lightBarController) {
+                        CouiBackButton(
+                            onClick = ::handleBack,
+                            modifier = Modifier.testTag("coui_back"),
+                            tint = barTint,
+                            description = stringResource(R.string.update_back),
+                        )
+                    }
                 },
                 actions = {
                     Box {
@@ -597,11 +642,13 @@ private fun UpdatePageContent(
                         // full-screen outside-tap catcher, item selection, back).
                         // A toggle here races the popup's dismiss on the same tap
                         // and reopens the menu the tap was meant to close.
-                        IconButton(
-                            onClick = { showMenu = true },
-                            modifier = Modifier.testTag("update_more"),
-                        ) {
-                            Icon(COUIIcons.More, stringResource(R.string.update_more), Modifier.size(24.dp), tint = barTint)
+                        UpdateBarButtons(if (buttonsDark) darkBarController else lightBarController) {
+                            IconButton(
+                                onClick = { showMenu = true },
+                                modifier = Modifier.testTag("update_more"),
+                            ) {
+                                Icon(COUIIcons.More, stringResource(R.string.update_more), Modifier.size(24.dp), tint = barTint)
+                            }
                         }
                         CompositionLocalProvider(LocalPopupMaterialBlur provides popupMaterial) {
                             UpdateMenu(state, model, showMenu, showRoutes, { showRoutes = true }, ::closeMenu)
@@ -652,6 +699,15 @@ private fun UpdatePageContent(
                 // crop the card's video layer ends on, so the handover is invisible. It also
                 // feeds the frosted changelog card's view blur. Kept composed (alpha 0) so the
                 // switch never waits on a decode.
+                // sync16 顶栏灰带的根因：页面底色（Scaffold containerColor 与 backdrop 的清屏色）是浅色 backgroundWithCard。
+                // 展开且滚动后，滚动列的 COUI fading edge（DstIn）把卡片视频层在顶栏下淡成透明，露出的是这层浅色底——
+                // 屏幕上和顶栏模糊采样到的都是浅灰，于是深色页顶部出现一条灰白带，模糊的 24dp 延伸带下沿与真实内容
+                // 对不上成了一道硬边；整页拖动的回弹（COUI overScrollVertical 平移内容）露出的底部白边也是它。
+                // 改法：页面最底层画一层随展开进度从 backgroundWithCard 过渡到夜色的底（只在绘制阶段读进度），
+                // 它在 layerBackdrop 里被录制，所以屏幕和模糊看到的是同一个颜色：淡出处是夜色，没有灰带、没有硬边。
+                Spacer(Modifier.fillMaxSize().drawBehind {
+                    drawRect(androidx.compose.ui.graphics.lerp(colors.backgroundWithCard, UpdateNight, UpdateExpansion.barProgress(expansion())))
+                })
                 val fullBleedStill by fullBleedStillState
                 Image(
                     lastFrame, contentDescription = null,

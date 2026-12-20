@@ -18,6 +18,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -28,7 +30,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -207,15 +208,24 @@ internal fun OnboardingHost(flow: OnboardingFlow, onExit: () -> Unit) {
 
 /**
  * 新手引导，照 GuideDialogDemo.GuideDialog 的 Overlay 分支接线（dialog 模糊样式、materialStroke /
- * materialBlur 跟随模糊是否可用）。每页的图是循环动画 WebP（res/raw/guide_page_N.webp），
- * 素材未就位时用示例同款主题色色块占位。
+ * materialBlur 跟随模糊是否可用）。每页的图优先用循环动画 WebP（res/raw/guide_page_N.webp，用户录屏），
+ * 素材不存在时用自绘动态插画（sync16，GuideIllustrationPainter）。
  */
 @Composable
 internal fun AppGuideDialog(show: Boolean, onDone: () -> Unit, onDismissFinished: (() -> Unit)? = null) {
     val blur = panelBlur(MaterialBlurDefaults::dialog)
-    val primary = COUITheme.colorScheme.primary
+    // sync16：没有录屏素材时用自绘动态插画（GuideScenes / GuideIllustrationPainter）代替示例的色块。
+    // 帧时钟只在对话框显示时走，插画在绘制阶段读它，不重组。
+    val palette = GuidePalette.from(COUITheme.colorScheme)
+    val clock = remember { mutableLongStateOf(0L) }
+    LaunchedEffect(show) {
+        if (!show) return@LaunchedEffect
+        val start = withFrameMillis { it }
+        while (true) withFrameMillis { clock.longValue = it - start }
+    }
     val clips = GuidePagesCopy.mapIndexed { index, copy ->
-        rememberGuideClip(copy.clip, placeholderColor = primary.copy(alpha = 0.25f + 0.15f * index))
+        val fallback = remember(palette, index) { GuideIllustrationPainter(index, palette, clock) }
+        rememberGuideClip(copy.clip, fallback)
     }
     // 只让屏幕上画着的那一页（翻页时最多两页）播放；离开视野、对话框关闭即停。
     LaunchedEffect(show, clips) {
@@ -250,12 +260,10 @@ internal fun AppGuideDialog(show: Boolean, onDone: () -> Unit, onDismissFinished
     )
 }
 
-/** 异步解码动画 WebP（只在引导打开时、在 IO 线程），解码前/缺素材时返回占位。 */
+/** 异步解码动画 WebP（只在引导打开时、在 IO 线程），解码前/缺素材时返回自绘插画。 */
 @Composable
-private fun rememberGuideClip(name: String, placeholderColor: androidx.compose.ui.graphics.Color): Painter {
+private fun rememberGuideClip(name: String, placeholder: Painter): Painter {
     val context = LocalContext.current
-    // 示例 rememberGuidePages 同款：主题色色块占位。
-    val placeholder = remember(placeholderColor) { ColorPainter(placeholderColor) }
     val decoded by produceState<GuideAnimationPainter?>(null, name) {
         value = withContext(Dispatchers.IO) {
             @Suppress("DiscouragedApi")

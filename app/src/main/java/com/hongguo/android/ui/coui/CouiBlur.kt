@@ -7,6 +7,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.graphicsLayer
 import io.github.suqi8.coui.kmp.basic.ScrollBehavior
 import io.github.suqi8.coui.kmp.blur.Backdrop
 import io.github.suqi8.coui.kmp.blur.LayerBackdrop
@@ -133,6 +134,43 @@ internal fun topBarGlow(
             scrollOffsetPx = { scrollBehavior.state.glowScrollOffsetPx },
             isDark = dark ?: colors.isDark,
             baseColor = baseColor ?: colors.backgroundWithCard,
+            enabled = true,
+        )
+    }
+}
+
+/**
+ * sync16：更新页顶栏的模糊。两层 COUI [TopAppBarGlow]，参数分别是 COUI 示例页面（example/shared/.../ui/AppPage.kt
+ * 332–341：isDark = colors.isDark、baseColor = colors.backgroundWithCard）与夜色展开页（isDark = true、
+ * baseColor = 夜色，深色时 TopAppBarGlow 用它自己的 DarkGradientColor 渐变）；[night] 给出 0..1 的夜色比例，
+ * 两层按它在图层阶段交叉淡变（只在绘制阶段读，不重组）。模糊半径、渐变曲线、随滚动淡入
+ * 和 24dp 延伸带都是 TopAppBarGlow 原样。
+ */
+@Composable
+internal fun updateBarGlow(
+    scrollBehavior: ScrollBehavior,
+    backdrop: LayerBackdrop?,
+    pageBase: Color,
+    pageDark: Boolean,
+    nightBase: Color = Color(0xFF101023),
+    night: () -> Float,
+): (@Composable BoxScope.() -> Unit)? {
+    if (backdrop == null) return null
+    return {
+        TopAppBarGlow(
+            backdrop = backdrop,
+            scrollOffsetPx = { scrollBehavior.state.glowScrollOffsetPx },
+            isDark = pageDark,
+            baseColor = pageBase,
+            modifier = Modifier.graphicsLayer { alpha = 1f - night().coerceIn(0f, 1f) },
+            enabled = true,
+        )
+        TopAppBarGlow(
+            backdrop = backdrop,
+            scrollOffsetPx = { scrollBehavior.state.glowScrollOffsetPx },
+            isDark = true,
+            baseColor = nightBase,
+            modifier = Modifier.graphicsLayer { alpha = night().coerceIn(0f, 1f) },
             enabled = true,
         )
     }

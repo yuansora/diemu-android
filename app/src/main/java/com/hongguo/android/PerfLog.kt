@@ -75,3 +75,8 @@ internal object PerfLog {
 internal fun recomposeProbe(name: String) {
     if (PerfLog.enabled) SideEffect { PerfLog.count(name) }
 }
+
+/** sync16：开关打开时打一条事件日志（更新页返回判定等），关闭时零开销（不拼字符串）。 */
+internal inline fun perfLog(message: () -> String) {
+    if (PerfLog.enabled) android.util.Log.d(PerfLog.Tag, message())
+}

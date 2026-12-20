@@ -71,10 +71,34 @@ internal object UpdateExpansion {
 
     enum class BackAction { CloseMenu, Collapse, Leave }
 
-    /** 返回（返回键与系统返回 / 预测性返回共用）：先关菜单，再收起回卡片（收起途中再按才离开页面），最后离开。 */
-    fun onBack(menuOpen: Boolean, expandedTarget: Boolean): BackAction = when {
+    /**
+     * 返回（返回键与系统返回 / 预测性返回共用）：先关菜单，再收起回卡片（收起途中再按才离开页面），最后离开。
+     *
+     * sync16（录屏 00:05.9 / 00:18 / 00:38 / 00:48 / 00:54：展开页点返回整页直接退回「我的」）：除了“目标是否展开”，
+     * 还看屏幕上实际的展开进度 [expansion]——只要页面在屏幕上仍是（几乎）完整的展开态（≥ [CollapseFirstThreshold]），
+     * 返回一律先收起，绝不越过“收起回卡片”这一步直接离开。这样即使目标值在某一帧先翻成了 false（同一次点击/返回被
+     * 送达两次、或调用方拿到的是上一帧的目标），第二次也只会再请求收起；真正离开只发生在收起已经开始之后的再一次返回。
+     */
+    fun onBack(menuOpen: Boolean, expandedTarget: Boolean, expansion: Float = if (expandedTarget) 1f else 0f): BackAction = when {
         menuOpen -> BackAction.CloseMenu
-        expandedTarget -> BackAction.Collapse
+        expandedTarget || expansion >= CollapseFirstThreshold -> BackAction.Collapse
         else -> BackAction.Leave
     }
+
+    /** 展开进度不低于此值时，返回只收起不离开（见 [onBack]）。 */
+    const val CollapseFirstThreshold: Float = .95f
+
+    /**
+     * sync16（录屏 00:12.5 / 00:43：点卡展开前几帧「关于软件」「软件更新」两个大标题叠成重影）：标题字符串不再在点下的
+     * 那一帧就切，而是在展开进度越过一半时切（收起同理，越过一半切回）。COUI TopAppBar 自己的标题交叉淡变
+     * （TopAppBarTitleCrossfade）照旧，只是发生在顶栏颜色已经过渡到一半、两个标题同色的时候，不再是一深一浅两层字。
+     */
+    fun titleExpanded(expandedTarget: Boolean, expansion: Float): Boolean =
+        if (expandedTarget) expansion >= .5f else expansion > .5f
+
+    /** sync16：顶栏随展开进度从页面配色过渡到夜色配色的进度（0..1，钳位，弹簧过冲不越界）。 */
+    fun barProgress(expansion: Float): Float = expansion.coerceIn(0f, 1f)
+
+    /** sync16：顶栏按钮换用深色材质的分界（离散切换，见 UpdatePage 顶栏注释）。 */
+    fun barButtonsDark(expansion: Float, pageDark: Boolean): Boolean = pageDark || barProgress(expansion) >= .5f
 }

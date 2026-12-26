@@ -169,7 +169,7 @@ class Sync12Test {
         assertEquals(20.dp, SharedContainerMotion.cornerRadius(20.dp, 0f))
         assertEquals(0.dp, SharedContainerMotion.cornerRadius(20.dp, 1f))
         assertEquals(0f, SharedContainerMotion.pageAlpha(0f), 1e-4f)
-        assertEquals(1f, SharedContainerMotion.pageAlpha(.8f), 1e-4f)
+        assertEquals(1f, SharedContainerMotion.pageAlpha(.45f), 1e-4f)
     }
 
     @Test fun sync13_openAndReturnPlayLongerWithTheFullStepSpring() {

@@ -15,11 +15,11 @@ class Sync11Test {
     private val floatConv = TwoWayConverter<Float, AnimationVector1D>({ AnimationVector1D(it) }, { it.value })
 
     @Test fun pageFadesInDuringFirstHalfAndOutDuringSecondHalfOfReturn() {
-        // sync13：改为几何进度 0.2 → 0.8 的 smoothstep 淡入（见 Sync13Test）。
+        // sync17-d：几何进度 0.1 → 0.45 的 smoothstep 淡入（容器有了不透明底，见 Sync17dContainerTest）。
         assertEquals(0f, SharedContainerMotion.pageAlpha(0f), 1e-4f)
-        assertEquals(0f, SharedContainerMotion.pageAlpha(.2f), 1e-4f)
-        assertEquals(.5f, SharedContainerMotion.pageAlpha(.5f), 1e-4f)
-        assertEquals(1f, SharedContainerMotion.pageAlpha(.8f), 1e-4f)
+        assertEquals(0f, SharedContainerMotion.pageAlpha(.1f), 1e-4f)
+        assertEquals(.5f, SharedContainerMotion.pageAlpha(.275f), 1e-4f)
+        assertEquals(1f, SharedContainerMotion.pageAlpha(.45f), 1e-4f)
         assertEquals(1f, SharedContainerMotion.pageAlpha(.9f), 1e-4f)
     }
 

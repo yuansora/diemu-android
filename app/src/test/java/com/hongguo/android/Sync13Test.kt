@@ -62,9 +62,10 @@ class Sync13Test {
     @Test fun pageFadesInDuringGrowthNotInTheFirstFrames() {
         val s = spring(ContainerMotion.DampingRatio, ContainerMotion.Stiffness, ProgressThreshold).vectorize(conv)
         fun alphaAt(ms: Long) = SharedContainerMotion.pageAlpha(s.getValueFromNanos(ms * 1_000_000L, a, b, v).value)
+        // sync17-d：容器有不透明底，页面内容在约 50ms → 130ms 淡入（见 Sync17dContainerTest）。
         assertTrue("前 50ms 详情几乎不出现（${alphaAt(50)}）", alphaAt(50) < .05f)
-        assertTrue("约 150ms 时正在淡入（${alphaAt(150)}）", alphaAt(150) in .2f..0.8f)
-        assertTrue("约 280ms 已淡满（${alphaAt(280)}）", alphaAt(280) > .99f)
+        assertTrue("约 80ms 时正在淡入（${alphaAt(80)}）", alphaAt(80) in .2f..0.8f)
+        assertTrue("约 160ms 已淡满（${alphaAt(160)}）", alphaAt(160) > .99f)
         for (i in 1..100) assertTrue(SharedContainerMotion.pageAlpha(i / 100f) >= SharedContainerMotion.pageAlpha((i - 1) / 100f))
     }
 }

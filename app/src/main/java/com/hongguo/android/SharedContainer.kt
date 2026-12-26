@@ -1,6 +1,8 @@
 package com.hongguo.android
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
@@ -103,6 +105,11 @@ internal object SharedContainerOrigin {
      * 为 0（拿不到）时退回“离屏幕边缘多远”规则，见 [SharedContainerMotion.cornerPx]。
      */
     var screenCornerPx = 0f
+    /**
+     * sync17-d：详情页底色（取色后的 backgroundWithCard，DetailScreen 组合时登记）。容器裁切区先铺这层不透明底，
+     * 页面内容画在上面——sync17-c 容器没有底，整页按 pageAlpha 半透明叠在首页上（真机录屏 0.52–0.61s）。
+     */
+    var containerBase: Color = Color.Unspecified
     /** sync13：容器（窗口）尺寸 px，仅供上面的退回规则用。 */
     var containerW = 0f
     var containerH = 0f
@@ -249,7 +256,13 @@ internal object SharedContainerMotion {
      * 页面在 0.2 → 0.8 淡入（[pageAlpha]），海报层在页面大半显现前就已到位，所以同一张图不会出现在两个位置。
      */
     const val FaceTravelEnd = .6f
-    fun faceTravel(p: Float): Float = smooth(0f, FaceTravelEnd, p)
+    /**
+     * sync17-d：行程从进度 [FaceTravelStart] 才开始。返回时（同一函数倒放）海报层在进度降到 0.1 时已经整张回到卡片海报上，
+     * 之后只在同一组像素上淡出（[faceAlpha] 0.08 → 0）——sync17-c 从 0 起算，进度 0.2 时只回到 26%，
+     * 落地那 0.1–0.2s 卡片上叠着一张偏位海报（真机录屏 0.526–0.64s）。
+     */
+    const val FaceTravelStart = .1f
+    fun faceTravel(p: Float): Float = smooth(FaceTravelStart, FaceTravelEnd, p)
 
     /**
      * 海报层透明度：进度 0 → 0.08 显现（起飞那一刻与卡片海报像素重合，从 0 起可以保住卡片海报上的角标 / 进度条，
@@ -273,8 +286,17 @@ internal object SharedContainerMotion {
         return Rect(box.center.x - w / 2f, box.center.y - h / 2f, box.center.x + w / 2f, box.center.y + h / 2f)
     }
 
-    const val FadeStart = .2f
-    const val FadeEnd = .8f
+    /**
+     * sync17-d：页面内容 0.1 → 0.45 淡入（sync17-c 是 0.2 → 0.8）。容器有了不透明底（[baseAlpha]），内容不再半透明叠在首页上；
+     * 返回时倒放：容器缩到 45% 之前页面完整可见，缩到 10% 时才完全交给卡片——sync17-c 在提交弹簧上 0.8→0.2 只有约 80ms，
+     * 页面在容器还很大时就没了，看起来像硬切。
+     */
+    const val FadeStart = .1f
+    const val FadeEnd = .45f
+    /** sync17-d：容器底色的透明度，进度 0 → 0.1（起飞那一刻还是卡片自己，之后容器是一张不透明的面）。 */
+    const val BaseEnd = .1f
+    fun baseAlpha(p: Float): Float = smooth(0f, BaseEnd, p)
+
     fun pageAlpha(progress: Float): Float {
         val x = ((progress - FadeStart) / (FadeEnd - FadeStart)).coerceIn(0f, 1f)
         return x * x * (3f - 2f * x)
@@ -659,6 +681,9 @@ private fun ContentDrawScope.drawContainer(key: String, p: Float, cache: Contain
     cache.clip.reset()
     cache.clip.addSquircleRect(r, corner, COUIRoundCorner.Normal.Weight, squircleEnabled = squircleOn)
     clipPath(cache.clip) {
+        // sync17-d：不透明底（详情页底色），页面内容画在它上面，首页不再透出来。
+        val base = SharedContainerOrigin.containerBase
+        if (base.isSpecified) drawRect(base, topLeft = r.topLeft, size = r.size, alpha = SharedContainerMotion.baseAlpha(p))
         // 页面：按容器宽度等比缩放、顶边对齐（海报 / 标题在顶部，和卡片海报同一侧），只在画布上变换，不重排。
         withTransform({
             translate(r.left, r.top)

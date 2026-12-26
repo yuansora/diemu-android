@@ -108,6 +108,28 @@ fun panelBlur(style: (isDark: Boolean) -> MaterialBlurStyle): PanelBlur? {
 }
 
 /**
+ * sync17-d：同 [topBarGlow]，但滚动量由调用方给（详情页：海报区在顶栏下面时不起凝光，见 DetailScreen）。
+ * 凝光本身（模糊半径、渐变、30dp 淡入）是 COUI [TopAppBarGlow] 原样。
+ */
+@Composable
+internal fun topBarGlowFor(
+    scrollOffsetPx: () -> Float,
+    backdrop: LayerBackdrop? = LocalPageBackdrop.current,
+): (@Composable BoxScope.() -> Unit)? {
+    if (backdrop == null) return null
+    val colors = COUITheme.colorScheme
+    return {
+        TopAppBarGlow(
+            backdrop = backdrop,
+            scrollOffsetPx = scrollOffsetPx,
+            isDark = colors.isDark,
+            baseColor = colors.backgroundWithCard,
+            enabled = true,
+        )
+    }
+}
+
+/**
  * The top bar's condensed-light glow, wired parameter-for-parameter after the COUI
  * example app (suqi8/coui, example/shared/src/commonMain/kotlin/ui/AppPage.kt,
  * AppPageTopBar): the offset is the scroll behavior's own [glowScrollOffsetPx]

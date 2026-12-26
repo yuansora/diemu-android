@@ -14,7 +14,7 @@ import com.hongguo.android.ui.rememberAppHaptics
 import com.hongguo.android.ui.coui.CouiBackButton
 import com.hongguo.android.ui.coui.CouiScreenHost
 import com.hongguo.android.ui.coui.topBarColor
-import com.hongguo.android.ui.coui.topBarGlow
+import com.hongguo.android.ui.coui.topBarGlowFor
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -60,12 +60,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
@@ -243,6 +247,8 @@ private fun DetailHeroFade(slotHeight: Dp, revealHeight: Dp, modifier: Modifier 
         posterPalette?.let { Color(PosterColorMath.clampPageTone(it.bottomMedian, pageDark)) }
     }
     val page = COUITheme.colorScheme.backgroundWithCard
+    // sync17-d：一镜到底容器的不透明底就用这一色（见 SharedContainerOrigin.containerBase）。
+    SideEffect { SharedContainerOrigin.containerBase = page }
     Box(modifier.fillMaxWidth().height(slotHeight)) {
         Box(
             Modifier.fillMaxSize().background(
@@ -258,12 +264,15 @@ private fun DetailHeroFade(slotHeight: Dp, revealHeight: Dp, modifier: Modifier 
                 ),
             ),
         )
+        // sync17-d：垫底色改在绘制阶段画在槽位下方。sync17-b 写成子 Box `.height(revealHeight).offset(y = slotHeight)`，
+        // 但父 Box 高度是 slotHeight，子项测量被约束夹到 slotHeight——只垫了一截，固定图层多画的模糊海报从下面
+        // 透出来（录屏里相关作品占位、选集格子背后的模糊人像，就是这一截）。drawBehind 不受测量约束。
         Box(
             Modifier
-                .fillMaxWidth()
-                .height(revealHeight)
-                .offset(y = slotHeight)
-                .background(page),
+                .matchParentSize()
+                .drawBehind {
+                    drawRect(page, topLeft = Offset(0f, size.height), size = Size(size.width, revealHeight.toPx()))
+                },
         )
     }
 }
@@ -564,7 +573,7 @@ private fun CinemaDetailContent(
                             label = "detail summary",
                             modifier = Modifier.animateItem(
                                 fadeInSpec = AppMotion.fadeSpec(),
-                                placementSpec = AppMotion.springSpec(),
+                                placementSpec = detailGlideSpec(),
                                 fadeOutSpec = AppMotion.fadeSpec(),
                             ).padding(horizontal = 16.dp),
                         ) { text ->
@@ -582,7 +591,7 @@ private fun CinemaDetailContent(
                             label = "detail related",
                             modifier = Modifier.animateItem(
                                 fadeInSpec = AppMotion.fadeSpec(),
-                                placementSpec = AppMotion.springSpec(),
+                                placementSpec = detailGlideSpec(),
                                 fadeOutSpec = AppMotion.fadeSpec(),
                             ),
                         ) { ready ->
@@ -609,7 +618,7 @@ private fun CinemaDetailContent(
                             Box(
                                 Modifier.animateItem(
                                     fadeInSpec = AppMotion.fadeSpec(),
-                                    placementSpec = AppMotion.springSpec(),
+                                    placementSpec = detailGlideSpec(),
                                     fadeOutSpec = AppMotion.fadeSpec(),
                                 ).padding(horizontal = 16.dp),
                             ) {
@@ -645,6 +654,11 @@ private fun CinemaDetailContent(
     // blurs inside the page) and the portrait top bar is a real COUI bar — transparent
     // over the hero, with the progressive TopAppBarGlow taking over as the list scrolls.
     // The wide layout keeps its floating back button and gets no top bar.
+    val heroUnderBarPx = with(LocalDensity.current) { (backdropHeight - posterTop).toPx() }
+    val detailGlowOffsetPx: () -> Float = {
+        if (infoList.firstVisibleItemIndex > 0) Float.MAX_VALUE
+        else (infoList.firstVisibleItemScrollOffset - heroUnderBarPx).coerceAtLeast(0f)
+    }
     CouiScreenHost(
         modifier = Modifier.fillMaxSize(),
         topBar = {
@@ -652,7 +666,12 @@ private fun CinemaDetailContent(
                 SmallTopAppBar(
                     title = "",
                     color = topBarColor(),
-                    glow = topBarGlow(scrollBehavior),
+                    // sync17-d「下拉 / 上滑时顶部重影」：COUI 凝光（TopAppBarGlow）在顶栏区域画一份页面背景层的
+                    // 模糊副本盖在实时内容上。详情页顶栏下面就是标题 / 海报 / 统计卡，滚动时这份副本与实时内容
+                    // 错开（真机录屏里错开约一帧滚动量），就成了「标题、封面、统计卡两份」。详情页的顶栏本来设计为
+                    // 透明压在海报区上（CapyPlayer 同款），所以凝光只在海报区整段滑过顶栏之后才按 COUI 的 30dp 淡入；
+                    // 之前顶栏下只有实时内容一份。凝光本身原样。
+                    glow = topBarGlowFor({ detailGlowOffsetPx() }),
                     navigationIcon = {
                         CouiBackButton(
                             onClick = model::closeDetail,
@@ -928,7 +947,7 @@ private fun LazyListScope.detailEpisodes(
             // same pixels, the exact double-exposure this round removes.
             modifier = Modifier.animateItem(
                 fadeInSpec = null,
-                placementSpec = AppMotion.springSpec(),
+                placementSpec = detailGlideSpec(),
                 fadeOutSpec = null,
             ).fillMaxWidth().padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1003,7 +1022,7 @@ private fun LazyListScope.detailEpisodes(
         Row(
             modifier = Modifier.animateItem(
                 fadeInSpec = null,
-                placementSpec = AppMotion.springSpec(),
+                placementSpec = detailGlideSpec(),
                 fadeOutSpec = null,
             ).fillMaxWidth().padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1232,3 +1251,12 @@ private fun DetailSummarySkeleton(modifier: Modifier = Modifier) {
         }
     }
 }
+
+
+/**
+ * sync17-d：详情页各段（简介 / 相关作品 / 演员 / 选集）位置变化的滑动。原来用更新卡的 couiSpring(0.3, 0)，约 100ms 走完，
+ * 录屏里相关作品为空、占位收起时选集「突然上移」。改用 COUI 整页一步切换的弹簧（coui-nav NavSettleSpec.Spring 默认值，
+ * 与一镜到底同一个 [ContainerMotion]，约 480ms 走完 98%），收起是一段平滑的高度过渡。
+ */
+private fun <T> detailGlideSpec(): androidx.compose.animation.core.FiniteAnimationSpec<T> =
+    androidx.compose.animation.core.spring(dampingRatio = ContainerMotion.DampingRatio, stiffness = ContainerMotion.Stiffness)

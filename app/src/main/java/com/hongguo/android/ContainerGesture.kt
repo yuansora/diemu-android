@@ -57,11 +57,17 @@ internal object ContainerGesture {
     /** 转场落定：清掉锚点，进度就是落定的那一端。 */
     fun settle(value: Float) {
         anchored = false
+        gestureSeen = false
+        heldG = 0f
+        scaleState.floatValue = 1f
         lastVisual = value
     }
 
     fun reset() {
         anchored = false
+        gestureSeen = false
+        heldG = 0f
+        scaleState.floatValue = 1f
         lastVisual = 1f
     }
 
@@ -74,6 +80,24 @@ internal object ContainerGesture {
         val total = rootTotalNanos()
         if (total <= 0L) return null
         val f = (playTimeNanos.toDouble() / total).toFloat().coerceIn(0f, 1f)
+        lastF = f
+        if (!opening && !anchored) {
+            // sync17-d4（照 CapyPlayer 参照）：标准返回手势进行中容器保持整页（进度 1），只做预测性返回缩小
+            // （[backScale]，跟手）；不朝卡片走。松手那一刻在当前 fraction 落锚，之后随 NavDisplay 的提交弹簧
+            // （fraction → 1）从当前缩放值收向卡片；取消（fraction → 0）时进度留在 1、缩放随 fraction 回到 1。
+            if (inProgress()) {
+                gestureSeen = true
+                heldG = gestureProgress().coerceIn(0f, 1f)
+                releaseF = f
+                scaleState.floatValue = 1f - BackScaleDepth * heldG
+                return 1f
+            }
+            if (!gestureSeen) return null
+            anchored = true
+            interrupt = false
+            f0 = releaseF
+            v0 = 1f
+        }
         if (!anchored) {
             if (!inProgress()) return null
             anchored = true
@@ -81,8 +105,28 @@ internal object ContainerGesture {
             f0 = f
             v0 = lastVisual
         }
+        if (gestureSeen && !interrupt) {
+            // 取消：fraction 回 0，缩放随之回到 1；提交：保持松手时的缩放。
+            scaleState.floatValue = if (f < f0 && f0 > 0f) 1f - BackScaleDepth * heldG * (f / f0) else 1f - BackScaleDepth * heldG
+        }
         return visual(f)
     }
+
+    /** sync17-d4：返回手势的进度（0..1，分发器 InProgress 事件的 progress）。 */
+    var gestureProgress: () -> Float = { 0f }
+    private var gestureSeen = false
+    private var heldG = 0f
+    private var releaseF = 0f
+    private var lastF = 0f
+
+    /**
+     * sync17-d4：预测性返回缩放系数（标准做法：跟手 1 → 0.9，圆角、居中）。手势中跟手；松手提交后保持松手时的值
+     * （容器从这个缩小的整页继续收向卡片）；取消时随 fraction 回到 1。
+     */
+    private val scaleState = androidx.compose.runtime.mutableFloatStateOf(1f)
+    fun backScale(): Float = scaleState.floatValue
+
+    const val BackScaleDepth = .1f
 
     /** 纯函数（单测用）：锚点 (f₀, v₀) 下 fraction f 对应的可见进度。 */
     fun visual(f: Float): Float {

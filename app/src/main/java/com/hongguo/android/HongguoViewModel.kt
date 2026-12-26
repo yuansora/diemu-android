@@ -277,6 +277,17 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     private val recommendationHistory = RecommendationHistory(application.filesDir.resolve("recommendations"))
     private val loadedRecommendationOwners = mutableSetOf<String>()
     private var relatedJob: Job? = null
+    /**
+     * sync17-d6：最近打开过的详情 / 相关作品（本进程内存，最多 [RecentDetailLimit] 部）。返回后马上再点同一部剧时
+     * 首帧就有正文，不再闪骨架（真机录屏 sync17-d4 0:06.5）；相关作品首帧就在，也不会在选集上面插入。
+     */
+    private val recentDetails = object : LinkedHashMap<String, DramaDetail>(16, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, DramaDetail>?) = size > RecentDetailLimit
+    }
+    private val recentRelated = object : LinkedHashMap<String, List<RelatedWork>>(16, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<RelatedWork>>?) = size > RecentDetailLimit
+    }
+    private fun recentDetailKey(owner: String?, id: String) = "${owner.orEmpty()}|$id"
     private var categoryJob: Job? = null
     private var filtersJob: Job? = null
     private var pendingLibrary: LibraryEntry? = null
@@ -1496,6 +1507,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
                     if (version == detailVersion) mutableState.update { it.copy(relatedLoading = false) }
                     return@launch
                 }
+            synchronized(recentRelated) { recentRelated[seriesId] = works }
             if (version == detailVersion) mutableState.update { it.copy(related = works, relatedLoading = false) }
             // The related plan carries no release date; look up the few upcoming works one by one.
             for (work in works.filter { it.upcoming }.take(3)) {
@@ -1530,8 +1542,11 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
             immersivePlayback.begin(card.id, historyOwner, immersiveMedia)
         }
         val version = ++detailVersion
+        val recentKey = recentDetailKey(historyOwner, card.id)
+        val recent = synchronized(recentDetails) { recentDetails[recentKey] }
+        val recentWorks = synchronized(recentRelated) { recentRelated[card.id] }.orEmpty()
         mutableState.update {
-            it.copy(selectedCard = card, detail = null, loadingDetail = true, detailError = null, related = emptyList(), relatedLoading = false, reviewFirstPage = null,
+            it.copy(selectedCard = card, detail = recent, loadingDetail = recent == null, detailError = null, related = if (recent != null) recentWorks else emptyList(), relatedLoading = false, reviewFirstPage = null,
                 offlinePlayback = false,
                 video = null, queuedNextVideo = null, preparing = false, preparationStage = "", playbackError = null,
                 episodePosition = -1, playbackStatus = "", firstFrameRendered = false, resumePositionMs = 0,
@@ -1541,7 +1556,8 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         loadRelatedWorks(card.id, version)
         detailJob = viewModelScope.launch {
             try {
-                val detail = recommendationPreloads.cachedDetail(card.id, historyOwner) ?: repository.details(card)
+                val detail = recent ?: recommendationPreloads.cachedDetail(card.id, historyOwner) ?: repository.details(card)
+                synchronized(recentDetails) { recentDetails[recentKey] = detail }
                 if (version != detailVersion || !currentCoroutineContext().isActive || accounts.state.value.profile?.id != historyOwner) return@launch
                 val watched = resume ?: visibleHistoryFor(card.id, historyOwner)
                 val checkpoint = watched?.let { historyResume(detail.episodes, it) }
@@ -2326,3 +2342,6 @@ private fun saveSearchHistory(prefs: android.content.SharedPreferences, history:
         remove("last_query")
     }
 }
+
+/** sync17-d6：内存里保留的最近详情数。 */
+private const val RecentDetailLimit = 8

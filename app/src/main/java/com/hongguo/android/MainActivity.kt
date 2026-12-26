@@ -20,6 +20,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.derivedStateOf
@@ -246,6 +247,20 @@ class MainActivity : ComponentActivity() {
                 }
                 }
                 val pageStackDeep = showDetailPage || model.subPageChain(state.tab).isNotEmpty()
+                // sync17-d3：首页（根页面、没有可返回的页）返回不直接退出：第一次提示「再滑一次退出」，2 秒内再返回才退到后台
+                // （moveTaskToBack 保留状态，不 finish）。先注册、优先级最低：有可返回页时其余处理器照旧接管。
+                var lastRootBack by remember { mutableLongStateOf(0L) }
+                BackHandler(enabled = showMain && !updateCoversPage && !state.playerOpen && !pageStackDeep &&
+                    state.selectedCard == null && state.tab == AppTab.HOME) {
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (now - lastRootBack <= 2000L) {
+                        lastRootBack = 0L
+                        moveTaskToBack(true)
+                    } else {
+                        lastRootBack = now
+                        android.widget.Toast.makeText(this@MainActivity, "再滑一次退出", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
                 BackHandler(enabled = showMain && !updateCoversPage && (state.playerOpen ||
                     (!pageStackDeep && (state.selectedCard != null || state.tab != AppTab.HOME)))) {
                     handleAppBack()
@@ -586,7 +601,12 @@ class MainActivity : ComponentActivity() {
                                     NavDisplay(
                                         entries = navEntries,
                                         onBack = navBack,
-                                        transitionEffects = NavDisplayTransitionEffects(),
+                                        // sync17-d2：一镜到底返回途中不拦截整页触摸（命中区收成可见容器），其余转场保持 COUI 默认。
+                                        transitionEffects = NavDisplayTransitionEffects(
+                                            blockInputDuringTransition = !SharedContainerOrigin.exitPassThrough,
+                                            // sync17-d4（CapyPlayer 参照）：一镜到底时首页不变暗；其余转场保持 COUI 默认 0.5。
+                                            dimAmount = if (SharedContainerOrigin.armedKey != null) 0f else 0.5f,
+                                        ),
                                     )
                                     }
                                 }

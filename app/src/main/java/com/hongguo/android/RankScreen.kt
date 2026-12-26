@@ -148,7 +148,7 @@ private fun RankList(state: HongguoUiState, model: HongguoViewModel, listState: 
         } else {
             items(state.rankEntries, key = { it.series.id }) { entry ->
                 Card(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp) {
-                    RankRow(entry) { model.openDrama(entry.toCard()) }
+                    RankRow(entry) { model.openDramaShared(entry.toCard()) }
                 }
             }
         }
@@ -208,12 +208,12 @@ internal fun RankEntry.toCard() = DramaCard(series.id, series.title, series.cove
 
 @Composable
 private fun RankRow(entry: RankEntry, onOpen: () -> Unit) {
-    Row(Modifier.fillMaxWidth().couiClickable(role = Role.Button, onClick = onOpen).testTag("rank_${entry.series.id}").padding(12.dp),
+    Row(Modifier.fillMaxWidth().sharedContainerSource(dramaSharedKey(entry.series.id), cornerRadius = 16.dp).couiClickable(role = Role.Button, onClick = onOpen).testTag("rank_${entry.series.id}").padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(if (entry.rank > 0) entry.rank.toString() else "–", Modifier.widthIn(min = 30.dp),
             color = if (entry.rank in 1..3) COUITheme.colorScheme.primaryText else COUITheme.colorScheme.labelSecondary,
             style = COUITheme.textStyles.headlineXS, fontWeight = FontWeight.Bold, maxLines = 1)
-        Cover(entry.series.cover, Modifier.width(64.dp).height(92.dp))
+        Cover(entry.series.cover, Modifier.sharedPosterSource(dramaSharedKey(entry.series.id)).width(64.dp).height(92.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(entry.series.title, color = COUITheme.colorScheme.labelPrimary,
                 style = COUITheme.textStyles.bodyL, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)

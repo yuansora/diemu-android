@@ -964,7 +964,7 @@ internal fun ImmersiveTheater(state: HongguoUiState, model: HongguoViewModel) {
                         item { EmptyPrompt("没有找到相关剧集", "试试缩短关键词，或换个剧名再搜索。") }
                     } else {
                         itemsIndexed(matches, key = { _, card -> card.id }) { index, card ->
-                            DramaResult(card, index, tag = "theater_search_$index") { model.openDrama(card) }
+                            DramaResult(card, index, tag = "theater_search_$index") { model.openDramaShared(card) }
                         }
                     }
                 }

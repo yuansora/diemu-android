@@ -84,7 +84,7 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, trendi
     val submit = { keyboard?.hide(); focus.clearFocus(); model.search() }
     val close = { keyboard?.hide(); focus.clearFocus(); model.closeSearch() }
     // COUI 第二十四轮：系统返回改由页面栈 NavDisplay 统一处理（预测性返回跟手），页内不再另挂 BackHandler。
-    val open: (DramaCard) -> Unit = { keyboard?.hide(); focus.clearFocus(); model.openDrama(it) }
+    val open: (DramaCard) -> Unit = { keyboard?.hide(); focus.clearFocus(); model.openDramaShared(it) }
     val list = rememberLazyListState()
     val pickKeyword: (String) -> Unit = { keyboard?.hide(); focus.clearFocus(); model.pickSuggestion(it) }
     // 上游 b9bd7f9：联想词插入列表顶部会让 LazyColumn 保持原锚点、内容看起来下移；出现时回到顶部。
@@ -239,9 +239,9 @@ private fun LazyListScope.searchResultItems(
 /** 一条搜索结果：分组卡片（Card 默认 cardBackground），海报 + 标题 + 集数 + 简介。 */
 @Composable
 internal fun DramaResult(card: DramaCard, index: Int, tag: String = "result_$index", onClick: () -> Unit) {
-    Card(onClick = onClick, modifier = Modifier.fillMaxWidth().testTag(tag), cornerRadius = 16.dp) {
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth().sharedContainerSource(dramaSharedKey(card.id), cornerRadius = 16.dp).testTag(tag), cornerRadius = 16.dp) {
         Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Cover(card.cover, Modifier.width(76.dp).height(108.dp))
+            Cover(card.cover, Modifier.sharedPosterSource(dramaSharedKey(card.id)).width(76.dp).height(108.dp))
             Column(Modifier.weight(1f).heightIn(min = 108.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(card.title, color = COUITheme.colorScheme.labelPrimary,
                     style = COUITheme.textStyles.headlineXS, fontWeight = FontWeight.Bold,

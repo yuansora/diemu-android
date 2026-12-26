@@ -14,7 +14,6 @@ import com.hongguo.android.ui.rememberAppHaptics
 import com.hongguo.android.ui.coui.CouiBackButton
 import com.hongguo.android.ui.coui.CouiScreenHost
 import com.hongguo.android.ui.coui.topBarColor
-import com.hongguo.android.ui.coui.topBarGlowFor
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -74,6 +73,10 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.TransformOrigin
@@ -173,7 +176,9 @@ private fun DetailPinnedBackdrop(
     Box(
         modifier
             .fillMaxWidth()
-            .height(slotHeight + revealHeight)
+            // sync17-d5：只画 hero 槽位这么高（不再多画 revealHeight 那截）——多画的那截在 hero 下方只靠 hero item
+            // 的 drawBehind 垫底色盖住，一旦没盖住（录屏里上滑时选集背后的模糊海报带 + 硬横线）就露出来。
+            .height(slotHeight)
             .graphicsLayer {
                 // 只随列表正常滚动上移；首项滚出后整层不画（不会从透明区透出来）。
                 val y = scrollPx()
@@ -181,6 +186,15 @@ private fun DetailPinnedBackdrop(
                 translationY = -(y ?: 0f)
             }
             .clip(RoundedCornerShape(0.dp))
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                // sync17-d5：底部在 hero 内部就完全融进页面底色（55% → 100% 槽位高度淡尽），槽位以下什么都不画。
+                drawRect(
+                    Brush.verticalGradient(0f to Color.Black, 1f to Color.Transparent, startY = size.height * .55f, endY = size.height),
+                    blendMode = BlendMode.DstIn,
+                )
+            }
             .testTag("detail_pinned_backdrop"),
     ) {
         val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -582,21 +596,24 @@ private fun CinemaDetailContent(
                         }
                     }
                 }
-                // 相关作品另走一个请求：还在取时保留同高占位；取到为空才收起这一格。
-                if (firstLoad || (detail != null && (state.related.isNotEmpty() || state.relatedLoading))) {
+                // sync17-d2：相关作品另走一个请求，确认有内容之前不占位（用户真机：三块灰占位像大灰块，空时收起整段上移）。
+                // 有内容时这一格按 COUI 整页弹簧淡入、下面各段平滑让位（detailGlideSpec），不再先占位再收起。
+                if (detail != null && state.related.isNotEmpty()) {
                     item(key = "related") {
-                        Crossfade(
-                            targetState = state.related.isNotEmpty(),
-                            animationSpec = AppMotion.fadeSpec(),
-                            label = "detail related",
-                            modifier = Modifier.animateItem(
-                                fadeInSpec = AppMotion.fadeSpec(),
+                        Box(
+                            Modifier.animateItem(
+                                // sync17-d6：先让下面的选集滑开、再淡入。以前淡入与让位同时开始，新格子在原位一出现就半透明地
+                                // 画在还没挪开的选集上（真机录屏 sync17-d4 0:04.9、0:07 的重影）。延迟≈主弹簧（response 0.3s）大半程。
+                                fadeInSpec = androidx.compose.animation.core.tween(
+                                    durationMillis = AppMotion.FadeMillis,
+                                    delayMillis = RelatedFadeDelayMillis,
+                                    easing = AppMotion.FadeEasing,
+                                ),
                                 placementSpec = detailGlideSpec(),
                                 fadeOutSpec = AppMotion.fadeSpec(),
                             ),
-                        ) { ready ->
-                            if (ready) RelatedWorksSection(state, model, accountModel, horizontalPadding = 16)
-                            else RelatedWorksSkeleton(horizontalPadding = 16)
+                        ) {
+                            RelatedWorksSection(state, model, accountModel, horizontalPadding = 16)
                         }
                     }
                 }
@@ -654,10 +671,8 @@ private fun CinemaDetailContent(
     // blurs inside the page) and the portrait top bar is a real COUI bar — transparent
     // over the hero, with the progressive TopAppBarGlow taking over as the list scrolls.
     // The wide layout keeps its floating back button and gets no top bar.
-    val heroUnderBarPx = with(LocalDensity.current) { (backdropHeight - posterTop).toPx() }
-    val detailGlowOffsetPx: () -> Float = {
-        if (infoList.firstVisibleItemIndex > 0) Float.MAX_VALUE
-        else (infoList.firstVisibleItemScrollOffset - heroUnderBarPx).coerceAtLeast(0f)
+    val detailScrollPx: () -> Float = {
+        if (infoList.firstVisibleItemIndex > 0) Float.MAX_VALUE else infoList.firstVisibleItemScrollOffset.toFloat()
     }
     CouiScreenHost(
         modifier = Modifier.fillMaxSize(),
@@ -666,12 +681,11 @@ private fun CinemaDetailContent(
                 SmallTopAppBar(
                     title = "",
                     color = topBarColor(),
-                    // sync17-d「下拉 / 上滑时顶部重影」：COUI 凝光（TopAppBarGlow）在顶栏区域画一份页面背景层的
-                    // 模糊副本盖在实时内容上。详情页顶栏下面就是标题 / 海报 / 统计卡，滚动时这份副本与实时内容
-                    // 错开（真机录屏里错开约一帧滚动量），就成了「标题、封面、统计卡两份」。详情页的顶栏本来设计为
-                    // 透明压在海报区上（CapyPlayer 同款），所以凝光只在海报区整段滑过顶栏之后才按 COUI 的 30dp 淡入；
-                    // 之前顶栏下只有实时内容一份。凝光本身原样。
-                    glow = topBarGlowFor({ detailGlowOffsetPx() }),
+                    // sync17-d2「顶部重影」：COUI 凝光（TopAppBarGlow）在顶栏区域画一份页面背景层的模糊副本，它的采样与
+                    // 实时内容（含 COUI 回弹位移）不同步，于是顶栏下出现第二份模糊的标题 / 封面。详情页顶栏不再采样任何
+                    // 背景层，只保留 TopAppBarGlow 的渐变底（同一组 COUI 色标：顶 1 → 60% 处 0.7 → 底 0，同样按滚动 30dp 淡入），
+                    // 内容滑进状态栏时被页面底色渐隐盖住，画面里始终只有实时内容一份。
+                    glow = detailTopFade({ detailScrollPx() }),
                     navigationIcon = {
                         CouiBackButton(
                             onClick = model::closeDetail,
@@ -1260,3 +1274,25 @@ private fun DetailSummarySkeleton(modifier: Modifier = Modifier) {
  */
 private fun <T> detailGlideSpec(): androidx.compose.animation.core.FiniteAnimationSpec<T> =
     androidx.compose.animation.core.spring(dampingRatio = ContainerMotion.DampingRatio, stiffness = ContainerMotion.Stiffness)
+
+
+/**
+ * sync17-d2：详情页顶栏的渐隐底——COUI TopAppBarGlow 的渐变底原样（浅色色标 1 / 0.7 / 0，位置 0 / 0.6 / 1，自上而下；
+ * 透明度 min(1, 滚动 / 30dp)，COUI AppBarBlurOverlayBehavior），去掉对页面背景层的模糊采样（重影的来源）。
+ */
+@Composable
+private fun detailTopFade(scrollPx: () -> Float): @Composable BoxScope.() -> Unit {
+    val base = COUITheme.colorScheme.backgroundWithCard
+    val thresholdPx = with(LocalDensity.current) { 30.dp.toPx() }
+    return {
+        Box(
+            Modifier
+                .matchParentSize()
+                .graphicsLayer { alpha = (scrollPx() / thresholdPx).coerceIn(0f, 1f) }
+                .background(Brush.verticalGradient(0f to base, .6f to base.copy(alpha = .7f), 1f to base.copy(alpha = 0f))),
+        )
+    }
+}
+
+/** sync17-d6：相关作品淡入前等下面各段让位的时长。 */
+private const val RelatedFadeDelayMillis = 260

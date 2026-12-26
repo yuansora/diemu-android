@@ -170,7 +170,7 @@ internal fun CardsHome(state: HongguoUiState, model: HongguoViewModel) {
                         item { EmptyPrompt("没有找到相关剧集", "试试缩短关键词，或换个剧名再搜索。") }
                     } else {
                         itemsIndexed(matches, key = { _, card -> card.id }) { index, card ->
-                            DramaResult(card, index, tag = "cards_search_$index") { model.openDrama(card) }
+                            DramaResult(card, index, tag = "cards_search_$index") { model.openDramaShared(card) }
                         }
                     }
                 }
@@ -281,15 +281,16 @@ private fun CardsHomeRanking(state: HongguoUiState, ranked: List<DramaCard>, mod
                                         color = if (index < 3) colors.primary else colors.labelTertiary,
                                         style = styles.bodyM.copy(fontWeight = FontWeight.Black),
                                         modifier = Modifier.width(20.dp))
-                                    Cover(card.cover, Modifier.width(40.dp).height(52.dp))
+                                    Cover(card.cover, Modifier.sharedPosterSource(dramaSharedKey(card.id)).width(40.dp).height(52.dp))
                                 }
                             },
                             endActions = {
                                 if (card.episodeCount > 0) Text("${card.episodeCount} 集",
                                     color = colors.labelSecondary, style = styles.bodyXS)
                             },
-                            onClick = { model.openDrama(card) },
-                            modifier = Modifier.testTag("cards_rank_$index"),
+                            // sync17-d6：排行行也走一镜到底（以前 openDrama：详情海报是占位、返回是横向滑出）。
+                            onClick = { model.openDramaShared(card) },
+                            modifier = Modifier.sharedContainerSource(dramaSharedKey(card.id), cornerRadius = 0.dp, squircle = false).testTag("cards_rank_$index"),
                         )
                     }
                 }
@@ -400,7 +401,7 @@ internal fun CardsDiscover(state: HongguoUiState, model: HongguoViewModel) {
                         item { EmptyPrompt("没有找到相关剧集", "试试缩短关键词，或换个剧名再搜索。") }
                     } else {
                         itemsIndexed(matches, key = { _, card -> card.id }) { index, card ->
-                            DramaResult(card, index, tag = "cards_discover_search_$index") { model.openDrama(card) }
+                            DramaResult(card, index, tag = "cards_discover_search_$index") { model.openDramaShared(card) }
                         }
                     }
                 }

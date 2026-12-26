@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 系统 SplashScreen 只铺底色、图标透明：开屏动画从空底开始拼出图标，
+         若系统先画一个静态图标，交接时图标会先消失再重新拼出来，反而闪一下。 -->
+    <style name="Theme.Diemu.Launch" parent="Theme.Hongguo">
+        <item name="android:windowBackground">@color/diemu_splash_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">@bool/diemu_splash_light_bars</item>
+        <item name="android:windowLightNavigationBar">@bool/diemu_splash_light_bars</item>
+        <item name="android:windowSplashScreenBackground">@color/diemu_splash_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/diemu_splash_blank</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@color/diemu_splash_background</item>
+    </style>
+</resources>

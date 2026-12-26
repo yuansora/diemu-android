@@ -44,11 +44,9 @@ import com.hongguo.android.ui.coui.panelBlur
 import io.github.suqi8.coui.kmp.basic.FullPageStatement
 import io.github.suqi8.coui.kmp.basic.FullPageStatementDefaults
 import io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults
-import io.github.suqi8.coui.kmp.layout.BottomSheetDefaults
 import io.github.suqi8.coui.kmp.layout.DialogDefaults
 import io.github.suqi8.coui.kmp.layout.GuideDialogPage
 import io.github.suqi8.coui.kmp.overlay.OverlayGuideDialog
-import io.github.suqi8.coui.kmp.overlay.OverlayUserStatementDialog
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -56,28 +54,26 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /*
- * sync8 E：首次启动的用户声明（OverlayUserStatementDialog）与新手引导（OverlayGuideDialog），
- * 照 COUI 2.3.0 示例 example/shared/.../demo/dialogs/StatementDialogDemo.kt、GuideDialogDemo.kt、
- * StatementCommon.kt 的写法接线。只在首次（或声明/引导修订号升高后的首次）启动弹一次。
+ * sync8 E：首次启动的新手引导（OverlayGuideDialog），照 COUI 2.3.0 示例 GuideDialogDemo.kt 接线，
+ * 只在首次（或引导修订号升高后的首次）启动弹一次。rebrand1 起不再有首启声明弹窗；声明全文在
+ * 「关于软件 → 使用帮助 → 用户声明」里用 FullPageStatement 整页查看（StatementCommon.kt 的链接写法）。
  */
-
-/** 声明修订号：文案实质变更时 +1，已同意旧版的用户会在升级后的首次启动再看一次。 */
-internal const val STATEMENT_REVISION = 1
 
 /** 引导修订号：引导内容换代时 +1。 */
 internal const val GUIDE_REVISION = 1
 
-internal enum class OnboardingStep { STATEMENT, GUIDE, DONE }
+/**
+ * rebrand1（用户 2026-12-27 拍板）：删掉首启用户声明弹窗，首启只剩新手引导。
+ * 声明正文改放「关于软件 → 使用帮助 → 用户声明」（FullStatementPage）。
+ * 老的 statement_revision_accepted 键不迁移也不再读。
+ */
+internal enum class OnboardingStep { GUIDE, DONE }
 
 /** 纯逻辑：根据已持久化的修订号决定启动时该弹什么。 */
-internal fun onboardingStep(acceptedStatement: Int, seenGuide: Int): OnboardingStep = when {
-    acceptedStatement < STATEMENT_REVISION -> OnboardingStep.STATEMENT
-    seenGuide < GUIDE_REVISION -> OnboardingStep.GUIDE
-    else -> OnboardingStep.DONE
-}
+internal fun onboardingStep(seenGuide: Int): OnboardingStep =
+    if (seenGuide < GUIDE_REVISION) OnboardingStep.GUIDE else OnboardingStep.DONE
 
 internal interface OnboardingStore {
-    var acceptedStatement: Int
     var seenGuide: Int
 }
 
@@ -86,34 +82,24 @@ internal interface OnboardingStore {
  * 不为声明/引导多一次磁盘读取，冷启动不受影响。
  */
 internal class OnboardingPreferences(private val preferences: SharedPreferences) : OnboardingStore {
-    override var acceptedStatement: Int
-        get() = preferences.getInt(STATEMENT_KEY, 0)
-        set(value) { preferences.edit().putInt(STATEMENT_KEY, value).putInt(STATEMENT_APP_KEY, BuildConfig.VERSION_CODE).apply() }
     override var seenGuide: Int
         get() = preferences.getInt(GUIDE_KEY, 0)
         set(value) { preferences.edit().putInt(GUIDE_KEY, value).apply() }
 
     companion object {
-        const val STATEMENT_KEY = "statement_revision_accepted"
-        const val STATEMENT_APP_KEY = "statement_accepted_version_code"
         const val GUIDE_KEY = "guide_revision_seen"
     }
 }
 
-/** 启动流程状态机：声明 → 引导 → 完成。 */
+/** 启动流程状态机：引导 → 完成。 */
 internal class OnboardingFlow(private val store: OnboardingStore) {
-    var step by mutableStateOf(onboardingStep(store.acceptedStatement, store.seenGuide))
+    var step by mutableStateOf(onboardingStep(store.seenGuide))
         private set
-
-    fun agree() {
-        store.acceptedStatement = STATEMENT_REVISION
-        step = onboardingStep(store.acceptedStatement, store.seenGuide)
-    }
 
     /** 看完或跳过都记为已看，不再弹。 */
     fun guideDone() {
         store.seenGuide = GUIDE_REVISION
-        step = onboardingStep(store.acceptedStatement, store.seenGuide)
+        step = onboardingStep(store.seenGuide)
     }
 
     val active: Boolean get() = step != OnboardingStep.DONE
@@ -122,19 +108,15 @@ internal class OnboardingFlow(private val store: OnboardingStore) {
 internal const val OPEN_SOURCE_URL = "https://github.com/NHXXHNWAN/hongguo-android-COUI"
 
 internal object StatementCopy {
-    const val WELCOME = "欢迎使用"
-    const val APP_NAME = "红果独立版"
-    const val APP_MESSAGE = "第三方开源短剧客户端"
-    const val BODY =
-        "红果独立版是第三方开源客户端（GPL-3.0，fork 自 OOIUa/hongguo-android），" +
+    val APP_NAME: String = BuildConfig.APP_DISPLAY_NAME
+    val BODY: String =
+        "${BuildConfig.APP_DISPLAY_NAME}是第三方开源客户端（GPL-3.0，基于 OOIUa/hongguo-android 修改），" +
             "非官方应用，与红果短剧平台及其运营方无关。" +
             "剧集、封面、评论等内容均来自平台公开接口，版权归原平台及权利人所有。" +
             "观看记录、收藏、下载等数据只保存在本机，开发者不收集任何数据；" +
             "只有你主动登录红果账号时，收藏与预约才会和该账号同步到平台。" +
             "加载与播放内容需要网络权限，检查更新会访问 GitHub。"
     const val LINK_LEAD = "开源地址："
-    const val CONFIRM = "同意并继续"
-    const val EXIT = "不同意"
     const val FULL_TITLE = "用户声明"
     const val FULL_CLOSE = "我知道了"
 }
@@ -170,36 +152,17 @@ internal fun rememberStatementText(): AnnotatedString {
 }
 
 /**
- * 启动时的声明 + 引导。放在 AppOverlayHost（根 Scaffold）里，覆盖登录页和主页；
- * 主页在下面照常加载，不等声明，冷启动与起播不受影响。
+ * 启动时的新手引导。放在 AppOverlayHost（根 Scaffold）里，覆盖登录页和主页；
+ * 主页在下面照常加载。[ready] 为 false（叠幕开屏动画还没播完）时先不弹。
  */
 @Composable
-internal fun OnboardingHost(flow: OnboardingFlow, onExit: () -> Unit) {
-    // StatementDialogDemo：OverlayUserStatementDialog 用底部弹窗的 COUI 17 模糊样式。
-    val sheetBlur = panelBlur(MaterialBlurDefaults::bottomSheet)
-    val statementText = rememberStatementText()
-    OverlayUserStatementDialog(
-        show = flow.step == OnboardingStep.STATEMENT,
-        onConfirm = flow::agree,
-        onExit = onExit,
-        modifier = Modifier.testTag("onboarding_statement"),
-        backgroundModifier = sheetBlur?.backgroundModifier ?: Modifier,
-        title = StatementCopy.WELCOME,
-        appName = StatementCopy.APP_NAME,
-        appMessage = StatementCopy.APP_MESSAGE,
-        statement = statementText,
-        confirmText = StatementCopy.CONFIRM,
-        exitText = StatementCopy.EXIT,
-        backgroundColor = sheetBlur?.backgroundColor ?: BottomSheetDefaults.backgroundColor(),
-        // 返回键等同「不同意」：声明必须先同意才能使用。
-        onDismissRequest = onExit,
-        materialStroke = sheetBlur != null,
-    )
-    var guideComposed by remember { mutableStateOf(flow.step == OnboardingStep.GUIDE) }
-    if (flow.step == OnboardingStep.GUIDE) guideComposed = true
+internal fun OnboardingHost(flow: OnboardingFlow, ready: Boolean = true) {
+    val show = ready && flow.step == OnboardingStep.GUIDE
+    var guideComposed by remember { mutableStateOf(show) }
+    if (show) guideComposed = true
     if (guideComposed) {
         AppGuideDialog(
-            show = flow.step == OnboardingStep.GUIDE,
+            show = show,
             onDone = flow::guideDone,
             onDismissFinished = { guideComposed = false },
         )

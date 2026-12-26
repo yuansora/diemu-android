@@ -12,13 +12,18 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 叠幕首次启动时查询旧红果（同签名）导出的记录；Android 11+ 需要声明可见的包。 -->
+    <queries>
+        <package android:name="com.hongguo.android" />
+        <package android:name="com.hongguo.android.uipreview" />
+    </queries>
     <application
         android:name=".HongguoApplication"
         android:allowBackup="false"
         android:banner="@drawable/tv_banner"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:label="红果独立版"
+        android:label="@string/app_display_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.Hongguo"
         android:usesCleartextTraffic="false">
@@ -31,6 +36,14 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/update_paths" />
         </provider>
+        <!-- 红果桥接版：把本机记录（片单/历史/进度/收藏/设置）只读地给同签名的叠幕。
+             调用方签名在 provider 里逐次校验；叠幕自身不启用（libraryExportEnabled=false）。
+             不导出任何登录 / 账号凭据。 -->
+        <provider
+            android:name=".LibraryExportProvider"
+            android:authorities="${applicationId}.libraryexport"
+            android:enabled="${libraryExportEnabled}"
+            android:exported="true" />
         <activity
             android:name=".OfficialLoginActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"

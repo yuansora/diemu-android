@@ -31,6 +31,8 @@ class HongguoApplication : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        // 叠幕：首次启动在后台从同签名的旧红果导入记录，和开屏动画并行（红果桥接版里这一步什么也不做）。
+        LegacyLibraryImport.start(this)
         DeviceTier.init(this)
         val preferences = getSharedPreferences("installation", MODE_PRIVATE)
         val deviceId = preferences.getString("device_id", null) ?: run {

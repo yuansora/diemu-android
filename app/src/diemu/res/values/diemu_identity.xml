@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_display_name">叠幕</string>
+    <string name="settings_about_app_name">叠幕</string>
+    <string name="update_hero_app">叠幕</string>
+    <string name="startup_login_title">欢迎使用叠幕</string>
+</resources>

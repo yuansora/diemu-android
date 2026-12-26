@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 叠幕启动图标：磨砂玻璃胶片（2026-12-26 定稿），单色版给系统主题图标。 -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@mipmap/diemu_launcher_background" />
+    <foreground android:drawable="@mipmap/diemu_launcher_foreground" />
+    <monochrome android:drawable="@drawable/ic_launcher_monochrome" />
+</adaptive-icon>

@@ -106,6 +106,9 @@ import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     private val pendingOpenDownloads = mutableStateOf(false)
+    /** 叠幕开屏动画（LaunchSplash.kt）是否还盖在上面；首页数据是否就绪（开屏据此淡出）。 */
+    private val splashActive = mutableStateOf(false)
+    private val homeReady = mutableStateOf(false)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -127,7 +130,14 @@ class MainActivity : ComponentActivity() {
         val startupPreferences = StartupLoginPreferences(this)
         // sync8 E：与启动登录标志同一个偏好文件（已在读），不增加冷启动磁盘读取。
         val onboardingFlow = OnboardingFlow(OnboardingPreferences(getSharedPreferences(StartupLoginPreferences.FILE, MODE_PRIVATE)))
+        splashActive.value = LaunchSplash.shouldPlay(savedInstanceState)
+        val splashDark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         setContent {
+            // 叠幕首启：记录导入在后台跑（和开屏并行）；导入结束前只画开屏，不建 ViewModel、不读片单 / 设置。
+            val importReady by LegacyLibraryImport.ready
+            Box(Modifier.fillMaxSize()) {
+            if (importReady) {
+            LaunchedEffect(Unit) { if (LegacyLibraryImport.notice.value != null) applyThemeWindow(storedThemePalette()) }
             val model: HongguoViewModel = viewModel()
             LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
                 model.clearRecommendationPreloads(includeSelected = true)
@@ -151,6 +161,9 @@ class MainActivity : ComponentActivity() {
                 if (startupRoute == StartupLoginRoute.HOME && !startupCompleted) completeStartup()
             }
             val showMain = startupRoute == StartupLoginRoute.HOME
+            if (splashActive.value) LaunchedEffect(showMain, state.tab, state.home.loaded, state.home.items.isNotEmpty()) {
+                if (!showMain || state.tab != AppTab.HOME || state.home.loaded || state.home.items.isNotEmpty()) homeReady.value = true
+            }
             val updateModel: UpdateViewModel = viewModel()
             val updateState by updateModel.state.collectAsStateWithLifecycle()
             // Software update is a full page; defer it rather than recreating a running player.
@@ -697,8 +710,9 @@ class MainActivity : ComponentActivity() {
                     }
                 } // onboarding backdrop Box
                 CompositionLocalProvider(LocalPageBackdrop provides onboardingBackdrop.takeIf { recordRoot }) {
-                    OnboardingHost(onboardingFlow, onExit = { finish() })
+                    OnboardingHost(onboardingFlow, ready = !splashActive.value)
                 }
+                if (!onboardingFlow.active && !splashActive.value) LegacyImportNotice()
                 }
                 val updateNotice = updateState.notice.takeIf { showMain }
                 LaunchedEffect(updateNotice, state.playerOpen) {
@@ -732,6 +746,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
             } // LocalThemeAccent
+            } // importReady
+            if (splashActive.value) LaunchSplashOverlay(dark = splashDark, contentReady = importReady && homeReady.value,
+                onFinished = { splashActive.value = false })
+            } // splash Box
         }
     }
 }

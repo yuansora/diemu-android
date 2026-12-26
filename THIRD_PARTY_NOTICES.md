@@ -1,6 +1,6 @@
 # Sources and notices
 
-This Android application is distributed under GPL-3.0-only. See LICENSE.
+This Android application (now named 叠幕 / Diemu, formerly 红果独立版 · COUI, a fork of OOIUa/hongguo-android) is distributed under GPL-3.0-only. See LICENSE.
 
 The protocol and media core are adapted from sunnysky123/hongguo-web:
 

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- 导入完成后的「卸载红果」按钮要用系统卸载确认页（ACTION_DELETE）。 -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <application>
+        <!-- 冷启动窗口：底色与开屏动画首帧一致；MainActivity.onCreate 里会 setTheme 回 Theme.Hongguo。 -->
+        <activity
+            android:name="com.hongguo.android.MainActivity"
+            android:theme="@style/Theme.Diemu.Launch"
+            tools:node="merge" />
+    </application>
+</manifest>

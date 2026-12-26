@@ -1,5 +1,6 @@
 package com.hongguo.tv
 
+import com.hongguo.android.BuildConfig
 import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.os.Bundle
@@ -44,6 +45,7 @@ import com.hongguo.android.R
 class TvActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.hongguo.android.LegacyLibraryImport.awaitBlocking() // 叠幕首启：TV 不走开屏，读存储前等导入结束
         if (TvMode.redirectFromTvIfNeeded(this)) return
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
         setContent {
@@ -136,7 +138,7 @@ private fun TelevisionApp(activity: Activity) {
                     Image(painterResource(R.drawable.ic_logo), null, Modifier.size(32.dp))
                     Spacer(Modifier.width(7.dp))
                     Column {
-                        Text("红果剧场", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Text(if (BuildConfig.APPLICATION_ID.startsWith("com.diemu.")) BuildConfig.APP_DISPLAY_NAME else "红果剧场", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                         Text("电视版", color = Color(0xFFB6A8A4), fontSize = 12.sp)
                     }
                 }

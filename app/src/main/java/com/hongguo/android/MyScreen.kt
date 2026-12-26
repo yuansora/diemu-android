@@ -1303,6 +1303,23 @@ internal fun AboutSoftwareSection(modifier: Modifier = Modifier) {
                 )
             }
         }
+        // 改名叠幕后仍完整致谢上游与所用代码的来源（同 README / THIRD_PARTY_NOTICES.md）。
+        // 和上面「开源信息」同一套 ColorOS 设置分组 + ArrowPreference，点按打开对应 GitHub 页面。
+        SettingsGroup(title = "致谢") {
+            UpstreamCredits.forEach { credit ->
+                item {
+                    ArrowPreference(
+                        title = credit.repository,
+                        summary = "${credit.role} · ${credit.license}",
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/${credit.repository}")))
+                            }
+                        },
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1337,3 +1354,16 @@ internal fun AccountAvatarImage(url: String?) {
         modifier = Modifier.fillMaxSize(),
     )
 }
+
+internal data class UpstreamCredit(val repository: String, val role: String, val license: String)
+
+/** 关于页「致谢」：上游项目与代码来源。顺序：直接上游 → 协议 / 媒体核心 → 账号协议 → 界面库。 */
+internal val UpstreamCredits = listOf(
+    UpstreamCredit("OOIUa/hongguo-android", "原项目（本应用基于它修改）", "GPL-3.0-only"),
+    UpstreamCredit("sunnysky123/hongguo-web", "协议与媒体核心", "MIT"),
+    UpstreamCredit("jackotom/hongguo-drama", "PureSign / Sm3 / WebSource 实现来源", "GPL-3.0"),
+    UpstreamCredit("tsukiyo-zero/hongguoTV", "账号协议", "GPL-3.0-only"),
+    UpstreamCredit("charlie901208/HGTV", "账号设备与登录参考", "GPL-3.0-only"),
+    UpstreamCredit("pan8664716/HGTV", "账号接口与解析参考", "GPL-3.0-only"),
+    UpstreamCredit("suqi8/coui", "ColorOS 风格界面组件库", "Apache-2.0"),
+)

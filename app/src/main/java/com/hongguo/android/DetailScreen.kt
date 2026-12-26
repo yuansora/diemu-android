@@ -2,6 +2,7 @@ package com.hongguo.android
 
 import com.hongguo.android.ui.couiClickable
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -65,6 +66,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -407,6 +410,8 @@ private fun CinemaDetailContent(
                                 modifier = Modifier
                                     .width(posterWidth)
                                     .aspectRatio(posterRatio)
+                                    // sync17-c：一镜到底海报层的落点（转场中海报层在画时它自己隐去，落定前交叉淡化接回）。
+                                    .sharedPosterTarget(dramaSharedKey(card.id))
                                     .shadow(
                                         elevation = 16.dp,
                                         shape = posterShape,
@@ -507,13 +512,25 @@ private fun CinemaDetailContent(
                                     }
                                 }
 
-                                if (detail?.id == card.id) {
-                                    SeriesReviewStats(
-                                        detail = detail,
-                                        reviewCount = state.reviewCount,
-                                        onReviews = { reviewsOpen = true },
-                                        modifier = Modifier.padding(top = 10.dp),
-                                    )
+                                // sync17-c：数据没到时按同样结构预留统计卡的高度（不可见占位），到了原位淡入——
+                                // 以前这块凭空长出来，把右栏撑高、带着下面整页往下跳。
+                                Crossfade(
+                                    targetState = detail?.id == card.id,
+                                    animationSpec = AppMotion.fadeSpec(),
+                                    label = "detail stats",
+                                    modifier = Modifier.padding(top = 10.dp),
+                                ) { loaded ->
+                                    if (loaded && detail != null) {
+                                        SeriesReviewStats(
+                                            detail = detail,
+                                            reviewCount = state.reviewCount,
+                                            onReviews = { reviewsOpen = true },
+                                        )
+                                    } else {
+                                        Box(Modifier.alpha(0f).clearAndSetSemantics { }) {
+                                            SeriesReviewStats(detail = statsPlaceholder(card.id), reviewCount = null, onReviews = {})
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -531,7 +548,49 @@ private fun CinemaDetailContent(
                     }
                 }
 
-                if (!wide) detailLoadState(state, model)
+                // sync17-c：首次打开、详情还没到时，不再只放一行转圈（数据一到简介 / 相关作品整块闪入、把选集往下推），
+                // 而是按真实结构给简介、相关作品预留同样高度的占位，数据到了在原位淡入，已显示的东西不挪位置。
+                val firstLoad = !wide && detail == null && state.loadingDetail
+                if (!wide && !firstLoad) detailLoadState(state, model)
+
+                // 简介、相关作品：占位与正文是同一格（同一 key、同一个 Crossfade），数据到了原位交叉淡化，格子不重排。
+                // 详情已在缓存里（首帧就有）时 Crossfade 直接显示正文，不播淡入。
+                val summaryText = detail?.summary?.takeIf { it.isNotBlank() }
+                if (firstLoad || summaryText != null) {
+                    item(key = "summary") {
+                        Crossfade(
+                            targetState = summaryText,
+                            animationSpec = AppMotion.fadeSpec(),
+                            label = "detail summary",
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = AppMotion.fadeSpec(),
+                                placementSpec = AppMotion.springSpec(),
+                                fadeOutSpec = AppMotion.fadeSpec(),
+                            ).padding(horizontal = 16.dp),
+                        ) { text ->
+                            if (text != null) DetailSummary(text, summaryExpanded, { summaryExpanded = !summaryExpanded })
+                            else DetailSummarySkeleton()
+                        }
+                    }
+                }
+                // 相关作品另走一个请求：还在取时保留同高占位；取到为空才收起这一格。
+                if (firstLoad || (detail != null && (state.related.isNotEmpty() || state.relatedLoading))) {
+                    item(key = "related") {
+                        Crossfade(
+                            targetState = state.related.isNotEmpty(),
+                            animationSpec = AppMotion.fadeSpec(),
+                            label = "detail related",
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = AppMotion.fadeSpec(),
+                                placementSpec = AppMotion.springSpec(),
+                                fadeOutSpec = AppMotion.fadeSpec(),
+                            ),
+                        ) { ready ->
+                            if (ready) RelatedWorksSection(state, model, accountModel, horizontalPadding = 16)
+                            else RelatedWorksSkeleton(horizontalPadding = 16)
+                        }
+                    }
+                }
 
                 if (detail != null) {
                     // Section appearance (round 15): these sections materialize
@@ -545,33 +604,6 @@ private fun CinemaDetailContent(
                     // new positions on the shared placement spring instead of
                     // being shoved. Items present at first composition do not
                     // animate; only later arrivals do.
-                    if (detail.summary.isNotBlank()) {
-                        item(key = "summary") {
-                            DetailSummary(
-                                detail.summary, summaryExpanded, { summaryExpanded = !summaryExpanded },
-                                modifier = Modifier.animateItem(
-                                    fadeInSpec = AppMotion.fadeSpec(),
-                                    placementSpec = AppMotion.springSpec(),
-                                    fadeOutSpec = AppMotion.fadeSpec(),
-                                ).padding(horizontal = 16.dp),
-                            )
-                        }
-                    }
-
-                    if (state.related.isNotEmpty()) {
-                        item(key = "related") {
-                            Box(
-                                Modifier.animateItem(
-                                    fadeInSpec = AppMotion.fadeSpec(),
-                                    placementSpec = AppMotion.springSpec(),
-                                    fadeOutSpec = AppMotion.fadeSpec(),
-                                ),
-                            ) {
-                                RelatedWorksSection(state, model, accountModel, horizontalPadding = 16)
-                            }
-                        }
-                    }
-
                     if (detail.cast.isNotEmpty()) {
                         item(key = "cast") {
                             Box(
@@ -1170,6 +1202,31 @@ internal fun CastSection(cast: List<CastMember>) {
                         style = COUITheme.textStyles.bodyXS.copy(lineHeight = 19.sp),
                         color = COUITheme.colorScheme.labelSecondary
                     )
+                }
+            }
+        }
+    }
+}
+
+/** sync17-c：统计卡占位用的假数据（只为量出同样的高度，不可见、不读屏）。 */
+private fun statsPlaceholder(id: String) = DramaDetail(
+    id = id, title = "", cover = "", summary = "", episodes = emptyList(), hotScore = 1, favorites = 1,
+)
+
+/**
+ * sync17-c：简介占位。和 [DetailSummary] 收起态同一套排版（同样的标题行、3 行 bodyM / 22sp 的文字高度），
+ * 文字位置画 COUI container4 的圆角条。COUI 没有骨架屏组件，配色、圆角沿用 ui/Skeleton.kt 的 PosterSkeletonGrid，不加呼吸动画。
+ */
+@Composable
+private fun DetailSummarySkeleton(modifier: Modifier = Modifier) {
+    val colors = COUITheme.colorScheme
+    Column(modifier.fillMaxWidth().clearAndSetSemantics { }, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("简介", style = COUITheme.textStyles.headlineXS.copy(fontWeight = FontWeight.Bold), color = colors.labelPrimary)
+        Box {
+            Text("", style = COUITheme.textStyles.bodyM.copy(lineHeight = 22.sp), minLines = 3, modifier = Modifier.fillMaxWidth())
+            Column(Modifier.matchParentSize(), verticalArrangement = Arrangement.SpaceEvenly) {
+                for (fraction in floatArrayOf(1f, 1f, .62f)) {
+                    Box(Modifier.fillMaxWidth(fraction).height(12.dp).clip(RoundedCornerShape(6.dp)).background(colors.container4))
                 }
             }
         }

@@ -156,6 +156,20 @@ internal object PosterColors {
         return paletteOf(bitmap)
     }
 
+    /**
+     * sync17-c：卡片上正显示着的那张海报位图（Coil 内存缓存，同步取，取最大的那张），给一镜到底的海报层用。
+     * 只读不改、不拷贝（硬件位图直接画在硬件加速画布上）。
+     */
+    fun memoryBitmap(context: Context, url: String): Bitmap? {
+        val key = keyOf(url)
+        if (key.isBlank()) return null
+        val memory = context.imageLoader.memoryCache ?: return null
+        val wantedKeys = setOf(url, key)
+        return memory.keys.filter { it.key in wantedKeys }
+            .mapNotNull { memory[it]?.bitmap }
+            .maxByOrNull { it.width * it.height }
+    }
+
     private fun fromDiskCache(context: Context, url: String): PosterPalette? {
         val diskCache = context.imageLoader.diskCache ?: return null
         val snapshot = diskCache.openSnapshot(url) ?: diskCache.openSnapshot(keyOf(url)) ?: return null

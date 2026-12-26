@@ -1,5 +1,28 @@
 package com.hongguo.android
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.PointerInputModifierNode
+import androidx.compose.ui.node.requireLayoutCoordinates
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.toSize
+import kotlin.math.roundToInt
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExperimentalAnimationApi
@@ -98,6 +121,30 @@ internal object SharedContainerOrigin {
 
     /** 这张卡还没挂上共享边界（第一次点它）：要先等它挂上、布局一帧再导航。 */
     fun needsArmFrame(key: String): Boolean = armedKey != key
+
+    // ---- sync17-c：单层容器变换的登记表（见文件末尾 [containerTransform] 的根因说明） ----
+
+    /** 列表里每张可一镜到底的卡片（按共享键）。节点只在挂上 / 摘下时登记，滚动零开销。 */
+    internal val sources = HashMap<String, MutableList<ContainerSourceNode>>()
+    /** 卡片里的海报（按共享键）。 */
+    internal val posters = HashMap<String, MutableList<ContainerSourceNode>>()
+    /** 详情页里的海报（按共享键），海报“飞”到的落点。 */
+    internal val anchors = HashMap<String, MutableList<ContainerSourceNode>>()
+
+    /** 最近一次被按下的卡片节点（同一部剧在屏幕上出现两次时，认被按的那张）。 */
+    internal var lastPressed: ContainerSourceNode? = null
+
+    /** 本次一镜到底对应的卡片 / 卡片海报节点，以及点按那一刻它们的位置（窗口坐标）。卡片离开组合后用最后位置。 */
+    internal var armedSource: ContainerSourceNode? = null
+    internal var armedPosterNode: ContainerSourceNode? = null
+    internal var lastCardRect: Rect? = null
+    internal var lastPosterRect: Rect? = null
+    internal var armedPosterCorner: Dp = 0.dp
+    /** 卡片海报相对卡片的位置（卡片海报节点暂时取不到时，跟着卡片走）。 */
+    internal var posterOffsetInCard: Rect? = null
+
+    /** 点按那一刻卡片上已经显示的那张海报位图（Coil 内存缓存，同步取）。为空时不画海报层，只做容器 + 页面淡入。 */
+    internal var armedPoster: androidx.compose.ui.graphics.ImageBitmap? = null
 }
 
 /**
@@ -184,6 +231,48 @@ internal object SharedContainerMotion {
      * 详情封面就是同一张图（sync12 封面复用缓存），所以是同一张图在交叉淡化、不会闪。返回时同一函数反过来：
      * 页面先不透明地缩，进度降到 0.8 以下才开始淡出，0.2 以下完全露出卡片。
      */
+    /** sync17-c：两矩形线性插值（容器、海报层都用它，与进度同一帧）。 */
+    fun lerpRect(a: Rect, b: Rect, t: Float): Rect = Rect(
+        a.left + (b.left - a.left) * t,
+        a.top + (b.top - a.top) * t,
+        a.right + (b.right - a.right) * t,
+        a.bottom + (b.bottom - a.bottom) * t,
+    )
+
+    private fun smooth(e0: Float, e1: Float, x: Float): Float {
+        val t = ((x - e0) / (e1 - e0)).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
+
+    /**
+     * sync17-c 海报层的行程：进度 0 → 0.6 走完（smoothstep），此后贴在详情海报上随页面一起缩放。
+     * 页面在 0.2 → 0.8 淡入（[pageAlpha]），海报层在页面大半显现前就已到位，所以同一张图不会出现在两个位置。
+     */
+    const val FaceTravelEnd = .6f
+    fun faceTravel(p: Float): Float = smooth(0f, FaceTravelEnd, p)
+
+    /**
+     * 海报层透明度：进度 0 → 0.08 显现（起飞那一刻与卡片海报像素重合，从 0 起可以保住卡片海报上的角标 / 进度条，
+     * 不会有一帧突然消失），0.8 → 1 与详情海报（同一位置、同一张图）交叉淡化。
+     */
+    fun faceAlpha(p: Float): Float = smooth(0f, .08f, p) * (1f - smooth(.8f, 1f, p))
+
+    /** 详情海报自身的透明度：海报层在画的时候隐去，0.8 → 1 交叉淡化接回。 */
+    fun anchorAlpha(p: Float): Float = smooth(.8f, 1f, p)
+
+    /** 矩形是否落在窗口里（窗口尺寸未知时算可见）。 */
+    fun visibleIn(r: Rect, w: Float, h: Float): Boolean =
+        r.width > 0f && r.height > 0f && (w <= 0f || h <= 0f || (r.right > 0f && r.left < w && r.bottom > 0f && r.top < h))
+
+    /** ContentScale.Fit：图在框里居中等比放下（与卡片 / 详情海报同一种缩放）。 */
+    fun fitRect(imageW: Float, imageH: Float, box: Rect): Rect {
+        if (imageW <= 0f || imageH <= 0f) return box
+        val scale = minOf(box.width / imageW, box.height / imageH)
+        val w = imageW * scale
+        val h = imageH * scale
+        return Rect(box.center.x - w / 2f, box.center.y - h / 2f, box.center.x + w / 2f, box.center.y + h / 2f)
+    }
+
     const val FadeStart = .2f
     const val FadeEnd = .8f
     fun pageAlpha(progress: Float): Float {
@@ -276,152 +365,355 @@ internal fun containerTransformMetadata(key: String): Map<String, Any> =
         EnterTransition.None togetherWith ExitTransition.KeepUntilTransitionsFinished
     }
 
-/**
- * 被点中的卡片：挂上共享边界（只在它是 armedKey 时）。[cornerRadius]/[squircle] 必须与卡片自己的外形一致
- * （COUI Card 默认 CardDefaults.CornerRadius 20dp 平滑圆角）。
+/*
+ * sync17-c：卡片 → 详情的一镜到底改成「单层容器变换」。
+ *
+ * 用户 2026-12-26 20:23 真机录屏（sync17-b）逐帧的四处毛病，根因都在 sync8–17-b 的写法：Compose `sharedBounds` 把
+ * 卡片和详情页**各自**搬进 SharedTransitionLayout 的覆盖层，两层各有一个边界动画（卡片 RemeasureToBounds、页面
+ * ScaleToBounds），再叠一个独立的进度子动画管透明度 / 圆角：
+ * 1. 卡片原位先变黑块：页面透明度只在 `isTransitionActive && isMatchFound` 时才按进度算，开头这两个标志要等覆盖层
+ *    第一次布局后才变 true，前几帧页面按不透明画在卡片位置——画出来的是还没解码海报的详情页（深色底 = 黑块）。
+ * 2. 两层错位：ScaleToBounds 默认 Alignment.Center + FillWidth，页面按宽度缩放后比边界高，被**居中**裁切 → 内容偏上；
+ *    卡片层按 RemeasureToBounds 重新排版，海报位置与页面里的海报对不上。两层边界弹簧与进度弹簧不是同一个时钟
+ *    （边界动画在布局阶段才创建、首帧补偿各算各的），进度先到 1 → 转场结束 → 覆盖层撤掉，页面“跳满”。
+ * 3. 返回闪大海报 / 落点偏、最后跳正：返回开头两侧重新匹配，页面透明度条件翻转，卡片层（全屏大小的海报）先露出来；
+ *    卡片的目标边界取的是匹配那一刻的旧位置，主页这时刚重新组合、列表位置还没恢复，最后一帧才按真实位置放回去。
+ *
+ * 修法（不再用 sharedBounds；动效参数一个不改：同一个 COUI 整页弹簧 [containerSpring]、首帧补偿、圆角
+ * [SharedContainerMotion.cornerPx]、页面淡入 [SharedContainerMotion.pageAlpha]、预测性返回 1:1 跟手 [ContainerGesture]）：
+ * - 只有**一个**进度值（详情条目在 NavDisplay 转场里的子动画）。容器矩形 = lerp(卡片当前真实位置, 整页, 进度)，
+ *   页面内容按容器宽度等比缩放、**顶边对齐**画进这个矩形并按同一圆角裁切；海报层（点按那一刻卡片上已显示的位图）
+ *   在同一个绘制节点里、按同一个进度从卡片海报的位置飞到详情页海报的位置。三者同一帧算出，不可能错位。
+ * - 卡片不被搬走：它一直在列表里画着，进度 0 时容器与卡片完全重合、页面透明度 0、海报层与卡片海报像素重合——起飞那一帧
+ *   画面不变（没有黑洞）。返回时同理落回卡片**当前**位置（每帧向卡片节点要位置：列表滚动 / 重排 / 主页重新组合都跟得上）。
+ * - 缩放只在绘制阶段做（画布变换），不改布局，不逐帧重排整页；所有逐帧量（进度、卡片位置）只在绘制阶段读。
  */
-@OptIn(ExperimentalSharedTransitionApi::class)
-@Composable
+
+internal const val RoleCard = 0
+internal const val RolePoster = 1
+internal const val RoleAnchor = 2
+
+/**
+ * 卡片 / 卡片海报 / 详情海报的登记节点。挂上时登记、摘下时注销，位置只在需要时现取（[windowRect]），
+ * 平时没有任何逐帧回调；卡片节点顺带记下“最近被按下的是哪一张”（只看不消费触摸）。
+ */
+internal class ContainerSourceNode(
+    var key: String,
+    var role: Int,
+    var cornerRadius: Dp,
+    var squircle: Boolean,
+) : Modifier.Node(), PointerInputModifierNode {
+    private fun table(): HashMap<String, MutableList<ContainerSourceNode>> = when (role) {
+        RoleCard -> SharedContainerOrigin.sources
+        RolePoster -> SharedContainerOrigin.posters
+        else -> SharedContainerOrigin.anchors
+    }
+
+    override fun onAttach() {
+        table().getOrPut(key) { mutableListOf() }.add(this)
+    }
+
+    override fun onDetach() {
+        table()[key]?.let { list -> list.remove(this); if (list.isEmpty()) table().remove(key) }
+        if (SharedContainerOrigin.lastPressed === this) SharedContainerOrigin.lastPressed = null
+    }
+
+    /** 当前在窗口里的位置（含祖先的图层位移，不裁切）；没挂上 / 还没布局时为空。 */
+    fun windowRect(): Rect? {
+        if (!isAttached) return null
+        val coords = runCatching { requireLayoutCoordinates() }.getOrNull() ?: return null
+        if (!coords.isAttached || coords.size.width <= 0 || coords.size.height <= 0) return null
+        return Rect(coords.positionInWindow(), coords.size.toSize())
+    }
+
+    /** 相对 [root]（详情页根）的位置；详情海报用。 */
+    fun rectIn(root: LayoutCoordinates): Rect? {
+        if (!isAttached) return null
+        val coords = runCatching { requireLayoutCoordinates() }.getOrNull() ?: return null
+        if (!coords.isAttached || !root.isAttached) return null
+        return runCatching { root.localBoundingBoxOf(coords, clipBounds = false) }.getOrNull()
+    }
+
+    override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) {
+        if (role == RoleCard && pass == PointerEventPass.Initial && pointerEvent.type == PointerEventType.Press) {
+            SharedContainerOrigin.lastPressed = this
+        }
+    }
+
+    override fun onCancelPointerInput() {}
+}
+
+private data class ContainerSourceElement(
+    val key: String,
+    val role: Int,
+    val cornerRadius: Dp,
+    val squircle: Boolean,
+) : ModifierNodeElement<ContainerSourceNode>() {
+    override fun create() = ContainerSourceNode(key, role, cornerRadius, squircle)
+    override fun update(node: ContainerSourceNode) {
+        if (node.key != key || node.role != role) {
+            // 换键：按新键重新登记。
+            node.onDetach()
+            node.key = key; node.role = role
+            node.onAttach()
+        }
+        node.cornerRadius = cornerRadius; node.squircle = squircle
+    }
+}
+
+/**
+ * 可一镜到底的卡片。[cornerRadius]/[squircle] 必须与卡片自己的外形一致（COUI Card 默认 CardDefaults.CornerRadius 20dp 平滑圆角）。
+ * sync17-c 起每张卡都挂一个只登记不绘制的节点（以前只给被点中的那张挂 sharedBounds，要多等一帧才能导航）。
+ */
 internal fun Modifier.sharedContainerSource(
     key: String,
     cornerRadius: Dp = CardDefaults.CornerRadius,
     squircle: Boolean = true,
-): Modifier {
-    if (SharedContainerOrigin.armedKey != key) return this
-    return sharedContainer(key, isPage = false, cornerRadius = cornerRadius, squircle = squircle)
+): Modifier = this.then(ContainerSourceElement(key, RoleCard, cornerRadius, squircle))
+
+/** 卡片里的海报（海报层从这里起飞 / 落回）。[cornerRadius] = 海报自己的圆角（DramaPosterShape 14dp；顶到卡片边的填 0）。 */
+internal fun Modifier.sharedPosterSource(key: String, cornerRadius: Dp = 14.dp): Modifier =
+    this.then(ContainerSourceElement(key, RolePoster, cornerRadius, true))
+
+/**
+ * 详情页里的海报：海报层的落点。转场中海报层在画时它自己按 [SharedContainerMotion.anchorAlpha] 隐去
+ * （同一张图不画两遍），落定前 20% 两者在同一位置交叉淡化。透明度只在图层阶段读。
+ */
+internal fun Modifier.sharedPosterTarget(key: String, cornerRadius: Dp = 14.dp): Modifier =
+    this.then(ContainerSourceElement(key, RoleAnchor, cornerRadius, true))
+        .graphicsLayer { alpha = SharedContainerOrigin.anchorAlpha(key) }
+
+internal fun SharedContainerOrigin.anchorAlpha(key: String): Float {
+    if (armedKey != key || armedPoster == null) return 1f
+    val p = progress?.value ?: return 1f
+    return SharedContainerMotion.anchorAlpha(p)
+}
+
+/** 窗口内可见的那张卡（优先最近被按下的那张）。 */
+internal fun SharedContainerOrigin.pickSource(key: String): ContainerSourceNode? {
+    val candidates = sources[key]?.filter { it.isAttached } ?: return null
+    val pressed = lastPressed?.takeIf { it in candidates && it.windowRect() != null }
+    if (pressed != null) return pressed
+    return candidates.firstOrNull { node ->
+        val r = node.windowRect() ?: return@firstOrNull false
+        SharedContainerMotion.visibleIn(r, containerW, containerH)
+    }
+}
+
+/** 卡片 [card] 里的那张海报。 */
+internal fun SharedContainerOrigin.pickPoster(key: String, card: Rect?): ContainerSourceNode? {
+    val candidates = posters[key]?.filter { it.isAttached } ?: return null
+    if (card == null) return null
+    return candidates.firstOrNull { node -> node.windowRect()?.let { card.contains(it.center) } == true }
+}
+
+/** 点卡片那一刻：登记卡片、卡片海报、它们的位置和已经显示着的海报位图。 */
+internal fun SharedContainerOrigin.armFrom(key: String, poster: () -> androidx.compose.ui.graphics.ImageBitmap?) {
+    arm(key)
+    val card = pickSource(key)
+    if (card == null || card.windowRect() == null) {
+        // 屏幕上找不到这张卡（不该发生）：不做一镜到底，走 COUI 默认推入。
+        disarmContainer()
+        return
+    }
+    armedSource = card
+    armedShape = (card?.cornerRadius ?: CardDefaults.CornerRadius) to (card?.squircle ?: true)
+    lastCardRect = card?.windowRect()
+    val posterNode = pickPoster(key, lastCardRect)
+    armedPosterNode = posterNode
+    val posterRect = posterNode?.windowRect()
+    lastPosterRect = posterRect
+    posterOffsetInCard = if (posterRect != null && lastCardRect != null) posterRect.translate(-lastCardRect!!.topLeft) else null
+    armedPosterCorner = posterNode?.cornerRadius ?: 0.dp
+    armedPoster = if (posterNode != null) runCatching(poster).getOrNull() else null
+}
+
+internal fun SharedContainerOrigin.disarmContainer() {
+    armedKey = null
+    armedSource = null
+    armedPosterNode = null
+    lastCardRect = null
+    lastPosterRect = null
+    posterOffsetInCard = null
+    armedPoster = null
+}
+
+/** 卡片此刻在窗口里的位置（每帧现取；卡片暂时不在组合里时用最后一次的位置）。 */
+internal fun SharedContainerOrigin.cardRectNow(key: String): Rect? {
+    val node = armedSource?.takeIf { it.isAttached && it.key == key } ?: pickSource(key)?.also { armedSource = it }
+    node?.windowRect()?.let { lastCardRect = it }
+    return lastCardRect
+}
+
+/** 卡片海报此刻在窗口里的位置。 */
+internal fun SharedContainerOrigin.posterRectNow(key: String, card: Rect?): Rect? {
+    val node = armedPosterNode?.takeIf { it.isAttached && it.key == key }
+        ?: pickPoster(key, card)?.also { armedPosterNode = it }
+    val live = node?.windowRect()
+    if (live != null) {
+        lastPosterRect = live
+        if (card != null) posterOffsetInCard = live.translate(-card.topLeft)
+        return live
+    }
+    val offset = posterOffsetInCard
+    return if (offset != null && card != null) offset.translate(card.topLeft) else lastPosterRect
 }
 
 /** 目标页面的根（详情页）：同一时刻只有一页，开销固定。 */
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun Modifier.sharedContainerTarget(key: String): Modifier {
     if (SharedContainerOrigin.armedKey != key) return this
-    // 页面第一次组合：这一次打开用一份新的首帧补偿（进度与边界两个弹簧共用）。
+    // 页面第一次组合：这一次打开用一份新的首帧补偿。
     remember(key) {
         val prev = SharedContainerOrigin.openLag
         if (prev.decided) SharedContainerOrigin.lastMeasuredLag = prev.measuredNanos
         SharedContainerOrigin.openLag = FirstFrameLag(SharedContainerMotion.reserveFor(SharedContainerOrigin.lastMeasuredLag))
         Unit
     }
-    val origin = SharedContainerOrigin.armedShape
-    return sharedContainer(key, isPage = true, cornerRadius = origin.first, squircle = origin.second)
+    // 页面离开组合（返回落定 / 被下一页替换）：这次一镜到底结束，清掉登记，免得之后从别处进同一部剧时沿用旧卡位。
+    DisposableEffect(key) { onDispose { if (SharedContainerOrigin.armedKey == key) SharedContainerOrigin.disarmContainer() } }
+    return containerTransform(key)
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalAnimationApi::class)
+@OptIn(ExperimentalAnimationApi::class)
 @Composable
-private fun Modifier.sharedContainer(key: String, isPage: Boolean, cornerRadius: Dp, squircle: Boolean): Modifier {
-    val scope = LocalSharedTransitionScope.current ?: return this
+private fun Modifier.containerTransform(key: String): Modifier {
     val animated = LocalNavAnimatedContentScope.current
-    if (!isPage) SharedContainerOrigin.armedShape = cornerRadius to squircle
     // sync13：屏幕圆角与窗口尺寸（组合时读一次，绘制阶段用）。
     val density = LocalDensity.current
     SharedContainerOrigin.screenCornerPx = with(density) { getRoundedCorner().toPx() }
     val window = LocalWindowInfo.current.containerSize
     SharedContainerOrigin.containerW = window.width.toFloat()
     SharedContainerOrigin.containerH = window.height.toFloat()
-    val progress: State<Float>? = if (isPage) {
-        // 组合阶段注册到 NavDisplay 转场里的进度子动画（见 containerTransformMetadata 的根因说明）。
-        // 打开（PreEnter → Visible）用带首帧补偿的弹簧，其余（返回、中途掉头）用同一弹簧、不补偿。
-        val lag = SharedContainerOrigin.openLag
-        val state = animated.transition.animateFloat(
-            transitionSpec = {
-                val opening = initialState == EnterExitState.PreEnter && targetState == EnterExitState.Visible
-                containerSpring(ProgressThreshold, if (opening) lag else null)
-            },
-            label = "shared container progress",
-        ) { if (it == EnterExitState.Visible) 1f else 0f }
-        SharedContainerOrigin.progress = state
-        DisposableEffect(state) { onDispose { if (SharedContainerOrigin.progress === state) SharedContainerOrigin.progress = null } }
-        // sync14：预测性返回 1:1 跟手（ContainerGesture.kt）。手势状态读 NavDisplay 同一个 androidx.navigationevent 分发器；
-        // fraction 的分母是 NavDisplay 根转场的总时长。只在转场边界（落定 / 离开）重组两次，不逐帧。
-        val dispatcher = LocalNavigationEventDispatcherOwner.current?.navigationEventDispatcher
-        val root = remember(animated.transition) {
-            var t: Transition<*> = animated.transition
-            while (true) t = t.parentTransition ?: break
-            t
-        }
-        ContainerGesture.inProgress = { dispatcher?.transitionState?.value is NavigationEventTransitionState.InProgress }
-        ContainerGesture.rootTotalNanos = { root.totalDurationNanos }
-        val t = animated.transition
-        val settledAt = if (t.currentState == t.targetState) t.currentState else null
-        LaunchedEffect(settledAt) {
-            if (settledAt != null) ContainerGesture.settle(if (settledAt == EnterExitState.Visible) 1f else 0f)
-        }
-        DisposableEffect(Unit) { onDispose { ContainerGesture.reset() } }
-        state
-    } else null
-    val squircleOn = squircle && isSquircleEnabled()
-    val clip = remember(squircleOn, cornerRadius) { AnimatedCornerClip(cornerRadius, squircleOn) }
-    return with(scope) {
-        val state = rememberSharedContentState(key)
-        this@sharedContainer.sharedBounds(
-            sharedContentState = state,
-            animatedVisibilityScope = animated,
-            // 内容淡化不是独立的补间，由进度推出（页面透明度见下方 graphicsLayer）。
-            enter = EnterTransition.None,
-            exit = ExitTransition.None,
-            boundsTransform = { initial, target ->
-                val opening = target.width * target.height >= initial.width * initial.height
-                containerSpring(Rect.VisibilityThreshold, if (opening) SharedContainerOrigin.openLag else null, bounds = true)
-            },
-            // 页面：ScaleToBounds，只按最终尺寸量一次、过程中缩放，不每帧重排整页（同效果更省）。
-            // 卡片：sync12 改 RemeasureToBounds——卡片按当前边界重新排版（海报跟着边界长大、标题保持原字号），
-            // 不再把整张卡片等比放大成整屏巨图；卡片很小，逐帧排版开销可以忽略。
-            resizeMode = if (isPage) SharedTransitionScope.ResizeMode.scaleToBounds() else SharedTransitionScope.ResizeMode.RemeasureToBounds,
-            zIndexInOverlay = if (isPage) 1f else 0f,
-            clipInOverlayDuringTransition = clip,
-        ).then(
-            if (progress != null) Modifier.graphicsLayer {
-                // 只在共享转场进行中、且两侧确实匹配上时才用派生透明度；匹配失败就照常不透明，不会出现“页面隐形”。
-                alpha = if (scope.isTransitionActive && state.isMatchFound) SharedContainerMotion.pageAlpha(progress.value) else 1f
-            } else Modifier,
+    // 组合阶段注册到 NavDisplay 转场里的进度子动画（见 containerTransformMetadata 的根因说明）。
+    // 打开（PreEnter → Visible）用带首帧补偿的弹簧，其余（返回、中途掉头）用同一弹簧、不补偿。
+    val lag = SharedContainerOrigin.openLag
+    val progress = animated.transition.animateFloat(
+        transitionSpec = {
+            val opening = initialState == EnterExitState.PreEnter && targetState == EnterExitState.Visible
+            containerSpring(ProgressThreshold, if (opening) lag else null)
+        },
+        label = "shared container progress",
+    ) { if (it == EnterExitState.Visible) 1f else 0f }
+    SharedContainerOrigin.progress = progress
+    DisposableEffect(progress) { onDispose { if (SharedContainerOrigin.progress === progress) SharedContainerOrigin.progress = null } }
+    // sync14：预测性返回 1:1 跟手（ContainerGesture.kt）。只在转场边界（落定 / 离开）重组两次，不逐帧。
+    val dispatcher = LocalNavigationEventDispatcherOwner.current?.navigationEventDispatcher
+    val root = remember(animated.transition) {
+        var t: Transition<*> = animated.transition
+        while (true) t = t.parentTransition ?: break
+        t
+    }
+    ContainerGesture.inProgress = { dispatcher?.transitionState?.value is NavigationEventTransitionState.InProgress }
+    ContainerGesture.rootTotalNanos = { root.totalDurationNanos }
+    val t = animated.transition
+    val settledAt = if (t.currentState == t.targetState) t.currentState else null
+    LaunchedEffect(settledAt) {
+        if (settledAt != null) ContainerGesture.settle(if (settledAt == EnterExitState.Visible) 1f else 0f)
+    }
+    DisposableEffect(Unit) { onDispose { ContainerGesture.reset() } }
+
+    val holder = remember { ContainerDrawCache() }
+    holder.squircle = isSquircleEnabled()
+    return this
+        .onPlaced { holder.page = it }
+        .drawWithContent { drawContainer(key, progress.value, holder) }
+        // 页面内容的透明度（与 sync13 同一条 pageAlpha 曲线）；只在图层阶段读进度。
+        .graphicsLayer { alpha = SharedContainerMotion.pageAlpha(progress.value) }
+}
+
+/** 绘制阶段复用的对象（不逐帧分配）。 */
+private class ContainerDrawCache {
+    var page: LayoutCoordinates? = null
+    /** 组合时读的 COUI 超椭圆开关（@Composable，不能在绘制阶段读）。 */
+    var squircle: Boolean = false
+    val clip = Path()
+    val faceClip = Path()
+}
+
+private fun ContentDrawScope.drawContainer(key: String, p: Float, cache: ContainerDrawCache) {
+    val page = cache.page
+    if (p >= 1f || page == null || !page.isAttached) {
+        drawContent()
+        return
+    }
+    val origin = page.positionInWindow()
+    val w = size.width
+    val h = size.height
+    val card = SharedContainerOrigin.cardRectNow(key)?.translate(-origin)
+    if (card == null) {
+        // 找不到卡片（不该发生）：不做几何变换，页面只按进度淡入淡出，不会隐形也不会闪。
+        drawContent()
+        return
+    }
+    val full = Rect(0f, 0f, w, h)
+    val r = SharedContainerMotion.lerpRect(card, full, p)
+    val s = (r.width / w).coerceAtLeast(1e-3f)
+    val corner = SharedContainerMotion.cornerPx(
+        cardPx = SharedContainerOrigin.armedShape.first.toPx(),
+        screenPx = SharedContainerOrigin.screenCornerPx,
+        progress = p,
+        minInsetPx = SharedContainerMotion.minInset(r, w, h),
+    )
+    val squircleOn = SharedContainerOrigin.armedShape.second && cache.squircle
+    cache.clip.reset()
+    cache.clip.addSquircleRect(r, corner, COUIRoundCorner.Normal.Weight, squircleEnabled = squircleOn)
+    clipPath(cache.clip) {
+        // 页面：按容器宽度等比缩放、顶边对齐（海报 / 标题在顶部，和卡片海报同一侧），只在画布上变换，不重排。
+        withTransform({
+            translate(r.left, r.top)
+            scale(s, s, pivot = Offset.Zero)
+        }) { this@drawContainer.drawContent() }
+        drawPosterFace(key, p, r, s, card, origin, page, cache)
+    }
+}
+
+/** 海报层：点按那一刻卡片上的位图，从卡片海报的位置飞到详情页海报（随页面缩放后）的位置。 */
+private fun DrawScope.drawPosterFace(
+    key: String, p: Float, r: Rect, s: Float, card: Rect, origin: Offset, page: LayoutCoordinates, cache: ContainerDrawCache,
+) {
+    val bitmap = SharedContainerOrigin.armedPoster ?: return
+    val alpha = SharedContainerMotion.faceAlpha(p)
+    if (alpha <= 0f) return
+    val from = SharedContainerOrigin.posterRectNow(key, card.translate(origin))?.translate(-origin) ?: return
+    val anchorNode = SharedContainerOrigin.anchors[key]?.firstOrNull { it.isAttached }
+    val anchorLocal = anchorNode?.rectIn(page)
+    val to = if (anchorLocal != null) {
+        Rect(r.left + anchorLocal.left * s, r.top + anchorLocal.top * s, r.left + anchorLocal.right * s, r.top + anchorLocal.bottom * s)
+    } else {
+        // 没有详情海报（别的版式）：落到容器顶部按海报比例的一块。
+        Rect(r.left, r.top, r.right, r.top + r.width / DramaPosterRatio)
+    }
+    val travel = SharedContainerMotion.faceTravel(p)
+    val face = SharedContainerMotion.lerpRect(from, to, travel)
+    val fromCorner = SharedContainerOrigin.armedPosterCorner.toPx()
+    val toCorner = (anchorNode?.cornerRadius ?: 14.dp).toPx() * s
+    val corner = fromCorner + (toCorner - fromCorner) * travel
+    val dst = SharedContainerMotion.fitRect(bitmap.width.toFloat(), bitmap.height.toFloat(), face)
+    cache.faceClip.reset()
+    cache.faceClip.addSquircleRect(face, corner, COUIRoundCorner.Normal.Weight, squircleEnabled = cache.squircle)
+    clipPath(cache.faceClip) {
+        drawImage(
+            image = bitmap,
+            srcOffset = IntOffset.Zero,
+            srcSize = IntSize(bitmap.width, bitmap.height),
+            dstOffset = IntOffset(dst.left.roundToInt(), dst.top.roundToInt()),
+            dstSize = IntSize(dst.width.roundToInt().coerceAtLeast(1), dst.height.roundToInt().coerceAtLeast(1)),
+            alpha = alpha,
+            filterQuality = FilterQuality.Medium,
         )
     }
 }
 
-/** 随进度变化的圆角裁剪：两侧读同一个进度，任一时刻圆角相同。只在绘制阶段读。 */
-@OptIn(ExperimentalSharedTransitionApi::class)
-private class AnimatedCornerClip(
-    private val cardRadius: Dp,
-    private val squircle: Boolean,
-) : SharedTransitionScope.OverlayClip {
-    private val path = Path()
-    override fun getClipPath(
-        sharedContentState: SharedTransitionScope.SharedContentState,
-        bounds: Rect,
-        layoutDirection: LayoutDirection,
-        density: Density,
-    ): Path {
-        val p = SharedContainerOrigin.progress?.value ?: 1f
-        path.reset()
-        val r = SharedContainerMotion.cornerPx(
-            cardPx = with(density) { cardRadius.toPx() },
-            screenPx = SharedContainerOrigin.screenCornerPx,
-            progress = p,
-            minInsetPx = SharedContainerMotion.minInset(bounds, SharedContainerOrigin.containerW, SharedContainerOrigin.containerH),
-        )
-        path.addSquircleRect(bounds, r, COUIRoundCorner.Normal.Weight, squircleEnabled = squircle)
-        return path
-    }
-}
-
-/** 点卡片进详情：先记下这张卡，再走原来的 openDrama。 */
+/** 点卡片进详情：先记下这张卡（位置、外形、已显示的海报），再走原来的 openDrama。 */
 internal fun HongguoViewModel.openDramaShared(card: DramaCard) {
     PlayerLaunchOrigin.disarm()
     val key = dramaSharedKey(card.id)
-    val token = ++SharedContainerOrigin.openToken
-    if (!SharedContainerOrigin.needsArmFrame(key)) {
-        openDrama(card)
-        return
-    }
-    // sync10：这张卡之前没挂 sharedBounds。先登记，让它在下一帧挂上并完成一次布局（共享元素要有起飞前的边界），
-    // 再推入详情——否则起点和终点在同一帧才出现，匹配不上就直接切换（首开无一镜到底的第二个成因）。
-    // 只多一帧（~16ms），按压反馈本身是即时的。
-    SharedContainerOrigin.arm(key)
-    val choreographer = android.view.Choreographer.getInstance()
-    choreographer.postFrameCallback {
-        choreographer.postFrameCallback { if (SharedContainerOrigin.openToken == token) openDrama(card) }
-    }
+    ++SharedContainerOrigin.openToken
+    // sync17-c：卡片节点平时就登记着，位置现取——不用再像 sync10 那样等它挂上 sharedBounds、多等一帧才导航。
+    val app = getApplication<android.app.Application>()
+    SharedContainerOrigin.armFrom(key) { PosterColors.memoryBitmap(app, card.cover)?.asImageBitmap() }
+    openDrama(card)
 }
 
 /** 收藏 / 观看历史 / 片单条目：没有续播点时进详情（一镜到底）；有续播点时照旧直接进播放器。 */
@@ -430,7 +722,8 @@ internal fun HongguoViewModel.openLibraryShared(entry: LibraryEntry) {
     // 一镜到底（PlayerLaunch.kt），卡片点击时已登记锚点；起播逻辑（openLibrary）不变、照样立即开始。
     if (state.value.libraryResumeFor(entry.card.id) == null) {
         PlayerLaunchOrigin.disarm()
-        SharedContainerOrigin.arm(dramaSharedKey(entry.card.id))
+        val app = getApplication<android.app.Application>()
+        SharedContainerOrigin.armFrom(dramaSharedKey(entry.card.id)) { PosterColors.memoryBitmap(app, entry.card.cover)?.asImageBitmap() }
     } else {
         PlayerLaunchOrigin.armOffered(entry.card.id)
     }

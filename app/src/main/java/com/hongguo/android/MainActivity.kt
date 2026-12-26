@@ -620,8 +620,10 @@ class MainActivity : ComponentActivity() {
                                 // playerLaunch.reveal 走；退出时由 reveal 淡出，这里只把它多留一个淡出时长（.99 不可见）。
                                 enter = if (launchManaged) EnterTransition.None
                                     else slideInVertically(AppMotion.offsetSpring()) { it / AppMotion.OverlayRiseDivisor },
+                                // sync17-c：退出时播放器一边下沉一边按 COUI 淡化时长淡出，露出下面早已画好的详情页。原来只下沉 1/8 屏、
+                                // 全程不透明——视频画面一关只剩黑底 + 控件，下沉弹簧走完（约 0.6s）才整块撤掉，看起来是“黑一下再硬切”。
                                 exit = if (launchManaged) fadeOut(tween(AppMotion.FadeMillis), targetAlpha = .99f)
-                                    else slideOutVertically(AppMotion.offsetSpring()) { it / AppMotion.OverlayRiseDivisor },
+                                    else slideOutVertically(AppMotion.offsetSpring()) { it / AppMotion.OverlayRiseDivisor } + fadeOut(AppMotion.fadeSpec()),
                             ) {
                                 // False as soon as the player starts closing, not when the exit animation ends.
                                 val playerOpenActive = transition.targetState == EnterExitState.Visible

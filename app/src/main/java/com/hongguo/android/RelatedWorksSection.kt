@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -248,6 +249,32 @@ internal fun RelatedWorksSection(
                 // DialogButtonBar 没有单按钮 testTag，确认按钮的 tag 落在按钮栏上。
                 modifier = Modifier.testTag("related_reserve_confirm"),
             )
+        }
+    }
+}
+
+/**
+ * sync17-c：相关作品占位。和 [RelatedWorksSection] 同一套排版——同样的标题、同样 104dp 宽 / 140dp 高的海报格、
+ * 下面 2 行 bodyS 标题 + 1 行 bodyXS 说明的文字高度——所以数据到了在原位淡入，这一格高度不变，下面的选集不被推动。
+ * COUI 没有骨架屏组件，海报格用 [Cover] 同款圆角与 container4 底色（即海报加载前的样子）。
+ */
+@Composable
+internal fun RelatedWorksSkeleton(horizontalPadding: Int = 0) {
+    val colors = COUITheme.colorScheme
+    Column(Modifier.clearAndSetSemantics { }, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("相关作品",
+            style = COUITheme.textStyles.headlineXS.copy(fontWeight = FontWeight.SemiBold),
+            modifier = Modifier.padding(horizontal = horizontalPadding.dp),
+            color = colors.labelPrimary,
+        )
+        Row(Modifier.fillMaxWidth().padding(horizontal = horizontalPadding.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            repeat(3) {
+                Column(Modifier.width(104.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Box(Modifier.fillMaxWidth().height(140.dp).clip(DramaPosterShape).background(colors.container4))
+                    Text("", style = COUITheme.textStyles.bodyS, fontWeight = FontWeight.Medium, minLines = 2, maxLines = 2)
+                    Text("", style = COUITheme.textStyles.bodyXS, minLines = 1, maxLines = 1)
+                }
+            }
         }
     }
 }

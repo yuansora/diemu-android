@@ -368,7 +368,7 @@ private fun TheaterResumeCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Cover(entry.card.cover, Modifier.width(80.dp).aspectRatio(DramaPosterRatio))
+            Cover(entry.card.cover, Modifier.sharedPosterSource(dramaSharedKey(entry.card.id)).width(80.dp).aspectRatio(DramaPosterRatio))
             Column(
                 modifier = Modifier.weight(1f).heightIn(min = 112.dp).padding(vertical = 4.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
@@ -486,7 +486,7 @@ private fun CinemaPosterTile(
             .testTag(itemTag),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Cover(entry.card.cover, Modifier.fillMaxWidth().aspectRatio(DramaPosterRatio)) {
+        Cover(entry.card.cover, Modifier.sharedPosterSource(dramaSharedKey(entry.card.id)).fillMaxWidth().aspectRatio(DramaPosterRatio)) {
             // 海报底部渐变遮罩：保证白字在任何海报上都可读，是图片上的遮罩不是 UI 主题色，保留黑色 alpha。
             Box(
                 modifier = Modifier
@@ -578,7 +578,7 @@ internal fun LibraryPosterCell(
             .testTag(tag),
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Cover(entry.card.cover, Modifier.fillMaxWidth().aspectRatio(DramaPosterRatio)) {
+        Cover(entry.card.cover, Modifier.sharedPosterSource(dramaSharedKey(entry.card.id)).fillMaxWidth().aspectRatio(DramaPosterRatio)) {
             // 海报底部进度条：轨道是海报上的白色半透明，填充用 COUI primary。
             if (showProgress) WatchProgress(entry, track = Color.White.copy(alpha = .3f),
                 fill = COUITheme.colorScheme.primary, modifier = Modifier.align(Alignment.BottomCenter))

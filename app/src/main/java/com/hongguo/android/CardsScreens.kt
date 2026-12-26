@@ -304,7 +304,7 @@ private fun WaterfallCard(card: DramaCard, tag: String, modifier: Modifier = Mod
     val styles = COUITheme.textStyles
     Card(onClick = onClick, modifier = modifier.sharedContainerSource(dramaSharedKey(card.id)).testTag(tag)) {
         Column {
-            PosterImage(card.cover, Modifier.fillMaxWidth().aspectRatio(DramaPosterRatio).background(colors.container4))
+            PosterImage(card.cover, Modifier.sharedPosterSource(dramaSharedKey(card.id), 0.dp).fillMaxWidth().aspectRatio(DramaPosterRatio).background(colors.container4))
             Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(card.title, color = colors.labelPrimary, style = styles.bodyM.copy(fontWeight = FontWeight.SemiBold),
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -449,7 +449,7 @@ private fun CardsDiscoverList(state: HongguoUiState, model: HongguoViewModel, li
                 modifier = Modifier.fillMaxWidth().sharedContainerSource(dramaSharedKey(card.id), cornerRadius = 16.dp).animateItem(fadeInSpec = AppMotion.fadeSpec(), placementSpec = AppMotion.offsetSpring(), fadeOutSpec = AppMotion.fadeSpec()).testTag("cards_discover_$index"),
                 cornerRadius = 16.dp) {
                 Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Cover(card.cover, Modifier.width(73.dp).height(104.dp))
+                    Cover(card.cover, Modifier.sharedPosterSource(dramaSharedKey(card.id)).width(73.dp).height(104.dp))
                     Column(Modifier.weight(1f).heightIn(min = 104.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Text(card.title, color = colors.labelPrimary,
                             style = styles.bodyL.copy(fontWeight = FontWeight.Bold),

@@ -133,6 +133,8 @@ data class HongguoUiState(
     val reviewFirstPage: SeriesReviewPage? = null,
     /** Other seasons and same-IP works of the selected drama; empty when unavailable. */
     val related: List<RelatedWork> = emptyList(),
+    /** sync17-c：相关作品还在取（详情页为它预留固定高度的占位，数据到了原位淡入，不推动下面的选集）。 */
+    val relatedLoading: Boolean = false,
     val suggestions: List<String> = emptyList(),
     val searchHistory: List<String> = emptyList(),
     val rankBoard: RankBoard = RankBoard.ALL,
@@ -1460,7 +1462,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         mutableState.update {
             it.copy(
                 selectedCard = card, detail = detail, loadingDetail = false, detailError = null,
-                related = emptyList(), reviewFirstPage = null, video = null, queuedNextVideo = null,
+                related = emptyList(), relatedLoading = false, reviewFirstPage = null, video = null, queuedNextVideo = null,
                 preparing = false, preparationStage = "", playbackError = null, episodePosition = selected,
                 playbackStatus = "", firstFrameRendered = false, resumePositionMs = position ?: 0,
                 resumePlayWhenReady = true, playerOpen = true, detailReturnsToPlayer = false,
@@ -1485,12 +1487,16 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
 
     private fun loadRelatedWorks(seriesId: String, version: Int) {
         relatedJob?.cancel()
+        mutableState.update { it.copy(relatedLoading = true) }
         relatedJob = viewModelScope.launch {
             // Secondary content: a failure leaves the section out without affecting the drama itself.
             val works = try { repository.related(seriesId) }
                 catch (error: CancellationException) { throw error }
-                catch (_: Exception) { return@launch }
-            if (version == detailVersion) mutableState.update { it.copy(related = works) }
+                catch (_: Exception) {
+                    if (version == detailVersion) mutableState.update { it.copy(relatedLoading = false) }
+                    return@launch
+                }
+            if (version == detailVersion) mutableState.update { it.copy(related = works, relatedLoading = false) }
             // The related plan carries no release date; look up the few upcoming works one by one.
             for (work in works.filter { it.upcoming }.take(3)) {
                 val text = try { repository.upcomingRelease(work) }
@@ -1525,7 +1531,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         }
         val version = ++detailVersion
         mutableState.update {
-            it.copy(selectedCard = card, detail = null, loadingDetail = true, detailError = null, related = emptyList(), reviewFirstPage = null,
+            it.copy(selectedCard = card, detail = null, loadingDetail = true, detailError = null, related = emptyList(), relatedLoading = false, reviewFirstPage = null,
                 offlinePlayback = false,
                 video = null, queuedNextVideo = null, preparing = false, preparationStage = "", playbackError = null,
                 episodePosition = -1, playbackStatus = "", firstFrameRendered = false, resumePositionMs = 0,
@@ -1829,7 +1835,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
             if (exitToOrigin) {
                 it.copy(
                     selectedCard = null, detail = null, loadingDetail = false, detailError = null,
-                    related = emptyList(), reviewFirstPage = null,
+                    related = emptyList(), relatedLoading = false, reviewFirstPage = null,
                     playerOpen = false, video = null, queuedNextVideo = null, preparing = false,
                     preparationStage = "", playbackError = null, playbackStatus = "", episodePosition = -1,
                     firstFrameRendered = false, resumePlayWhenReady = true,

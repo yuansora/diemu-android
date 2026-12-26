@@ -19,6 +19,11 @@ import coil.request.SuccessResult
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.theme.ColorSchemeMode
 import io.github.suqi8.coui.kmp.theme.ThemeController
+import io.github.suqi8.coui.kmp.theme.ThemePaletteStyle
+import androidx.compose.animation.Animatable
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.toArgb
+import com.hongguo.android.ui.AppMotion
 import java.util.concurrent.Executors
 import java.util.concurrent.ThreadFactory
 
@@ -58,36 +63,140 @@ internal object PosterColors {
         }, "poster-color").apply { isDaemon = true }
     })
 
+    /**
+     * sync17-b：每存进一个结果加一。详情页读它，所以颜色晚到时详情页能收到并平滑过渡（不再只在首帧读一次）。
+     * 后台线程写 snapshot 状态是安全的，下一帧生效。
+     */
+    val revision = androidx.compose.runtime.mutableIntStateOf(0)
+
+    /** 详情页正在等的海报；图片加载监听看到它就走加急队列。 */
+    @Volatile var wanted: Set<String> = emptySet()
+
+    /** 加急单线程（普通优先级）：点开详情时那一张不排在列表预取的长队后面。 */
+    private val urgent = Executors.newSingleThreadExecutor(ThreadFactory { runnable ->
+        Thread(runnable, "poster-color-urgent").apply { isDaemon = true }
+    })
+    private val pendingUrgent = HashSet<String>()
+
+    /** 缓存键一律去掉首尾空白：列表用原样的 card.cover，详情用 trim 过的，以前两边可能对不上。 */
+    internal fun keyOf(url: String): String = url.trim()
+
     fun cached(url: String): Int? = palette(url)?.average
 
-    fun palette(url: String): PosterPalette? = if (url.isBlank()) null else synchronized(cache) { cache[url] }
+    fun palette(url: String): PosterPalette? {
+        val key = keyOf(url)
+        return if (key.isBlank()) null else synchronized(cache) { cache[key] }
+    }
+
+    private fun store(url: String, palette: PosterPalette) {
+        synchronized(cache) { cache[keyOf(url)] = palette }
+        revision.intValue++
+    }
 
     /** 测试用：直接放一个结果。 */
-    internal fun put(url: String, argb: Int) {
-        synchronized(cache) { cache[url] = PosterPalette(argb, argb, argb) }
-    }
+    internal fun put(url: String, argb: Int) = store(url, PosterPalette(argb, argb, argb))
 
     /** 已有结果或正在算就跳过；否则在后台从 Coil 磁盘缓存解码取色。 */
     fun ensure(context: Context, url: String) {
-        if (url.isBlank() || !url.startsWith("http")) return
+        val key = keyOf(url)
+        if (key.isNotEmpty() && key in wanted) return ensureUrgent(context, url)
+        if (key.isBlank() || !key.startsWith("http")) return
         synchronized(cache) {
-            if (cache[url] != null || !pending.add(url)) return
+            if (cache[key] != null || !pending.add(key)) return
         }
         val app = context.applicationContext
         worker.execute {
             try {
                 val color = runCatching { fromDiskCache(app, url) }.getOrNull()
-                if (color != null) synchronized(cache) { cache[url] = color }
+                if (color != null) store(url, color)
             } finally {
-                synchronized(cache) { pending.remove(url) }
+                synchronized(cache) { pending.remove(key) }
             }
         }
     }
 
+    /** 同 [ensure]，但走加急队列，不管普通队列里是否已排着它。 */
+    fun ensureUrgent(context: Context, url: String) {
+        val key = keyOf(url)
+        if (key.isBlank() || !key.startsWith("http")) return
+        synchronized(cache) {
+            if (cache[key] != null || !pendingUrgent.add(key)) return
+        }
+        val app = context.applicationContext
+        urgent.execute {
+            try {
+                val color = runCatching { fromMemoryCache(app, url) ?: fromDiskCache(app, url) }.getOrNull()
+                if (color != null) store(url, color)
+            } finally {
+                synchronized(cache) { pendingUrgent.remove(key) }
+            }
+        }
+    }
+
+    /**
+     * 点卡片那一刻调用（主线程同步）：卡片上那张图多半就在 Coil 内存缓存里，直接拿它的位图算（缩到 16×16，
+     * 几毫秒），结果随这次打开带进详情页首帧。内存里没有就交给加急队列从磁盘缓存算。
+     */
+    fun captureAtTap(context: Context, url: String) {
+        val key = keyOf(url)
+        if (key.isBlank()) return
+        wanted = setOf(key)
+        if (palette(key) != null) return
+        val now = runCatching { fromMemoryCache(context.applicationContext, url) }.getOrNull()
+        if (now != null) store(url, now) else ensureUrgent(context, url)
+    }
+
+    /** Coil 内存缓存里这张图（键的 data 部分等于地址的任一条，取最大的那张）。 */
+    private fun fromMemoryCache(context: Context, url: String): PosterPalette? {
+        val memory = context.imageLoader.memoryCache ?: return null
+        val wantedKeys = setOf(url, keyOf(url))
+        val bitmap = memory.keys.filter { it.key in wantedKeys }
+            .mapNotNull { memory[it]?.bitmap }
+            .maxByOrNull { it.width * it.height } ?: return null
+        return paletteOf(bitmap)
+    }
+
     private fun fromDiskCache(context: Context, url: String): PosterPalette? {
         val diskCache = context.imageLoader.diskCache ?: return null
-        val snapshot = diskCache.openSnapshot(url) ?: return null
+        val snapshot = diskCache.openSnapshot(url) ?: diskCache.openSnapshot(keyOf(url)) ?: return null
         return snapshot.use { decodeAverage(it.data.toFile().absolutePath) }
+    }
+
+    /** 从一张已解码的位图取色。硬件位图先拷成软件位图（只读不改原图）。 */
+    internal fun paletteOf(source: Bitmap): PosterPalette? {
+        if (source.width <= 0 || source.height <= 0) return null
+        val soft = if (source.config == Bitmap.Config.HARDWARE) source.copy(Bitmap.Config.ARGB_8888, false) ?: return null
+            else source
+        try {
+            // 中位色用一张短边约 64px 的小图，平均色用 16×16。
+            val scale = (64f / minOf(soft.width, soft.height)).coerceAtMost(1f)
+            val mw = (soft.width * scale).toInt().coerceAtLeast(1)
+            val mh = (soft.height * scale).toInt().coerceAtLeast(1)
+            val mid = Bitmap.createScaledBitmap(soft, mw, mh, true)
+            return paletteOfDecoded(mid, recycle = mid !== soft)
+        } finally {
+            if (soft !== source) soft.recycle()
+        }
+    }
+
+    private fun paletteOfDecoded(decoded: Bitmap, recycle: Boolean): PosterPalette? {
+        val w = decoded.width
+        val h = decoded.height
+        val all = IntArray(w * h)
+        decoded.getPixels(all, 0, w, 0, 0, w, h)
+        val top = PosterColorMath.region(all, w, h, .25f, .75f, 0f, .15f)
+        val bottom = PosterColorMath.region(all, w, h, 0f, 1f, .72f, 1f)
+        val small = Bitmap.createScaledBitmap(decoded, SampleSize, SampleSize, true)
+        if (recycle && small !== decoded) decoded.recycle()
+        val pixels = IntArray(SampleSize * SampleSize)
+        small.getPixels(pixels, 0, SampleSize, 0, 0, SampleSize, SampleSize)
+        if (small !== decoded) small.recycle()
+        val average = PosterColorMath.averageArgb(pixels) ?: return null
+        return PosterPalette(
+            average = average,
+            topMedian = PosterColorMath.medianByLuma(top) ?: average,
+            bottomMedian = PosterColorMath.medianByLuma(bottom) ?: average,
+        )
     }
 
     private fun decodeAverage(path: String): PosterPalette? {
@@ -99,23 +208,7 @@ internal object PosterColors {
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         val decoded = BitmapFactory.decodeFile(path, options) ?: return null
-        val w = decoded.width
-        val h = decoded.height
-        val all = IntArray(w * h)
-        decoded.getPixels(all, 0, w, 0, 0, w, h)
-        val top = PosterColorMath.region(all, w, h, .25f, .75f, 0f, .15f)
-        val bottom = PosterColorMath.region(all, w, h, 0f, 1f, .72f, 1f)
-        val small = Bitmap.createScaledBitmap(decoded, SampleSize, SampleSize, true)
-        if (small !== decoded) decoded.recycle()
-        val pixels = IntArray(SampleSize * SampleSize)
-        small.getPixels(pixels, 0, SampleSize, 0, 0, SampleSize, SampleSize)
-        small.recycle()
-        val average = PosterColorMath.averageArgb(pixels) ?: return null
-        return PosterPalette(
-            average = average,
-            topMedian = PosterColorMath.medianByLuma(top) ?: average,
-            bottomMedian = PosterColorMath.medianByLuma(bottom) ?: average,
-        )
+        return paletteOfDecoded(decoded, recycle = true)
     }
 }
 
@@ -201,14 +294,49 @@ internal fun PosterColorMath.prefersDarkStatusIcons(topArgb: Int, scrimAlpha: Fl
 }
 
 /**
- * 底色收敛：限制饱和度和亮度区间，保证上面文字的对比度——深色模式亮度 10–22%、饱和度 ≤0.48；
- * 浅色模式亮度 76–88%、饱和度 ≤0.25。色相保留海报的。
+ * sync17-b 影院底色（参照用户 19:06 的 CapyPlayer 深色录屏取样：吞噬星空 #414A51、SWAPPED #5B5A37、迷雾镇 #262B38，
+ * 即 HSL 亮度约 0.18–0.30、饱和度约 0.10–0.25）。色相保留海报的；饱和度 <0.08 的灰海报保持灰，
+ * 否则夹到 0.12–0.25（深色）/ 0.15–0.35（浅色）；亮度深色夹到 0.18–0.30，浅色夹到 0.88–0.93。
+ * 白字（深色）/ 黑字（浅色）对比度 ≥ 4.5 由单测锁住。
  */
-internal fun PosterColorMath.clampPageTone(argb: Int, dark: Boolean): Int {
+internal fun PosterColorMath.cinemaBackdrop(argb: Int, dark: Boolean): Int {
     val hsl = rgbToHsl(argb)
-    val sat = hsl[1].coerceAtMost(if (dark) .48f else .25f)
-    val light = if (dark) hsl[2].coerceIn(.10f, .22f) else hsl[2].coerceIn(.76f, .88f)
+    val sat = if (hsl[1] < .08f) hsl[1] else if (dark) hsl[1].coerceIn(.12f, .25f) else hsl[1].coerceIn(.15f, .35f)
+    val light = if (dark) hsl[2].coerceIn(.18f, .30f) else hsl[2].coerceIn(.88f, .93f)
     return hslToRgb(hsl[0], sat, light)
+}
+
+/**
+ * COUITheme 在深色下会把 L* 低于系统深色风格（增强 0 / 适中 8 / 柔和 20）的页面底色换成中性灰
+ * （PlatformDarkStyle.kt applyDarkBackgroundLightness，嵌套主题继承外层值）。海报底色若低于外层 App 底色的 L*，
+ * 就沿海报色相把 HSL 亮度抬到刚好高过它，免得被换成灰、看不出取色。
+ */
+internal fun PosterColorMath.liftAboveLstar(argb: Int, minLstar: Float): Int {
+    if (lstar(argb) > minLstar + .5f) return argb
+    val hsl = rgbToHsl(argb)
+    var l = hsl[2]
+    var out = argb
+    while (l < .6f && lstar(out) <= minLstar + .5f) {
+        l += .005f
+        out = hslToRgb(hsl[0], hsl[1], l)
+    }
+    return out
+}
+
+/** CIE L* of an opaque color. */
+internal fun PosterColorMath.lstar(argb: Int): Float {
+    val y = relativeLuminance(argb).toFloat()
+    return if (y > 216f / 24389f) 116f * Math.cbrt(y.toDouble()).toFloat() - 16f else y * 24389f / 27f
+}
+
+/** 旧名保留给大图底边过渡色：同一套影院底色收敛。 */
+internal fun PosterColorMath.clampPageTone(argb: Int, dark: Boolean): Int = cinemaBackdrop(argb, dark)
+
+/** WCAG contrast ratio of two opaque colors. */
+internal fun PosterColorMath.contrast(a: Int, b: Int): Double {
+    val la = relativeLuminance(a)
+    val lb = relativeLuminance(b)
+    return (maxOf(la, lb) + .05) / (minOf(la, lb) + .05)
 }
 
 /** HSL in [0,360) / 0..1 / 0..1 (plain Kotlin so unit tests need no Android classes). */
@@ -267,36 +395,73 @@ internal val LocalPosterTintEnabled = staticCompositionLocalOf { false }
 internal val LocalPosterSeedOverride = staticCompositionLocalOf<Color?> { null }
 
 /**
- * 详情页的海报取色主题。种子在第一次组合时按 [coverUrl] 读一次缓存并记住：之后到达的取色结果不会让
- * 这一次打开中途换色。深浅色跟随 App（当前 COUI 配色的 isDark）。
+ * 详情页的海报取色主题（sync17-b 返工）。
+ *  - 颜色来源：点卡片时 [PosterColors.captureAtTap] 已从卡片位图同步算好（首帧就有）；没算好的在后台加急算，
+ *    这里通过 [PosterColors.revision] 收到后继续生效，不再「首帧没有就整页不变色」。
+ *  - 配色：COUI ThemeController 的 Monet + `ThemePaletteStyle.Fidelity`（保持海报原色相，CovePlayer 也用 fidelity）。
+ *  - 整页底色：海报色本身做的影院底色（[cinemaBackdrop]），卡片是底色上的半透明浅色叠加，跟着底色变。
+ *  - 过渡：底色 / 卡片 / 主色用 Animatable 按 COUI 300ms COUIMoveEase 补间；Animatable 按这次打开的海报地址
+ *    新建，起点是这次打开首帧的颜色（有色就是海报色，没色就是中性 App 底色），绝不沿用上一页的颜色。
+ *  - 子树结构不随有没有颜色变化（始终包同一个 COUITheme），一镜到底 / 预热 / 状态不受影响。
  */
 @Composable
-internal fun PosterTintedTheme(coverUrl: String, content: @Composable () -> Unit) {
+internal fun PosterTintedTheme(coverUrl: String, fallbackUrl: String? = null, content: @Composable () -> Unit) {
     val enabled = LocalPosterTintEnabled.current
     val override = LocalPosterSeedOverride.current
-    // 同一次读缓存：种子、状态栏顶部色、底部过渡色一起定下，这一次打开中途不变。
-    val posterPalette = remember(coverUrl, enabled) { if (enabled) PosterColors.palette(coverUrl) else null }
-    val seed = remember(coverUrl, enabled, override, posterPalette) {
-        override ?: posterPalette?.average?.let(::Color)
+    val appColors = COUITheme.colorScheme
+    val dark = appColors.isDark
+    // 卡片封面优先（详情显示的也是它），空或没取到时用详情数据里的封面。
+    val candidates = listOfNotNull(coverUrl, fallbackUrl).map(PosterColors::keyOf).filter(String::isNotEmpty).distinct()
+    val key = candidates.firstOrNull().orEmpty()
+    val context = LocalContext.current
+    @Suppress("UNUSED_VARIABLE") val revision = PosterColors.revision.intValue
+    val posterPalette = if (enabled) candidates.firstNotNullOfOrNull(PosterColors::palette) else null
+    if (enabled && candidates.isNotEmpty()) {
+        LaunchedEffect(candidates) {
+            PosterColors.wanted = candidates.toSet()
+            if (candidates.none { PosterColors.palette(it) != null }) candidates.forEach { PosterColors.ensureUrgent(context, it) }
+        }
     }
-    if (enabled && seed == null && coverUrl.isNotBlank()) {
-        val context = LocalContext.current
-        LaunchedEffect(coverUrl) { PosterColors.ensure(context, coverUrl) }
+    val seed = override ?: posterPalette?.average?.let(::Color)
+    val seedColors = seed?.let {
+        val controller = remember(it, dark) {
+            ThemeController(
+                colorSchemeMode = if (dark) ColorSchemeMode.MonetDark else ColorSchemeMode.MonetLight,
+                keyColor = it,
+                paletteStyle = ThemePaletteStyle.Fidelity,
+            )
+        }
+        controller.currentColors()
     }
-    if (seed == null) {
-        CompositionLocalProvider(LocalPosterPalette provides null, content = content)
-        return
-    }
-    val dark = COUITheme.colorScheme.isDark
-    val controller = remember(seed, dark) {
-        ThemeController(colorSchemeMode = if (dark) ColorSchemeMode.MonetDark else ColorSchemeMode.MonetLight, keyColor = seed)
-    }
-    COUITheme(controller) {
-        val colors = COUITheme.colorScheme
-        val palette = remember(colors) { couiHongguoPalette(colors) }
-        val bridged = remember(palette, colors) { palette.couiBridgedColorScheme(colors) }
+    val base = seedColors ?: appColors
+    val pageTarget = seed?.let {
+        val tone = PosterColorMath.cinemaBackdrop(it.toArgb(), dark)
+        Color(if (dark) PosterColorMath.liftAboveLstar(tone, PosterColorMath.lstar(appColors.backgroundWithCard.toArgb())) else tone)
+    } ?: appColors.backgroundWithCard
+    val cardTarget = if (seed != null) PosterCardOverlay(dark).compositeOver(pageTarget) else appColors.cardBackground
+    val primaryTarget = base.primary
+    val spec = AppMotion.selectColorSpec()
+    val page = remember(key) { Animatable(pageTarget) }
+    val card = remember(key) { Animatable(cardTarget) }
+    val primary = remember(key) { Animatable(primaryTarget) }
+    LaunchedEffect(page, pageTarget) { page.animateTo(pageTarget, spec) }
+    LaunchedEffect(card, cardTarget) { card.animateTo(cardTarget, spec) }
+    LaunchedEffect(primary, primaryTarget) { primary.animateTo(primaryTarget, spec) }
+    val colors = base.copy(
+        backgroundWithCard = page.value,
+        background = page.value,
+        cardBackground = card.value,
+        primary = primary.value,
+    )
+    COUITheme(colors = colors) {
+        val themed = COUITheme.colorScheme
+        val palette = remember(themed.primary, themed.backgroundWithCard, themed.cardBackground, base) { couiHongguoPalette(themed) }
+        val bridged = remember(palette, themed.primary, themed.backgroundWithCard, base) { palette.couiBridgedColorScheme(themed) }
         CompositionLocalProvider(LocalHongguoPalette provides palette, LocalPosterPalette provides posterPalette) {
             MaterialTheme(colorScheme = bridged, content = content)
         }
     }
 }
+
+/** 影院底色上的卡片：半透明浅色叠加（深色白 8%，浅色白 55%），跟着底色变。 */
+internal fun PosterCardOverlay(dark: Boolean): Color = if (dark) Color.White.copy(alpha = .08f) else Color.White.copy(alpha = .55f)

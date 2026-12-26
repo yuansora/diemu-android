@@ -110,12 +110,11 @@ class Sync17Test {
         assertEquals(argb(255, 1, 2, 3), PosterColors.cached("https://example.invalid/a.jpg"))
         assertNull(PosterColors.cached(""))
         val code = src("PosterColor.kt")
-        // 种子只按封面地址 / 开关 remember 一次，不订阅后来到达的结果。
-        assertTrue(code.contains("val posterPalette = remember(coverUrl, enabled) { if (enabled) PosterColors.palette(coverUrl) else null }"))
-        // 交给 COUI 的 Monet 种子配色，深浅跟随 App。
-        assertTrue(code.contains("ColorSchemeMode.MonetDark else ColorSchemeMode.MonetLight, keyColor = seed"))
+        // sync17-b：颜色晚到也收得到（订阅 revision），交给 COUI Monet Fidelity 配色。
+        assertTrue(code.contains("val revision = PosterColors.revision.intValue"))
+        assertTrue(code.contains("paletteStyle = ThemePaletteStyle.Fidelity"))
         // 详情页（三种布局共用 CinemaDetailScreen）和预热都走这条路。
-        assertTrue(src("DetailScreen.kt").contains("PosterTintedTheme(state.selectedCard?.cover?.trim().orEmpty())"))
+        assertTrue(src("DetailScreen.kt").contains("PosterTintedTheme(state.selectedCard?.cover?.trim().orEmpty(), state.detail?.cover)"))
         assertTrue(src("DetailWarmup.kt").contains("LocalPosterSeedOverride provides WarmupSeed"))
     }
 

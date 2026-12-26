@@ -69,9 +69,12 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -125,7 +128,7 @@ internal fun CinemaDetailScreen(
 ) {
     // sync17：详情页按海报取色（PosterColor.kt）。种子用卡片上那张封面（列表里已经加载过、颜色多半已算好），
     // 进页面时读一次，这一次打开不中途换色。一镜到底 / 预热不受影响：包的是同一棵子树，只换配色。
-    PosterTintedTheme(state.selectedCard?.cover?.trim().orEmpty()) {
+    PosterTintedTheme(state.selectedCard?.cover?.trim().orEmpty(), state.detail?.cover) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // During rotation the new window bounds can arrive before the orientation changes.
         // A portrait-height measurement would clamp both landscape scroll positions.
@@ -145,33 +148,41 @@ private fun Color.blendWith(other: Color, fraction: Float): Color = Color(
 )
 
 /**
- * The detail hero's ambient backdrop: gradient base, the cover blurred at
- * 28dp, and the vignette that melts it into the page background. Since round
- * 16 it has exactly one placement — inside the hero list item. Round 15's
- * second placement (a fixed copy behind the list in the info pane) was the
- * page's double-draw bug: the same cover painted twice from two anchors.
- * Pull-down continuity is now the hero item's own upward gradient extension,
- * which scrolls with the item. The blur itself is unchanged (28dp
- * RenderEffect, same scale headroom).
+ * sync17-b「下拉露出海报」（照 CapyPlayer 录屏）：模糊大图固定在列表背后，只随正常上滚一起走，
+ * 不跟 COUI overscroll 下拉移动、不缩放不拉伸；COUI 自带回弹把列表内容（含大图底边过渡带）往下推，
+ * 于是露出更多海报。图层画「槽位高度 + 额外高度」并 top 对齐 Crop，下拉时下面有图可露。
+ * 仍然只有这一处画模糊封面（hero item 里不再画），不会出现 round 15 的「画两遍」。
+ * [scrollPx] 只在 graphicsLayer 里读，滚动不触发重组。
  */
 @Composable
-private fun DetailAmbientBackdrop(
+private fun DetailPinnedBackdrop(
     coverUrl: String,
     coverRequest: ImageRequest?,
+    slotHeight: Dp,
+    revealHeight: Dp,
+    scrollPx: () -> Float?,
     modifier: Modifier = Modifier,
 ) {
-    val posterPalette = LocalPosterPalette.current
-    val pageDark = COUITheme.colorScheme.isDark
-    val bottomTone = remember(posterPalette, pageDark) {
-        posterPalette?.let { Color(PosterColorMath.clampPageTone(it.bottomMedian, pageDark)) }
-    }
-    Box(modifier.clip(RoundedCornerShape(0.dp))) {
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(slotHeight + revealHeight)
+            .graphicsLayer {
+                // 只随列表正常滚动上移；首项滚出后整层不画（不会从透明区透出来）。
+                val y = scrollPx()
+                alpha = if (y == null) 0f else 1f
+                translationY = -(y ?: 0f)
+            }
+            .clip(RoundedCornerShape(0.dp))
+            .testTag("detail_pinned_backdrop"),
+    ) {
         val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     scaleX = 1.24f
                     scaleY = 1.24f
+                    transformOrigin = TransformOrigin(0.5f, 0f)
                 }
                 .blur(28.dp)
         } else {
@@ -181,6 +192,7 @@ private fun DetailAmbientBackdrop(
                     scaleX = 1.18f
                     scaleY = 1.18f
                     alpha = 0.55f
+                    transformOrigin = TransformOrigin(0.5f, 0f)
                 }
         }
         Box(
@@ -194,31 +206,61 @@ private fun DetailAmbientBackdrop(
                 model = coverRequest,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
                 modifier = blurModifier,
             )
         }
-        // Soft ambient vignette & seamless bottom melt into the current theme background.
-        // The vignette itself is pure black over the photo (a photo scrim, not UI chrome),
-        // so it stays black in both themes; only its bottom stop follows the theme.
+        // 顶部压暗（照片上的黑色 scrim，两种主题都是黑）固定在图上：0 → 0.36，槽位 48% 处 0.16，之后保持 0.16，
+        // 下拉露出的部分和静止时中段一样暗，不出断层。
+        val density = LocalDensity.current
+        val midPx = with(density) { (slotHeight * 0.48f).toPx() }
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = 0.36f),
+                    1f to Color.Black.copy(alpha = 0.16f),
+                    startY = 0f,
+                    endY = midPx,
+                ),
+            ),
+        )
+    }
+}
+
+/**
+ * 大图底边融进页面底色的过渡带：在 hero item 里，跟内容一起被 COUI 回弹推下去。
+ * 槽位 48% 以上透明（压暗在固定图层上），往下经海报下部 28% 中位色收敛后的色调（sync17），到底边是页面底色；
+ * 底边以下再垫 [revealHeight] 高的页面底色，盖住固定图层多画出来的那截，静止和上滚时都看不到。
+ */
+@Composable
+private fun DetailHeroFade(slotHeight: Dp, revealHeight: Dp, modifier: Modifier = Modifier) {
+    val posterPalette = LocalPosterPalette.current
+    val pageDark = COUITheme.colorScheme.isDark
+    val bottomTone = remember(posterPalette, pageDark) {
+        posterPalette?.let { Color(PosterColorMath.clampPageTone(it.bottomMedian, pageDark)) }
+    }
+    val page = COUITheme.colorScheme.backgroundWithCard
+    Box(modifier.fillMaxWidth().height(slotHeight)) {
+        Box(
+            Modifier.fillMaxSize().background(
+                bottomTone?.let { tone ->
+                    Brush.verticalGradient(
+                        0.48f to Color.Transparent,
+                        0.8f to tone.copy(alpha = 0.6f),
+                        1.0f to page,
+                    )
+                } ?: Brush.verticalGradient(
+                    0.48f to Color.Transparent,
+                    1.0f to page,
+                ),
+            ),
+        )
         Box(
             Modifier
-                .fillMaxSize()
-                .background(
-                    // sync17：取到海报色时，底边先经过海报下部 28% 的中位色（按深浅色收敛过亮度 / 饱和度）再接页面底色，
-                    // 过渡带着海报自己的色调，不是灰。没取色时和原来一样。
-                    bottomTone?.let { tone ->
-                        Brush.verticalGradient(
-                            0.0f to Color.Black.copy(alpha = 0.36f),
-                            0.48f to Color.Black.copy(alpha = 0.16f),
-                            0.8f to tone.copy(alpha = 0.6f),
-                            1.0f to COUITheme.colorScheme.backgroundWithCard,
-                        )
-                    } ?: Brush.verticalGradient(
-                        0.0f to Color.Black.copy(alpha = 0.36f),
-                        0.48f to Color.Black.copy(alpha = 0.16f),
-                        1.0f to COUITheme.colorScheme.backgroundWithCard,
-                    ),
-                ),
+                .fillMaxWidth()
+                .height(revealHeight)
+                .offset(y = slotHeight)
+                .background(page),
         )
     }
 }
@@ -283,6 +325,9 @@ private fun CinemaDetailContent(
     // Exactly the foreground hero row's height (posterTop + posterHeight + its 4.dp bottom
     // padding), so the ambient backdrop and the foreground never disagree about the hero's size.
     val backdropHeight = posterTop + posterHeight + 4.dp
+    // 下拉能露出的额外海报高度：半屏。COUI 的拖拽阻尼按整屏高度收敛（COUI 回弹阻尼，原样未改），
+    // 实际手指下拉一般到不了半屏；超过时露出的是页面底色，过渡带照样无断层。
+    val pullRevealHeight = LocalWindowInfo.current.containerDpSize.height * 0.5f
     // One scroll behaviour for the whole page: it consumes the lists' nested scroll (so the
     // COUI overscroll bounce has somewhere to go) and drives the top bar's progressive glow.
     val scrollBehavior = COUIScrollBehavior()
@@ -323,15 +368,16 @@ private fun CinemaDetailContent(
         // blurs sample the host's layer. Recording this scrolling column into a backdrop
         // nobody consumed made pull-downs surface blank frames instead of the page.
         Box(Modifier.fillMaxSize().background(COUITheme.colorScheme.backgroundWithCard)) {
-            // Round 15's fixed copy of DetailAmbientBackdrop behind this list was
-            // removed in round 16: it was the detail page's "drawn twice" bug —
-            // the same blurred cover painted twice from two different anchors
-            // (frame-proven in the round-15 acceptance recording: the cover
-            // appears twice with a hard seam during pull-down, and the fixed
-            // photo layer shows through the list's transparent areas while
-            // scrolling). Pull-down continuity now comes from a gradient strip
-            // inside the hero item itself (see the hero item below), which
-            // scrolls with the item and can never duplicate the backdrop.
+            // sync17-b：模糊封面固定在列表背后，只跟真实滚动上移（下拉时不动，露出更多海报）。
+            // 和 round 15 的「画两遍」不同：hero item 里不再画封面，只画过渡带，并用底色垫住图层多画的那截，
+            // 所以封面只有这一份，也不会从列表的透明区透出来。
+            DetailPinnedBackdrop(
+                coverUrl = coverUrl,
+                coverRequest = coverRequest,
+                slotHeight = backdropHeight,
+                revealHeight = pullRevealHeight,
+                scrollPx = { if (infoList.firstVisibleItemIndex == 0) infoList.firstVisibleItemScrollOffset.toFloat() else null },
+            )
             CouiLazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -344,40 +390,9 @@ private fun CinemaDetailContent(
                 // Full-bleed backdrop, uncut poster and adjacent detail information
                 item(key = "hero") {
                     Box(modifier = Modifier.fillMaxWidth()) {
-                        // Upward gradient extension (round 16): a strip drawn
-                        // inside this item, above the backdrop's top edge, in
-                        // the backdrop's own top tones (its base containerRed
-                        // darkened by the same black vignette stops the
-                        // backdrop itself applies — 0.52 at the far end easing
-                        // to the backdrop's 0.36 top tone at the junction). At
-                        // rest it sits above the list's top edge and is never
-                        // visible, so the resting hero — blur strength and
-                        // extent included — is untouched; on a pull-down it
-                        // covers the exposed strip with a gradient continuous
-                        // with the backdrop instead of the pane's light
-                        // background. It is part of the item, so it scrolls
-                        // with the hero and can never paint a second copy of
-                        // the cover (the round-15 fixed-layer bug). 240dp
-                        // covers any realistic overscroll displacement.
-                        val heroTopTone = COUITheme.colorScheme.containerRed
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(240.dp)
-                                .offset(y = (-240).dp)
-                                .background(
-                                    Brush.verticalGradient(
-                                        0f to heroTopTone.blendWith(Color.Black, 0.52f),
-                                        1f to heroTopTone.blendWith(Color.Black, 0.36f),
-                                    ),
-                                ),
-                        )
-                        // Ambient blurred backdrop running edge-to-edge under the transparent status bar
-                        DetailAmbientBackdrop(
-                            coverUrl = coverUrl,
-                            coverRequest = coverRequest,
-                            modifier = Modifier.fillMaxWidth().height(backdropHeight),
-                        )
+                        // sync17-b：round 16 的向上渐变条去掉——下拉露出的是固定在背后的海报
+                        // （DetailPinnedBackdrop），这里只放跟内容一起走的底边过渡带。
+                        DetailHeroFade(slotHeight = backdropHeight, revealHeight = pullRevealHeight)
 
                         // Foreground A1 Hero: Left uncut vertical poster + Right title, single-line meta & 2+1 stats bento
                         Row(
@@ -420,7 +435,11 @@ private fun CinemaDetailContent(
                                         contentDescription = "$title 完整海报",
                                         contentScale = ContentScale.Fit,
                                         onError = { failedCoverUrls = failedCoverUrls + coverUrl },
-                                        onSuccess = { posterLoaded = true },
+                                        onSuccess = {
+                                            posterLoaded = true
+                                            // sync17-b：列表从没显示过这张海报（缓存全未命中）时，详情自己加载完立刻补取色，颜色按 COUI 曲线过渡进来。
+                                            if (PosterColors.palette(coverUrl) == null) PosterColors.ensureUrgent(coverContext, coverUrl)
+                                        },
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 }

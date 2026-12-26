@@ -38,14 +38,14 @@ android {
         }
         debug {
             applicationIdSuffix = ".uipreview"
-            versionNameSuffix = "-sync17"
+            versionNameSuffix = "-sync17-b"
         }
         // 仅本地预览：与 release 同样的编译优化（不可调试、ART 正常 JIT/AOT、无 Live Literals），
         // 用本机 debug 证书签名、.uipreview 包名，便于与正式版共存地测真实流畅度。随 release 一起开 R8（上游配置）。
         create("preview") {
             initWith(getByName("release"))
             applicationIdSuffix = ".uipreview"
-            versionNameSuffix = "-sync17"
+            versionNameSuffix = "-sync17-b"
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
         }

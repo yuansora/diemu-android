@@ -1443,6 +1443,8 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         fromImmersiveFeed: Boolean = false,
         immersiveMedia: ImmersivePlaybackMedia? = null,
     ) {
+        // sync17-b：点开那一刻用卡片上已显示的封面位图同步取色（Coil 内存缓存命中，几毫秒），详情首帧就有颜色。
+        if (state.value.detailPosterTint) PosterColors.captureAtTap(getApplication(), card.cover)
         val historyOwner = accounts.state.value.profile?.id
         detailHistoryOwner = historyOwner
         pendingLibrary = resume
@@ -1509,6 +1511,8 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         fromImmersiveFeed: Boolean = false,
         immersiveMedia: ImmersivePlaybackMedia? = null,
     ) {
+        // sync17-b：点开那一刻用卡片上已显示的封面位图同步取色（Coil 内存缓存命中，几毫秒），详情首帧就有颜色。
+        if (state.value.detailPosterTint) PosterColors.captureAtTap(getApplication(), card.cover)
         val historyOwner = accounts.state.value.profile?.id
         detailHistoryOwner = historyOwner
         pendingLibrary = resume

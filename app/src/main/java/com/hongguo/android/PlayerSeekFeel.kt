@@ -206,3 +206,9 @@ internal fun playerBottomScrim(landscape: Boolean) = if (landscape) PlayerScrim(
 /** Gradient stops from the clear edge (0) to the dark edge (1). */
 internal fun playerScrimStops(maxAlpha: Float): List<Pair<Float, Float>> =
     listOf(0f to 0f, .4f to maxAlpha * .3f, .75f to maxAlpha * .75f, 1f to maxAlpha)
+
+/** 双击跳转提示：「目标时间 / +8 秒」，后退用减号「−2 秒」（U+2212，和加号等宽）。 */
+internal fun tapSeekBadgeText(targetLabel: String, deltaMs: Long): String {
+    val seconds = kotlin.math.abs(deltaMs) / 1000
+    return "$targetLabel / ${if (deltaMs < 0) "\u2212" else "+"}$seconds 秒"
+}

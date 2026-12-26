@@ -1134,7 +1134,9 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         }
         val tapBadge = tapSeekBadge
         if (tapBadge != null && dragFrom == null && uiDuration > 0 && !inPip) {
-            SeekDragBadge(tapBadge.first, uiDuration, tapBadge.second, Modifier.align(Alignment.Center))
+            // sync17（19:13，照 CapyPlayer 录屏）：双击跳转提示放顶部居中，不挡画面中心；一行显示目标时间 + 累计增量。
+            TapSeekBadge(tapBadge.first, tapBadge.second,
+                Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp))
         }
         AnimatedVisibility(
             visible = gestureHud != null && landscape && !touchLocked && !inPip && dragFrom == null,
@@ -1172,7 +1174,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         AnimatedVisibility(
             // 第二十三轮：短提示统一在顶部同一位置（与长按倍速提示同位），同一时间只显示一个——
             // 长按倍速 / 锁定提示优先（Snackbar 也在同一位置，长按时让位）。
-            visible = !holdActive && lockHint == null && !inPip && noticeText != null,
+            visible = !holdActive && lockHint == null && !inPip && noticeText != null && tapSeekBadge == null,
             modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp),
             enter = fadeIn(tween(160, easing = COUIEaseEasing)),
             exit = fadeOut(PlayerChromeFade),
@@ -2064,6 +2066,14 @@ private fun SeekTimePreview(fraction: () -> Float?, position: () -> Long, durati
             Text(" / ${playerTime(durationMs)}", style = PlayerOsdCaptionStyle,
                 color = COUITheme.colorScheme.labelOnColor.copy(alpha = .55f))
         }
+    }
+}
+
+@Composable
+private fun TapSeekBadge(targetMs: Long, deltaMs: Long, modifier: Modifier = Modifier) {
+    PlayerOsdPill(modifier.testTag("player_tap_seek")) {
+        Text(tapSeekBadgeText(playerTime(targetMs), deltaMs), style = PlayerOsdTitleStyle,
+            color = COUITheme.colorScheme.labelOnColor)
     }
 }
 

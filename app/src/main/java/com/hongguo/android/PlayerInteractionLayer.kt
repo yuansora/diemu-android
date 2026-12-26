@@ -120,7 +120,8 @@ internal fun PlayerInteractionLayer(
     /** 长按后继续下滑时回调，用于锁定或解除加速。 */
     onHoldSwipeDown: (() -> Boolean)? = null,
     tapLabel: String = "播放或暂停",
-    onDoubleTap: ((Float) -> Unit)? = null,
+    /** sync17：带纵向位置与是否落在系统返回手势边缘，供两侧双击跳转判定防误触。 */
+    onDoubleTap: ((DoubleTapPoint) -> Unit)? = null,
     /** The screen-reader click; a tap in the middle by default. */
     onAccessibilityClick: (() -> Unit)? = null,
     /** Named screen-reader actions for what only gestures do, such as skipping or the clean screen. */
@@ -162,6 +163,8 @@ internal fun PlayerInteractionLayer(
             right = maxOf(rightInset.toFloat(), 20.dp.toPx()),
         )
     })
+    // sync17: the raw back-gesture edges (no minimum), where a double tap must not seek.
+    val currentSystemEdges by rememberUpdatedState(leftInset.toFloat() to rightInset.toFloat())
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val currentWindowFocused by rememberUpdatedState(windowFocused)
     var foreground by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
@@ -428,7 +431,12 @@ internal fun PlayerInteractionLayer(
                     },
                     onDoubleTap = if (onDoubleTap == null) null else { position ->
                         if (currentEnabled && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
-                            currentDoubleTap?.invoke(position.x / size.width.coerceAtLeast(1))
+                            currentDoubleTap?.invoke(DoubleTapPoint(
+                                x = position.x / size.width.coerceAtLeast(1),
+                                y = position.y / size.height.coerceAtLeast(1),
+                                inSystemEdge = position.x < currentSystemEdges.first ||
+                                    position.x > size.width - currentSystemEdges.second,
+                            ))
                     },
                     onTap = { position ->
                         if (currentEnabled && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))

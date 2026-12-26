@@ -23,6 +23,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.LocalActivity
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -251,8 +252,10 @@ internal fun EpisodePlayerScreen(state: HongguoUiState, model: HongguoViewModel,
     // 全屏观看 locks the orientation; closing the player hands back whatever the app had before.
     DisposableEffect(activity, active) {
         if (!active || activity == null) return@DisposableEffect onDispose { }
-        val original = activity.requestedOrientation
-        onDispose { activity.requestedOrientation = original }
+        // sync17：经 PlayerOrientationGuard 交接——新旧播放器并存时不把播放器自己的横屏当原始方向；
+        // 最后一个播放器关闭时先回竖屏、转过来再交还 App 原来的方向。
+        PlayerOrientationGuard.acquire(activity.requestedOrientation)
+        onDispose { PlayerOrientationGuard.release()?.let { PlayerOrientationGuard.restore(activity, it) } }
     }
     CompositionLocalProvider(LocalPageActive provides active) {
         key(detail.id, state.offlinePlayback) {
@@ -388,6 +391,10 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     var cleanScreen by rememberSaveable(detail.id) { mutableStateOf(false) }
     // Where a sideways drag across the picture began; non-null while that drag moves the progress.
     var dragSeekFrom by remember(state.video?.requestId) { mutableStateOf<Long?>(null) }
+    // sync17：seek 后登记目标（防回弹）、两侧双击累加、双击跳转的时间提示。
+    val seekLatch = remember(state.video?.requestId) { SeekTargetLatch() }
+    val tapSeek = remember(state.video?.requestId) { DoubleTapSeekAccumulator() }
+    var tapSeekBadge by remember(state.video?.requestId) { mutableStateOf<Pair<Long, Long>?>(null) }
     val brightnessController = rememberPlayerBrightnessController(active)
     val volumeController = rememberPlayerVolumeController()
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -499,6 +506,40 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             playback.player?.let { it.playWhenReady && it.playbackState != Player.STATE_ENDED } == true
         togglePlayback()
     }
+    // sync17：左右三分之一双击快退 / 快进 10 秒，窗口内同侧再点（单击也算）以上一次目标累加；
+    // 中间、上下 15%、系统返回边缘仍是原来的双击播放 / 暂停。长按 2 倍速、下滑锁定不受影响。
+    val tapSeekStep: (Boolean) -> Unit = step@{ forward ->
+        val player = playback.player ?: return@step
+        val duration = playback.durationMs
+        val video = activeVideo ?: return@step
+        if (duration <= 0 || state.playbackError != null || !state.firstFrameRendered) return@step
+        val current = seekLatch.pendingTarget() ?: player.currentPosition
+        val target = tapSeek.next(forward, current, duration, android.os.SystemClock.uptimeMillis())
+        playbackHaptics(AppHaptic.Tap)
+        seekLatch.register(target)
+        player.seekTo(target)
+        model.savePosition(video.episodeId, target, video.requestId, duration)
+        tapSeekBadge = target to tapSeek.streakDeltaMs
+    }
+    val onVideoDoubleTap: (DoubleTapPoint) -> Unit = { point ->
+        when (doubleTapAction(point)) {
+            DoubleTapAction.REWIND -> tapSeekStep(false)
+            DoubleTapAction.FORWARD -> tapSeekStep(true)
+            DoubleTapAction.TOGGLE -> togglePlaybackFromVideo()
+        }
+    }
+    /** A single tap right after a side double tap keeps the streak going instead of toggling the controls. */
+    val onVideoTap: (Float) -> Unit = { x ->
+        val now = android.os.SystemClock.uptimeMillis()
+        when {
+            x < DoubleTapSideFraction && tapSeek.continuing(false, now) -> tapSeekStep(false)
+            x > 1f - DoubleTapSideFraction && tapSeek.continuing(true, now) -> tapSeekStep(true)
+            else -> cleanScreen = !cleanScreen
+        }
+    }
+    LaunchedEffect(tapSeekBadge) {
+        if (tapSeekBadge != null) { delay(900); tapSeekBadge = null; tapSeek.reset() }
+    }
     // As in the official app: drag sideways across the picture to move the progress, the time shows in the middle,
     // and the jump happens on release. It shares the seek bar's state, so the bar follows and the pager stays still.
     val seekDrag: (SeekDragPhase, Float) -> Boolean = drag@{ phase, fraction ->
@@ -511,20 +552,31 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 dragSeekFrom = player.currentPosition
                 seeking = true
                 seekFraction = (player.currentPosition.toFloat() / duration).coerceIn(0f, 1f)
+                // sync17：和进度条一样走 Media3 scrubbing——连续 seek 合并、只解码最新位置的帧，
+                // 画面停在最近一张（VideoSurface keepContentOnReset），不闪黑。
+                if (!player.isScrubbingModeEnabled) player.setScrubbingModeEnabled(true)
                 true
             }
             SeekDragPhase.MOVE -> {
                 val from = dragSeekFrom ?: return@drag false
-                dragSeekTarget(from, duration, fraction)?.let { seekFraction = it.toFloat() / duration }
+                dragSeekTarget(from, duration, fraction)?.let {
+                    seekFraction = it.toFloat() / duration
+                    playback.player?.takeIf { p -> !p.isReleased && p.isScrubbingModeEnabled }?.seekTo(it)
+                }
                 true
             }
             SeekDragPhase.END, SeekDragPhase.CANCEL -> {
                 val from = dragSeekFrom
                 val video = activeVideo
                 val target = if (phase == SeekDragPhase.END && from != null) dragSeekTarget(from, duration, fraction) else null
+                playback.player?.takeIf { !it.isReleased && it.isScrubbingModeEnabled }?.setScrubbingModeEnabled(false)
                 if (target != null && video != null && kotlin.math.abs(target - from!!) > 200) {
+                    seekLatch.register(target)
                     playback.player?.seekTo(target)
                     model.savePosition(video.episodeId, target, video.requestId, duration)
+                } else if (from != null) {
+                    // Cancelled or too short: the scrub previews moved the picture, put it back.
+                    playback.player?.takeIf { !it.isReleased }?.seekTo(from)
                 }
                 dragSeekFrom = null
                 seeking = false
@@ -898,8 +950,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             modifier = if (landscapeInteraction) Modifier.testTag("player_toggle") else Modifier,
             available = landscapeInteraction,
             enabled = active && !sheetOpen && !inPip,
-            onTap = { cleanScreen = !cleanScreen },
-            onDoubleTap = { togglePlaybackFromVideo() },
+            onTap = onVideoTap,
+            onDoubleTap = onVideoDoubleTap,
             onHoldSpeedChange = { holding -> doubleSpeedHeld = holding && playback.isPlaying && !sheetOpen },
             onHoldSwipeDown = toggleSpeedLock,
             tapLabel = if (playback.playWhenReady && !playback.ended) "暂停" else "播放",
@@ -952,8 +1004,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                         }
                         // Normal portrait swipes belong to the pager. Hold first to scrub the picture.
                         if (!landscape && !showComments && !touchLocked) PlayerInteractionLayer(modifier = Modifier.fillMaxSize().testTag("player_toggle"),
-                            enabled = !sheetOpen && !inPip, onTap = { cleanScreen = !cleanScreen },
-                            onDoubleTap = { togglePlaybackFromVideo() },
+                            enabled = !sheetOpen && !inPip, onTap = onVideoTap,
+                            onDoubleTap = onVideoDoubleTap,
                             onHoldSpeedChange = { holding ->
                                 // Holding a paused video must not resume it or change the saved speed.
                                 doubleSpeedHeld = holding && playback.isPlaying && !sheetOpen
@@ -1047,6 +1099,10 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         // 第二十五轮：拖动值只在小作用域里读（lambda 传入），整页播放器不再随每个拖动事件重组。
         if (dragFrom != null && uiDuration > 0) {
             SeekDragBadgeHost({ seekFraction }, dragFrom, uiDuration, Modifier.align(Alignment.Center))
+        }
+        val tapBadge = tapSeekBadge
+        if (tapBadge != null && dragFrom == null && uiDuration > 0 && !inPip) {
+            SeekDragBadge(tapBadge.first, uiDuration, tapBadge.second, Modifier.align(Alignment.Center))
         }
         AnimatedVisibility(
             visible = gestureHud != null && landscape && !touchLocked && !inPip && dragFrom == null,
@@ -1200,6 +1256,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 landscape = landscape,
                 compactControls = compactControls,
                 seekFractionProvider = { seekFraction },
+                seekLatch = seekLatch,
                 onSeekingChange = { seeking = it },
                 onSeekFractionChange = { seekFraction = it },
                 activeVideo = activeVideo,
@@ -2117,6 +2174,8 @@ private fun PlayerTransportControls(
     landscape: Boolean,
     compactControls: Boolean,
     seekFractionProvider: () -> Float?,
+    /** sync17：seek 目标登记，避免旧进度回报让进度条回弹。 */
+    seekLatch: SeekTargetLatch,
     onSeekingChange: (Boolean) -> Unit,
     onSeekFractionChange: (Float?) -> Unit,
     activeVideo: PreparedVideo?,
@@ -2141,11 +2200,19 @@ private fun PlayerTransportControls(
     // 播放位置平滑（第十三轮）：positionMs 由播放器轮询跳格更新，进度条与时间
     // 文本共用同一份 AppMotion.progressSpec 补间值，两者始终对得上；拖动时
     // seekFraction 非空、直接跟手，补间被完全绕开（红线）。
-    val smoothPositionMs by animateFloatAsState(
-        targetValue = playback.positionMs.toFloat(),
-        animationSpec = AppMotion.progressSpec(),
-        label = "playerPositionSmooth",
-    )
+    // sync17：回报的位置先过 seek 登记——seek 落地前的旧进度不显示；刚 seek 的目标直接跳到位（snap），
+    // 不从旧位置补间滑过去，看起来就不会回弹。
+    val reportedPositionMs = seekLatch.resolve(playback.positionMs).toFloat()
+    val smoothPosition = remember { Animatable(reportedPositionMs) }
+    val seekRevision = seekLatch.revision
+    var snappedRevision by remember { mutableIntStateOf(seekRevision) }
+    LaunchedEffect(reportedPositionMs, seekRevision) {
+        if (seekRevision != snappedRevision) {
+            snappedRevision = seekRevision
+            smoothPosition.snapTo(reportedPositionMs)
+        } else smoothPosition.animateTo(reportedPositionMs, AppMotion.progressSpec())
+    }
+    val smoothPositionMs = smoothPosition.value
     val seekFraction = seekFractionProvider()
     val fraction = seekFraction ?: if (duration > 0) (smoothPositionMs / duration).coerceIn(0f, 1f) else 0f
     val displayedPosition = seekFraction?.let { (duration * it).toLong() }
@@ -2196,6 +2263,7 @@ private fun PlayerTransportControls(
             if (player != null && !player.isReleased && player.isScrubbingModeEnabled) player.setScrubbingModeEnabled(false)
             if (video != null && duration > 0 && playback.matchesRequest(video.requestId)) {
                 val target = ((seekFractionProvider() ?: fraction) * duration).toLong().coerceIn(0, duration)
+                seekLatch.register(target)
                 playback.player?.seekTo(target)
                 model.savePosition(video.episodeId, target, video.requestId, duration)
             }

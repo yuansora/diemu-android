@@ -162,6 +162,7 @@ import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.IntentSliderPlaybackState
+import io.github.suqi8.coui.kmp.basic.RollingNumber
 import io.github.suqi8.coui.kmp.basic.ProgressIndicatorDefaults
 import io.github.suqi8.coui.kmp.basic.Surface
 import io.github.suqi8.coui.kmp.basic.Text
@@ -2062,7 +2063,7 @@ private fun SeekTimePreview(fraction: () -> Float?, position: () -> Long, durati
     val previewPos = fraction()?.let { (durationMs * it).toLong() } ?: position()
     PlayerOsdPill(modifier.testTag("player_seek_preview")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(playerTime(previewPos), style = PlayerOsdTitleStyle, color = COUITheme.colorScheme.labelOnColor)
+            Text(playerTime(previewPos, durationMs), style = PlayerOsdTitleStyle, color = COUITheme.colorScheme.labelOnColor)
             Text(" / ${playerTime(durationMs)}", style = PlayerOsdCaptionStyle,
                 color = COUITheme.colorScheme.labelOnColor.copy(alpha = .55f))
         }
@@ -2080,7 +2081,7 @@ private fun TapSeekBadge(targetMs: Long, deltaMs: Long, modifier: Modifier = Mod
 @Composable
 private fun SeekDragBadge(targetMs: Long, durationMs: Long, deltaMs: Long, modifier: Modifier = Modifier) {
     PlayerOsdPill(modifier.testTag("player_drag_seek")) {
-        Text("${playerTime(targetMs)} / ${playerTime(durationMs)}", style = PlayerOsdTitleStyle,
+        Text("${playerTime(targetMs, durationMs)} / ${playerTime(durationMs)}", style = PlayerOsdTitleStyle,
             color = COUITheme.colorScheme.labelOnColor)
         val seconds = kotlin.math.abs(deltaMs) / 1000
         Text(if (deltaMs >= 0) "快进 $seconds 秒" else "快退 $seconds 秒", style = PlayerOsdCaptionStyle,
@@ -2188,10 +2189,8 @@ private fun EpisodePlaceholder(index: Int, title: String) {
     }
 }
 
-private fun playerTime(positionMs: Long): String {
-    val seconds = positionMs.coerceAtLeast(0) / 1000
-    return String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)
-}
+/** sync17（用户 19:48，照 CapyPlayer）：固定 H:MM:SS，小时位数跟总时长一致（[playerClock]）。 */
+private fun playerTime(positionMs: Long, durationMs: Long = positionMs): String = playerClock(positionMs, durationMs)
 
 internal fun preparationLabel(stage: String): String = when {
     stage.contains("download", true) || stage.contains("下载") -> "正在缓冲本集视频"
@@ -2319,24 +2318,21 @@ private fun PlayerTransportControls(
             onSeekingChange(false); onSeekFractionChange(null)
         }, enabled = duration > 0 && activeVideo != null && playbackError == null,
         modifier = barModifier.testTag("player_seek").semantics { contentDescription = "播放进度" }) }
-    val durationLabel = if (duration > 0) playerTime(duration) else "--:--"
+    val durationLabel = if (duration > 0) playerTime(duration) else "-:--:--"
     // Full screen, as on iOS: elapsed time and length either side of the bar, the buttons right under it.
     if (landscape) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        PlayerTimeText(positionProvider,
-            style = COUITheme.textStyles.bodyXS.tabular(),
-            modifier = Modifier.widthIn(min = 40.dp).testTag("player_time"),
-            color = COUITheme.colorScheme.labelOnColor.copy(alpha = .9f),
-            textAlign = TextAlign.Center,
-            maxLines = 1
-        )
+        // sync17（用户 19:48，照 CapyPlayer）：同一行「当前时间｜通栏 IntentSlider｜总时长」垂直居中；
+        // 固定 H:MM:SS + tnum，位数和总时长一致，宽度不抖；小号粗体白字。拖动时左侧是拖到的目标时间（positionProvider）。
+        // sync17（19:52）：数字用 COUI RollingNumber 逐位滚动（时 / 分 / 秒各一个，冒号静态），见 [PlayerRollingClock]。
+        PlayerRollingClock(positionProvider, duration,
+            style = PlayerLandscapeTimeStyle, color = COUITheme.colorScheme.labelOnColor,
+            modifier = Modifier.testTag("player_time"))
         seekBar(Modifier.weight(1f).padding(horizontal = 10.dp))
-        Text(durationLabel,
-            style = COUITheme.textStyles.bodyXS.tabular(),
-            modifier = Modifier.widthIn(min = 40.dp),
-            color = COUITheme.colorScheme.labelOnColor.copy(alpha = .62f),
-            textAlign = TextAlign.Center,
-            maxLines = 1
-        )
+        if (duration > 0) PlayerRollingClock({ duration }, duration,
+            style = PlayerLandscapeTimeStyle, color = COUITheme.colorScheme.labelOnColor,
+            modifier = Modifier.testTag("player_duration"))
+        else Text(durationLabel, style = PlayerLandscapeTimeStyle, color = COUITheme.colorScheme.labelOnColor,
+            modifier = Modifier.testTag("player_duration"), maxLines = 1)
     } else seekBar(Modifier)
     // 第二十三轮播放页重构：横屏底栏左组 播放 / 下一集 / 弹幕开关 / 评论（24dp 图标），右组「倍速」「清晰度」「选集」
     // 三个同样式文字按钮；去掉弹幕设置（→ 更多）和退出全屏（左上返回已覆盖）。竖屏这一行只有时间 + 倍速胶囊。
@@ -2378,13 +2374,17 @@ private fun PlayerTransportControls(
                 Text("选集", style = PlayerTextButtonStyle, color = onColor, maxLines = 1)
             }
         } else {
-            PlayerTimeText(positionProvider, suffix = " / $durationLabel",
-                style = COUITheme.textStyles.bodyXS.tabular(),
-                modifier = Modifier.weight(1f).padding(end = 4.dp).graphicsLayer { translationX = dragOffset.floatValue }
-                    .testTag("player_time"),
-                color = onColor.copy(alpha = PlayerSecondaryAlpha),
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+            // 竖屏同组件：当前 / 总时长都是 RollingNumber 逐位滚动。
+            Row(Modifier.weight(1f).padding(end = 4.dp).graphicsLayer { translationX = dragOffset.floatValue },
+                verticalAlignment = Alignment.CenterVertically) {
+                val portraitTime = COUITheme.textStyles.bodyXS.tabular()
+                val portraitColor = onColor.copy(alpha = PlayerSecondaryAlpha)
+                PlayerRollingClock(positionProvider, duration, style = portraitTime, color = portraitColor,
+                    modifier = Modifier.testTag("player_time"))
+                Text(" / ", style = portraitTime, color = portraitColor, maxLines = 1)
+                if (duration > 0) PlayerRollingClock({ duration }, duration, style = portraitTime, color = portraitColor)
+                else Text(durationLabel, style = portraitTime, color = portraitColor, maxLines = 1)
+            }
             // 倍速：第二十六轮改 COUI 小号透明按钮（SmallTextButton 尺寸档 + buttonColorsTransparent，
             // 示例 ButtonDemo.kt:395–400 / 516–535），默认胶囊圆角，不再是 16dp 方圆块。
             Button(onClick = onSpeedClick, modifier = Modifier.testTag("player_speed")
@@ -2417,22 +2417,39 @@ internal val PlayerRoundControlColor = Color.Black.copy(alpha = .56f)
 /** sync17：时间数字一律等宽（tnum），数字变化时不左右抖。 */
 internal fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
 
+/** 横屏进度条两侧时间：COUI 小号字 + 粗体 + 等宽数字。 */
+private val PlayerLandscapeTimeStyle: TextStyle
+    @Composable get() = COUITheme.textStyles.bodyXS.tabular().copy(fontWeight = FontWeight.Bold)
+
 /**
- * sync17：播放时间文本叶子组件。按秒变化才重组（derivedStateOf），补间值的逐帧变化不会带着父级重组。
+ * sync17（用户 19:52，照 CapyPlayer）：H:MM:SS 时钟，时、分、秒各一个 COUI [RollingNumber]（分秒 minDigits = 2，
+ * 小时位数跟总时长一致），冒号是静态文本；rollOnesDigit = true，每次只有变化的那一位竖向滚动（库内 200ms、
+ * (0.6, 0, 0.3, 1)、等宽格），拖动中快速改值时由库从当前位续滚。没有自写滚动动画。
+ *
+ * 重组范围：位置每帧变化只在 derivedStateOf 里读，按「整秒」变化才让这个叶子重组；三个 RollingNumber 参数是 Int，
+ * 没变的那个跳过。父级（控制条整行）不读位置。
+ *
+ * 库的限制：RollingNumber 按整个值的增减决定方向（升值上滚、降值下滚），没有方向参数；所以秒 59→00、分 59→00
+ * 进位时数值变小，那一格会往下滚（CapyPlayer 是继续往上）。按要求不改库，保持原样。
  */
 @Composable
-private fun PlayerTimeText(
+private fun PlayerRollingClock(
     position: () -> Long,
+    durationMs: Long,
     style: TextStyle,
+    color: Color,
     modifier: Modifier = Modifier,
-    suffix: String = "",
-    color: Color = Color.Unspecified,
-    textAlign: TextAlign? = null,
-    maxLines: Int = 1,
-    overflow: TextOverflow = TextOverflow.Clip,
 ) {
     val latest by rememberUpdatedState(position)
-    val seconds by remember { derivedStateOf { latest() / 1000 } }
-    Text(playerTime(seconds * 1000) + suffix, style = style, modifier = modifier, color = color,
-        textAlign = textAlign, maxLines = maxLines, overflow = overflow)
+    val seconds by remember { derivedStateOf { (latest() / 1000).coerceAtLeast(0) } }
+    val parts = playerClockParts(seconds * 1000, durationMs)
+    Row(modifier.semantics(mergeDescendants = true) { contentDescription = playerClock(seconds * 1000, durationMs) },
+        verticalAlignment = Alignment.CenterVertically) {
+        RollingNumber(parts.hours, rollOnesDigit = true, minDigits = parts.hourDigits, color = color, style = style)
+        Text(":", style = style, color = color, maxLines = 1)
+        RollingNumber(parts.minutes, rollOnesDigit = true, minDigits = 2, color = color, style = style)
+        Text(":", style = style, color = color, maxLines = 1)
+        RollingNumber(parts.seconds, rollOnesDigit = true, minDigits = 2, color = color, style = style)
+    }
 }
+

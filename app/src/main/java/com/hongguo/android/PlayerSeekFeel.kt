@@ -212,3 +212,25 @@ internal fun tapSeekBadgeText(targetLabel: String, deltaMs: Long): String {
     val seconds = kotlin.math.abs(deltaMs) / 1000
     return "$targetLabel / ${if (deltaMs < 0) "\u2212" else "+"}$seconds 秒"
 }
+
+/**
+ * 播放时间：固定 H:MM:SS（不足一小时也是 0:MM:SS），小时位数按 [durationMs] 补齐（≥10 小时的片子当前时间也是两位小时），
+ * 配合 tnum 等宽数字，播放中只变末位，宽度不变。
+ */
+internal fun playerClock(positionMs: Long, durationMs: Long = positionMs): String {
+    val total = positionMs.coerceAtLeast(0) / 1000
+    val hourDigits = (maxOf(durationMs, positionMs).coerceAtLeast(0) / 3_600_000).toString().length
+    val h = (total / 3600).toString().padStart(hourDigits, '0')
+    val m = (total / 60 % 60).toString().padStart(2, '0')
+    val sec = (total % 60).toString().padStart(2, '0')
+    return "$h:$m:$sec"
+}
+
+/** [playerClock] 拆成时 / 分 / 秒三个数，给三个 RollingNumber；[hourDigits] 跟总时长一致。 */
+internal data class PlayerClockParts(val hours: Int, val minutes: Int, val seconds: Int, val hourDigits: Int)
+
+internal fun playerClockParts(positionMs: Long, durationMs: Long = positionMs): PlayerClockParts {
+    val total = positionMs.coerceAtLeast(0) / 1000
+    val hourDigits = (maxOf(durationMs, positionMs).coerceAtLeast(0) / 3_600_000).toString().length
+    return PlayerClockParts((total / 3600).toInt(), (total / 60 % 60).toInt(), (total % 60).toInt(), hourDigits)
+}

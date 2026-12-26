@@ -65,8 +65,8 @@ class Sync17PlayerFeelTest {
         assertFalse(transport.contains("animateFloatAsState("))
         assertFalse(transport.contains("val smoothPositionMs = smoothPosition.value"))
         assertTrue(transport.contains("PlayerSeekBar(value = fractionProvider, bufferedFraction = bufferedProvider"))
-        assertTrue(transport.contains("PlayerTimeText(positionProvider"))
-        assertTrue(screen.contains("derivedStateOf { latest() / 1000 }"))
+        assertTrue(transport.contains("PlayerRollingClock(positionProvider, duration,"))
+        assertTrue(screen.contains("derivedStateOf { (latest() / 1000).coerceAtLeast(0) }"))
         assertTrue(transport.contains("snapshotFlow { seekLatch.revision to playback.positionMs }"))
     }
 
@@ -86,7 +86,7 @@ class Sync17PlayerFeelTest {
     fun playerTimesUseTabularFigures() {
         val screen = src("EpisodePlayerScreen.kt")
         assertTrue(screen.contains("fontFeatureSettings = \"tnum\""))
-        assertTrue(Regex("bodyXS\\.tabular\\(\\)").findAll(screen).count() >= 3)
+        assertTrue(Regex("bodyXS\\.tabular\\(\\)").findAll(screen).count() >= 2)
         val osd = src("PlayerOsd.kt")
         assertEquals(2, Regex("fontFeatureSettings = \"tnum\"").findAll(osd).count())
     }

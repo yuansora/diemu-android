@@ -64,7 +64,10 @@ import io.github.suqi8.coui.kmp.icon.extended.Ok
 import io.github.suqi8.coui.kmp.icon.extended.Play
 import io.github.suqi8.coui.kmp.icon.extended.Recent
 import io.github.suqi8.coui.kmp.icon.extended.Settings
+import io.github.suqi8.coui.kmp.icon.extended.Stopwatch
 import io.github.suqi8.coui.kmp.icon.extended.Theme
+import io.github.suqi8.coui.kmp.icon.extended.Tune
+import io.github.suqi8.coui.kmp.icon.extended.UploadCloud
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.PagerFooterPreference
 import io.github.suqi8.coui.kmp.basic.BasicComponentDefaults
@@ -565,7 +568,7 @@ private fun MyMainMenuCard(
             SettingsEntry(
                 title = "观看统计",
                 summary = "本机记录 · 近 16 周",
-                icon = COUIIcons.Months,
+                icon = COUIIcons.Stopwatch,
                 value = if (watched > 0) "今日 ${formatWatchDuration(watched)}" else "今日未看",
                 tag = "my_watch_stats",
                 onClick = onWatchStats,
@@ -709,7 +712,7 @@ internal fun SystemSettingsScreen(
                     title = stringResource(R.string.settings_account),
                     summary = stringResource(R.string.settings_account_summary),
                     value = accountSettingsStatusPill(accountState),
-                    icon = COUIIcons.Contacts,
+                    icon = COUIIcons.UploadCloud,
                     tag = "settings_account",
                     onClick = onAccount,
                 )
@@ -731,7 +734,7 @@ internal fun SystemSettingsScreen(
                     title = stringResource(R.string.settings_playback),
                     summary = stringResource(R.string.settings_playback_summary),
                     value = playbackSpeedLabel(state.playbackSpeed),
-                    icon = COUIIcons.Play,
+                    icon = COUIIcons.Tune,
                     tag = "settings_playback",
                     onClick = onPlayback,
                 )
@@ -781,15 +784,27 @@ private fun SettingsEntry(
 }
 
 /**
- * COUI 第二十三轮：设置行的图标照 COUI 官方用法放进 ArrowPreference 的 startAction 槽位——
- * 一枚 24dp 的 COUI 图标、主题强调色着色，不加底块（COUI example `CatalogPages.CategoryRow` /
- * `labEntry`：`Icon(..., tint = COUITheme.colorScheme.primary, modifier = Modifier.size(24.dp))`）。
- * 图标与文字的 16dp 间距由 BasicComponent 自带（`BasicComponentDefaults.StartActionSpacing`）。
- * 原来的 34dp 彩色半透明圆角底块 + 每项自配颜色是自绘的，已去掉。
+ * sync17（用户 2026-12-26 18:42 选定）：设置入口图标照 COUI 官方示例写法——coui-src
+ * example/shared/.../demo/preference/CardPreferenceDemo.kt 309–326 行 `DemoEntranceIcon`：36dp 实心圆，
+ * 底色 COUITheme.colorScheme.primary，里面 20dp 的 COUIIcons 线性图标，tint = onPrimary。
+ * 全部用主题色（不做每行不同色），跟着主题色族 / 深浅色由 COUI 配色自动变；只用 COUIIcons 同一套图标。
+ * 只用于入口行（设置首页、我的页入口）；二级页普通行不加圆底。
  */
 @Composable
 private fun SettingsGlyph(icon: ImageVector) {
-    Icon(icon, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.primary)
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .background(COUITheme.colorScheme.primary, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = COUITheme.colorScheme.onPrimary,
+            modifier = Modifier.size(20.dp),
+        )
+    }
 }
 
 @Composable

@@ -46,5 +46,6 @@ enum class AppHaptic(val type: HapticFeedbackType) {
 @Composable
 fun rememberAppHaptics(): (AppHaptic) -> Unit {
     val feedback = LocalHapticFeedback.current
-    return remember(feedback) { { haptic -> feedback.performHapticFeedback(haptic.type) } }
+    // sync17：与 COUI 触感共用全局 60ms 防连发闸（HapticThrottle.kt）。
+    return remember(feedback) { { haptic -> if (AppHapticGate.tryAcquire()) feedback.performHapticFeedback(haptic.type) } }
 }

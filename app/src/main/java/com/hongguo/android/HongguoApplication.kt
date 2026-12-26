@@ -9,15 +9,25 @@ import com.hongguo.api.playback.AndroidPlaybackProfile
 import com.hongguo.api.service.AppSource
 import com.hongguo.api.service.PlaybackDevice
 import com.hongguo.api.util.Config
+import coil.ImageLoader
+import coil.ImageLoaderFactory
 import java.security.SecureRandom
 
-class HongguoApplication : Application() {
+class HongguoApplication : Application(), ImageLoaderFactory {
     /** The media and account requesters share lifecycle, never credentials or device identity. */
     val accountRepository: AccountRepository by lazy { AccountRepository(this) }
 
     // Phone and TV activities hand off the same device-level viewing session.
     internal val watchStats by lazy { WatchStatsStore(this) }
     internal val watchTimeTracker by lazy { WatchTimeTracker(watchStats) }
+
+    /**
+     * sync17：和 Coil 默认单例同一个构建（ImageLoader.Builder(context).build()，其余配置全默认），只多挂一个
+     * 加载监听，给详情页海报取色在后台预取（PosterColor.kt）。不改任何解码 / 缓存 / 过渡行为。
+     */
+    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
+        .eventListener(PosterColorPrefetch(this))
+        .build()
 
     override fun onCreate() {
         super.onCreate()

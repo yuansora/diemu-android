@@ -10,7 +10,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import io.github.suqi8.coui.kmp.basic.FloatingNavigationBar
+import io.github.suqi8.coui.kmp.basic.FloatingAccessoryNavigationBar
+import io.github.suqi8.coui.kmp.basic.FloatingNavigationBarAccessory
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.basic.FloatingNavigationBarItem
 import io.github.suqi8.coui.kmp.basic.NavigationRail
@@ -20,10 +21,18 @@ import io.github.suqi8.coui.kmp.icon.extended.Contacts
 import io.github.suqi8.coui.kmp.icon.extended.GridView
 import io.github.suqi8.coui.kmp.icon.extended.Home
 import io.github.suqi8.coui.kmp.icon.extended.Playlist
+import io.github.suqi8.coui.kmp.icon.extended.Search
 import java.util.Locale
 
 @Composable
-internal fun AppNavigation(selected: AppTab, onSelect: (AppTab) -> Unit, modifier: Modifier = Modifier, visible: Boolean = true) {
+internal fun AppNavigation(
+    selected: AppTab,
+    onSelect: (AppTab) -> Unit,
+    onSearch: () -> Unit,
+    modifier: Modifier = Modifier,
+    visible: Boolean = true,
+    searchVisible: Boolean = true,
+) {
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     val active = when (selected) {
@@ -39,8 +48,29 @@ internal fun AppNavigation(selected: AppTab, onSelect: (AppTab) -> Unit, modifie
         navHaptics(AppHaptic.Tap)
         onSelect(tab)
     }
-    // visible: the capsule's own COUI 17 show / hide springs (round 24, replaces the shell-side slide).
-    FloatingNavigationBar(modifier = modifier, visible = visible) {
+    // sync17：底栏换成 COUI 17 带附件的悬浮底栏（FloatingAccessoryNavigationBar，COUIBottomFloatingAccessoryNavigationBar），
+    // 照官方示例 FloatingAccessoryNavigationBarDemo（example/shared/.../demo/navigation，74–107 行）：胶囊里是同样的
+    // FloatingNavigationBarItem，endAccessory 是 FloatingNavigationBarAccessory（COUIIcons.Search）作搜索入口。
+    // 参数全用库默认（material / 阴影 / 圆角 / 侧边距），模糊仍由外层 LocalMaterialBackdrop 提供，与原胶囊同一条路。
+    // visible：只收放胶囊（COUI 17 菜单显示 / 隐藏弹簧），搜索圆钮按自己的 endAccessoryVisible 留着。
+    FloatingAccessoryNavigationBar(
+        modifier = modifier,
+        visible = visible,
+        endAccessoryVisible = searchVisible,
+        endAccessory = {
+            FloatingNavigationBarAccessory(
+                onClick = {
+                    keyboard?.hide()
+                    focus.clearFocus()
+                    navHaptics(AppHaptic.Tap)
+                    onSearch()
+                },
+                icon = COUIIcons.Search,
+                contentDescription = "搜索",
+                modifier = Modifier.testTag("nav_search"),
+            )
+        },
+    ) {
         appNavTabs.forEach { item ->
             val isSelected = active == item.tab
             FloatingNavigationBarItem(
@@ -100,3 +130,10 @@ internal fun AppNavigationRail(selected: AppTab, onSelect: (AppTab) -> Unit, sty
 }
 
 private data class AppNavTab(val tab: AppTab, val label: String, val icon: ImageVector, val selectedIcon: ImageVector)
+
+/**
+ * sync17：底栏胶囊此刻该不该显示。评论抽屉开着一律收；沉浸首页的竖向视频流不跟滚动收（每一屏都是一次竖滑）；
+ * 其余主列表跟 COUI 滚动显隐状态（FloatingActionButtonScrollState.visible）。
+ */
+internal fun navCapsuleVisible(feedCommentsOpen: Boolean, feedDark: Boolean, scrollVisible: Boolean): Boolean =
+    !feedCommentsOpen && (feedDark || scrollVisible)

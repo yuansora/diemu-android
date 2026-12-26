@@ -206,7 +206,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.theme.ThemeController
 import io.github.suqi8.coui.kmp.theme.ColorSchemeMode
 import io.github.suqi8.coui.kmp.utils.CouiHapticEffect
-import io.github.suqi8.coui.kmp.utils.rememberCouiHaptic
+import com.hongguo.android.ui.rememberThrottledCouiHaptic
 import java.util.Locale
 import kotlinx.coroutines.delay
 
@@ -877,7 +877,7 @@ private fun UpdateHeroCard(
         phase == 0 -> onCheck
         else -> cardAction
     }
-    val haptic = rememberCouiHaptic()
+    val haptic = rememberThrottledCouiHaptic()
     val pressSource = remember { MutableInteractionSource() }
     val pressed by pressSource.collectIsPressedAsState()
     // The press response is motion, never a flash: the whole card settles a breath
@@ -1217,7 +1217,7 @@ private fun UpdateStatusPill(state: UpdateUiState, hasTarget: Boolean, onAction:
         state.publishedRelease != null -> stringResource(R.string.update_latest)
         else -> stringResource(R.string.update_not_checked)
     }
-    val haptic = rememberCouiHaptic()
+    val haptic = rememberThrottledCouiHaptic()
     Button(
         onClick = {
             haptic(CouiHapticEffect.Switch)

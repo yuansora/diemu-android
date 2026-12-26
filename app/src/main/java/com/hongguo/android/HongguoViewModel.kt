@@ -189,6 +189,8 @@ data class HongguoUiState(
     val themeMode: ThemeMode? = null,
     /** 主题色（第二十七轮），默认蓝。 */
     val themeAccent: ThemeAccent = ThemeAccent.BLUE,
+    /** sync17：详情页跟随海报取色（默认开）。 */
+    val detailPosterTint: Boolean = true,
     val libraryTabOrder: LibraryTabOrder = LibraryTabOrder.FAVORITES_FIRST,
 ) {
     val hasMoreRanks: Boolean
@@ -251,6 +253,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         themeMode = ThemeMode.stored(preferences.getString(ThemePreferences.MODE, null),
             preferences.getBoolean(ThemePreferences.DARK_FOLLOWS_SYSTEM, false)),
         themeAccent = ThemeAccent.read(preferences),
+        detailPosterTint = PosterTintPreference.read(preferences),
         libraryTabOrder = LibraryTabOrder.fromKey(preferences.getString(ThemePreferences.LIBRARY_TAB_ORDER, null))))
     val state = mutableState.asStateFlow()
     private var searchJob: Job? = null
@@ -1140,6 +1143,12 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     fun setThemeAccent(accent: ThemeAccent) {
         ThemeAccent.write(preferences, accent)
         mutableState.update { it.copy(themeAccent = accent) }
+    }
+
+    /** sync17：详情页跟随海报取色，写入即生效（下次打开详情页起）。 */
+    fun setDetailPosterTint(enabled: Boolean) {
+        PosterTintPreference.write(preferences, enabled)
+        mutableState.update { it.copy(detailPosterTint = enabled) }
     }
 
     fun setPlaybackSpeed(speed: Float) {

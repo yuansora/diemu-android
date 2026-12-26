@@ -16,6 +16,8 @@
     <string name="settings_color_mode">外观模式</string>
     <string name="settings_theme_accent">主题色</string>
     <string name="settings_theme_accent_summary">按钮、开关、进度条和选中状态的颜色</string>
+    <string name="settings_detail_poster_tint">详情页跟随海报取色</string>
+    <string name="settings_detail_poster_tint_summary">打开剧集详情时，按海报颜色生成整页配色</string>
     <string name="settings_page_layout">页面布局</string>
     <string name="settings_display_device">设备显示</string>
     <string name="settings_about">关于软件</string>

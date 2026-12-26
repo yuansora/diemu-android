@@ -64,7 +64,8 @@ internal fun DetailWarmup(state: HongguoUiState, model: HongguoViewModel, accoun
             related = emptyList(), reviewFirstPage = null, episodePosition = 0,
         )
     }
-    CompositionLocalProvider(LocalPageActive provides false) {
+    // sync17：带一个固定种子预热海报取色主题（COUI colorsFromSeed 首次调用的类加载 / 计算不落在第一次点开的转场里）。
+    CompositionLocalProvider(LocalPageActive provides false, LocalPosterSeedOverride provides WarmupSeed) {
         Box(
             Modifier.clearAndSetSemantics { }.layout { measurable, constraints ->
                 // 只测量（LazyColumn 在测量时组合首屏条目），不放置：不绘制、不参与点按。
@@ -78,3 +79,4 @@ internal fun DetailWarmup(state: HongguoUiState, model: HongguoViewModel, accoun
 }
 
 private const val WarmupDelayMillis = 1200L
+private val WarmupSeed = androidx.compose.ui.graphics.Color(0xFF7A5A48)

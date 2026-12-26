@@ -5,7 +5,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.rememberUpdatedState
 import io.github.suqi8.coui.kmp.utils.CouiHapticEffect
-import io.github.suqi8.coui.kmp.utils.rememberCouiHaptic
+import com.hongguo.android.ui.rememberThrottledCouiHaptic
 import io.github.suqi8.coui.kmp.utils.couiTouchFeedback
 import com.hongguo.android.ui.collectCouiPressedAsState
 import io.github.suqi8.coui.kmp.anim.COUIEaseEasing
@@ -109,6 +109,8 @@ internal object ThemePreferences {
     const val LIBRARY_TAB_ORDER = "library_tab_order"
     /** 主题色（第二十七轮）：[ThemeAccent.key]；没有存过就是默认蓝。 */
     const val ACCENT = "theme_accent"
+    /** sync17：详情页跟随海报取色，默认开。 */
+    const val POSTER_TINT = "detail_poster_tint"
 }
 
 /**
@@ -165,6 +167,14 @@ internal fun ThemeAccent.resolveFamily(systemAccentLight: Color?, systemAccentDa
  * 当前生效的主题色族，在 MainActivity 顶层提供一次；所有嵌套的 [HongguoTheme]（播放器、沉浸暗场、
  * 宽屏两栏）都读它，所以一处设置全应用生效。TV 不提供，保持默认蓝。
  */
+internal object PosterTintPreference {
+    /** 没存过就是开（默认开）。 */
+    fun read(preferences: android.content.SharedPreferences): Boolean = preferences.getBoolean(ThemePreferences.POSTER_TINT, true)
+    fun write(preferences: android.content.SharedPreferences, enabled: Boolean) {
+        preferences.edit().putBoolean(ThemePreferences.POSTER_TINT, enabled).apply()
+    }
+}
+
 internal val LocalThemeAccent = staticCompositionLocalOf<COUIThemeColor?> { null }
 
 /**
@@ -504,7 +514,7 @@ internal fun HongguoTheme(style: AppThemeStyle = AppThemeStyle.WARM, dark: Boole
  * `backgroundWithCard` / `cardBackground`, outlines from `divider`. It replaces the old
  * `HongguoPalette.colorScheme()`, which read the Warm/Immersive/Cards palettes.
  */
-private fun HongguoPalette.couiBridgedColorScheme(coui: Colors): ColorScheme = if (isDark) darkColorScheme(
+internal fun HongguoPalette.couiBridgedColorScheme(coui: Colors): ColorScheme = if (isDark) darkColorScheme(
     primary = coui.primary, onPrimary = coui.onPrimary,
     primaryContainer = coui.containerRed, onPrimaryContainer = coui.labelPrimary,
     secondary = coui.secondary, onSecondary = coui.onPrimary,
@@ -549,7 +559,7 @@ internal fun Modifier.quietSelectable(selected: Boolean, role: Role = Role.Tab, 
     // sync15：照 COUI TabRow（coui-ui basic/TabRow.kt 686–693 `tabTouchDownPress`）——tab 在手指按下那一帧就进入按压态，
     // 不等 selectable 在滚动容器里的 tap timeout；按下未选中的 tab 时震一下 CouiHapticEffect.Switch（同处，COUITabView 302）。
     val pressed by source.collectCouiPressedAsState()
-    val haptic = rememberCouiHaptic()
+    val haptic = rememberThrottledCouiHaptic()
     val currentSelected by rememberUpdatedState(selected)
     val dim by animateFloatAsState(if (pressed) .55f else 1f, tween(if (pressed) 60 else 160, easing = COUIEaseEasing), label = "tab_press") // 动画第六轮：曲线改 COUIEase；按下 60ms 要跟手，COUI 无对应时长
     this.selectable(selected = selected, interactionSource = source, indication = null, role = role, onClick = onClick)

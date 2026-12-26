@@ -817,6 +817,16 @@ internal fun ThemeStyleScreen(state: HongguoUiState, model: HongguoViewModel, on
                     onSelectedIndexChange = { model.setThemeAccent(ThemeAccent.entries[it]) },
                 )
             }
+            // sync17：详情页跟随海报取色。COUI SwitchPreference（示例 SettingsPage 的开关行写法），紧跟主题色。
+            item {
+                SwitchPreference(
+                    title = stringResource(R.string.settings_detail_poster_tint),
+                    summary = stringResource(R.string.settings_detail_poster_tint_summary),
+                    checked = state.detailPosterTint,
+                    modifier = Modifier.testTag("detail_poster_tint"),
+                    onCheckedChange = model::setDetailPosterTint,
+                )
+            }
             item {
                 OverlayDropdownPreference(
                     items = AppThemeStyle.entries.map { it.label },

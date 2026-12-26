@@ -28,6 +28,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
 import io.github.suqi8.coui.kmp.basic.Scaffold
+import io.github.suqi8.coui.kmp.basic.rememberFloatingActionButtonScrollState
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.basic.SnackbarHost
 import io.github.suqi8.coui.kmp.basic.SnackbarHostState
@@ -55,6 +56,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.coroutines.launch
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.Composable
@@ -187,7 +189,7 @@ class MainActivity : ComponentActivity() {
             // The player owns the system bars while open; the theme re-applies them when it closes.
             // 第二十七轮：主题色在最外层提供一次，嵌套的 HongguoTheme（播放器、沉浸暗场、宽屏）都继承。
             val themeAccentFamily = rememberThemeAccentFamily(state.themeAccent)
-            CompositionLocalProvider(LocalThemeAccent provides themeAccentFamily) {
+            CompositionLocalProvider(LocalThemeAccent provides themeAccentFamily, LocalPosterTintEnabled provides state.detailPosterTint) {
             HongguoTheme(layout, dark = dark, windowDark = dark || feedDark || updateDarkWindow, statusBarOverPicture = statusBarOverPicture, applyToWindow = !state.playerOpen) {
                 CompositionLocalProvider(
                     LocalDetailPictureUnderBar provides { detailPictureUnderBar = it },
@@ -369,6 +371,15 @@ class MainActivity : ComponentActivity() {
                                     mainPagerState.animateToPage(mainPageOf(tab))
                                     selectNavTab(tab)
                                 }
+                                // sync17：主列表往下滚收起底栏胶囊、往回滚再出来，用 COUI 自己的滚动显隐状态
+                                // （coui-ui basic/FloatingActionButton.kt FloatingActionButtonScrollState = COUIFloatingButton.ScrollViewBehavior：
+                                // 单步超过 10px 判方向；示例 FloatingActionButtonDemo 144/220 的接法）。autoShowDelayMillis = 0：
+                                // 不自动弹回，等内容往回滚（setAutoSlideInDisable）。只在方向翻转时改一次 visible，不逐帧读滚动值。
+                                // 显隐本身是胶囊的 COUI 17 显示 / 隐藏弹簧（FloatingAccessoryNavigationBar `visible`），搜索圆钮不动。
+                                val navScroll = rememberFloatingActionButtonScrollState(autoShowDelayMillis = 0L)
+                                // 换 tab（点底栏或横滑停稳）、沉浸首页的竖向视频流：胶囊一律显示。
+                                LaunchedEffect(mainPagerState.selectedPage, feedDark) { navScroll.show() }
+                                val capsuleShown = navCapsuleVisible(feedCommentsOpen, feedDark, navScroll.visible)
                                 // The floating bar's backdrop is ONE shell-level recording (round 18, 6df3b98) — now exactly
                                 // where the COUI example records it: around the main shell's pager (MainShell.kt:88/104),
                                 // with the bar a sibling outside the recording (no self-sampling).
@@ -513,7 +524,7 @@ class MainActivity : ComponentActivity() {
                                                 AppNavigationRail(MainTabs[mainPagerState.selectedPage], selectMainTab, layout)
                                             }
                                             Box(Modifier.weight(1f).fillMaxHeight()) {
-                                                Box(Modifier.fillMaxSize().then(if (navBackdrop != null && !wide) Modifier.layerBackdrop(navBackdrop) else Modifier)) {
+                                                Box(Modifier.fillMaxSize().nestedScroll(navScroll.nestedScrollConnection).then(if (navBackdrop != null && !wide) Modifier.layerBackdrop(navBackdrop) else Modifier)) {
                                                     HorizontalPager(
                                                         state = mainPagerState.pagerState,
                                                         modifier = Modifier.fillMaxSize(),
@@ -538,9 +549,10 @@ class MainActivity : ComponentActivity() {
                                                         val material = rememberMaterialBackdropProvider(navBackdrop.takeIf { playerActive })
                                                         CompositionLocalProvider(LocalMaterialBackdrop provides material) {
                                                             AppNavigation(MainTabs[mainPagerState.selectedPage], selectMainTab,
-                                                                Modifier.onSizeChanged {
+                                                                onSearch = { model.selectTab(AppTab.SEARCH) },
+                                                                modifier = Modifier.onSizeChanged {
                                                                     capsuleHeight = with(density) { it.height.toDp() }
-                                                                }, visible = !feedCommentsOpen)
+                                                                }, visible = capsuleShown, searchVisible = !feedCommentsOpen)
                                                         }
                                                     }
                                                 }

@@ -123,12 +123,16 @@ internal fun CinemaDetailScreen(
     accountModel: AccountViewModel,
     rootTag: String = "detail_screen",
 ) {
+    // sync17：详情页按海报取色（PosterColor.kt）。种子用卡片上那张封面（列表里已经加载过、颜色多半已算好），
+    // 进页面时读一次，这一次打开不中途换色。一镜到底 / 预热不受影响：包的是同一棵子树，只换配色。
+    PosterTintedTheme(state.selectedCard?.cover?.trim().orEmpty()) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // During rotation the new window bounds can arrive before the orientation changes.
         // A portrait-height measurement would clamp both landscape scroll positions.
         val wide = isWideLayout() && maxWidth >= maxHeight
         val posterWidth = if (wide) (maxHeight * .26f).coerceIn(92.dp, 124.dp) else 120.dp
         CinemaDetailContent(state, model, accountModel, rootTag, wide, posterWidth)
+    }
     }
 }
 

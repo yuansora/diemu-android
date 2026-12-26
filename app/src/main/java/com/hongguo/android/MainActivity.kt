@@ -179,6 +179,7 @@ class MainActivity : ComponentActivity() {
             val feedDark = showMain && layout == AppThemeStyle.IMMERSIVE && state.tab == AppTab.HOME && !showDetailPage
             // A detail page's blurred header and the account page's cinema hero run behind the transparent status bar.
             var detailPictureUnderBar by remember(state.selectedCard?.id) { mutableStateOf(true) }
+            var detailPictureLight by remember(state.selectedCard?.id) { mutableStateOf(false) }
             var accountHeroUnderBar by remember(startupRoute, state.tab, state.accountPageVisit) { mutableStateOf(true) }
             val statusBarOverPicture = updateDarkWindow || (!isWideLayout() && when (startupRoute) {
                 StartupLoginRoute.LOADING -> false
@@ -190,9 +191,13 @@ class MainActivity : ComponentActivity() {
             // 第二十七轮：主题色在最外层提供一次，嵌套的 HongguoTheme（播放器、沉浸暗场、宽屏）都继承。
             val themeAccentFamily = rememberThemeAccentFamily(state.themeAccent)
             CompositionLocalProvider(LocalThemeAccent provides themeAccentFamily, LocalPosterTintEnabled provides state.detailPosterTint) {
-            HongguoTheme(layout, dark = dark, windowDark = dark || feedDark || updateDarkWindow, statusBarOverPicture = statusBarOverPicture, applyToWindow = !state.playerOpen) {
+            val statusBarPictureLight = !updateDarkWindow && !isWideLayout() && startupRoute == StartupLoginRoute.HOME &&
+                showDetailPage && detailPictureUnderBar && detailPictureLight
+            HongguoTheme(layout, dark = dark, windowDark = dark || feedDark || updateDarkWindow, statusBarOverPicture = statusBarOverPicture,
+                applyToWindow = !state.playerOpen, statusBarPictureLight = statusBarPictureLight) {
                 CompositionLocalProvider(
                     LocalDetailPictureUnderBar provides { detailPictureUnderBar = it },
+                    LocalDetailPictureLight provides { detailPictureLight = it },
                     LocalAccountHeroUnderBar provides { accountHeroUnderBar = it },
                     LocalAppNotice provides appNotice,
                 ) {

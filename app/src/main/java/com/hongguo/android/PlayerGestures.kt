@@ -944,9 +944,9 @@ internal fun PlayerGestureHud(
     val label = if (kind == LandscapeGestureKind.BRIGHTNESS) "亮度" else "音量"
     Column(
         modifier = modifier
-            .clip(CircleShape)
-            .background(PlayerPanelColor.copy(alpha = .92f))
-            .padding(horizontal = 18.dp, vertical = 12.dp)
+            // sync17：与其它播放器提示同一个胶囊底（PlayerOsd.kt）：同形状、同底、同内边距。
+            .playerOsdSurface()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
             .testTag("player_gesture_hud")
             .semantics { contentDescription = "$label $percent%" },
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -957,15 +957,12 @@ internal fun PlayerGestureHud(
             Text(
                 text = label,
                 color = Color.White.copy(alpha = 0.86f),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
+                style = PlayerOsdCaptionStyle,
             )
             Text(
                 text = "$percent%",
                 color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                style = TextStyle(fontFeatureSettings = "tnum"),
+                style = PlayerOsdTitleStyle,
             )
         }
         // COUI 第二十轮（C 类子控件）：亮度/音量 HUD 的进度条改 COUI LinearProgressIndicator（同 4dp 胶囊、

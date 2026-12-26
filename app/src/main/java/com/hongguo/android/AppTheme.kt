@@ -439,11 +439,14 @@ private val DarkNavigationScrim = android.graphics.Color.argb(0x80, 0x1b, 0x1b, 
  * Window background plus system-bar styles for [palette]. Going through enableEdgeToEdge keeps icons, the
  * API 26-28 navigation-bar scrim and the API 29+ contrast handling consistent with the theme, not the system mode.
  */
-internal fun ComponentActivity.applyThemeWindow(palette: HongguoPalette, statusBarOverPicture: Boolean = false) {
+internal fun ComponentActivity.applyThemeWindow(palette: HongguoPalette, statusBarOverPicture: Boolean = false,
+                                               pictureLight: Boolean = false) {
     window.setBackgroundDrawable(palette.canvas.toArgb().toDrawable())
     val transparent = android.graphics.Color.TRANSPARENT
     enableEdgeToEdge(
-        statusBarStyle = if (palette.isDark || statusBarOverPicture) SystemBarStyle.dark(transparent) else SystemBarStyle.light(transparent, transparent),
+        // sync17：图片压在状态栏下且海报顶部够亮（pictureLight）时用深色图标。
+        statusBarStyle = if (statusBarOverPicture && pictureLight) SystemBarStyle.light(transparent, transparent)
+            else if (palette.isDark || statusBarOverPicture) SystemBarStyle.dark(transparent) else SystemBarStyle.light(transparent, transparent),
         navigationBarStyle = if (palette.isDark) SystemBarStyle.dark(DarkNavigationScrim)
             else SystemBarStyle.light(LightNavigationScrim, DarkNavigationScrim),
     )
@@ -465,6 +468,7 @@ internal fun ComponentActivity.applyThemeWindow(palette: HongguoPalette, statusB
 @Composable
 internal fun HongguoTheme(style: AppThemeStyle = AppThemeStyle.WARM, dark: Boolean = false,
                           windowDark: Boolean = dark, statusBarOverPicture: Boolean = false, applyToWindow: Boolean = true,
+                          statusBarPictureLight: Boolean = false,
                           content: @Composable () -> Unit) {
     val couiMode = if (dark) ColorSchemeMode.Dark else ColorSchemeMode.Light
     // 第二十七轮：主题色族交给 COUI 的 ThemeController(themeColor = …)，由 COUI 自己的
@@ -479,8 +483,9 @@ internal fun HongguoTheme(style: AppThemeStyle = AppThemeStyle.WARM, dark: Boole
         val palette = remember(couiColors) { couiHongguoPalette(couiColors) }
         val view = LocalView.current
         if (applyToWindow && !view.isInEditMode) {
-            LaunchedEffect(windowDark, statusBarOverPicture) {
-                (view.context as? ComponentActivity)?.applyThemeWindow(storedCouiPalette(windowDark), statusBarOverPicture)
+            LaunchedEffect(windowDark, statusBarOverPicture, statusBarPictureLight) {
+                (view.context as? ComponentActivity)?.applyThemeWindow(storedCouiPalette(windowDark), statusBarOverPicture,
+                    statusBarPictureLight)
             }
         }
         val bridgedScheme = remember(palette, couiColors) { palette.couiBridgedColorScheme(couiColors) }

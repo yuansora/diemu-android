@@ -3,7 +3,7 @@ package com.hongguo.android
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -122,6 +122,13 @@ internal fun PlayerInteractionLayer(
     tapLabel: String = "播放或暂停",
     /** sync17：带纵向位置与是否落在系统返回手势边缘，供两侧双击跳转判定防误触。 */
     onDoubleTap: ((DoubleTapPoint) -> Unit)? = null,
+    /**
+     * sync17：单击之前先问一下——双击快进 / 快退的连点窗口内，同侧单击继续累加（返回 true 表示已作为
+     * 连点处理，这一下不再当单击、也不参与双击配对）。
+     */
+    onTapStreak: ((Float) -> Boolean)? = null,
+    /** sync17（用户 17:44）：长按后左右滑调倍速；回调横向位移（像素），null 结束。设了它，长按横滑不再拖进度。 */
+    onHoldSlide: ((Float?) -> Unit)? = null,
     /** The screen-reader click; a tap in the middle by default. */
     onAccessibilityClick: (() -> Unit)? = null,
     /** Named screen-reader actions for what only gestures do, such as skipping or the clean screen. */
@@ -138,6 +145,8 @@ internal fun PlayerInteractionLayer(
     val haptics = LocalHapticFeedback.current
     val currentTap by rememberUpdatedState(onTap)
     val currentDoubleTap by rememberUpdatedState(onDoubleTap)
+    val currentTapStreak by rememberUpdatedState(onTapStreak)
+    val currentHoldSlide by rememberUpdatedState(onHoldSlide)
     val currentAccessibilityClick by rememberUpdatedState(onAccessibilityClick)
     val currentHoldChange by rememberUpdatedState(onHoldSpeedChange)
     val currentHoldSwipeDown by rememberUpdatedState(onHoldSwipeDown)
@@ -210,9 +219,11 @@ internal fun PlayerInteractionLayer(
                 } else false
             }
         }
-        .pointerInput(enabled, foreground, lifecycle, hasLandscapeGestures, onSeekDrag != null, onHoldSwipeDown != null, windowFocused) {
-            val portraitSeek = !hasLandscapeGestures && onSeekDrag != null
-            if (!enabled || !foreground || !windowFocused || (!portraitSeek && onHoldSwipeDown == null)) return@pointerInput
+        .pointerInput(enabled, foreground, lifecycle, hasLandscapeGestures, onSeekDrag != null, onHoldSwipeDown != null,
+            onHoldSlide != null, windowFocused) {
+            val speedRail = onHoldSlide != null
+            val portraitSeek = !speedRail && !hasLandscapeGestures && onSeekDrag != null
+            if (!enabled || !foreground || !windowFocused || (!portraitSeek && !speedRail && onHoldSwipeDown == null)) return@pointerInput
             val lockDistance = 56.dp.toPx()
             val slop = maxOf(16.dp.toPx(), viewConfiguration.touchSlop * 2f)
             awaitEachGesture {
@@ -220,6 +231,7 @@ internal fun PlayerInteractionLayer(
                 val canSeek = portraitSeek && seekDragMayStart(down.position.y, size.height.toFloat(), currentEdges.top, currentEdges.bottom)
                 var downward = false
                 var seeking = false
+                var sliding = false
                 var fraction = 0f
                 var commit = false
                 try {
@@ -237,7 +249,7 @@ internal fun PlayerInteractionLayer(
                             break
                         }
                         val delta = change.position - down.position
-                        if (!holding && !seeking) {
+                        if (!holding && !seeking && !sliding) {
                             if (delta.getDistance() > viewConfiguration.touchSlop) {
                                 if (!portraitSeek) break
                                 // Cancel taps and holds only after the parent pager has seen this move.
@@ -248,9 +260,20 @@ internal fun PlayerInteractionLayer(
                         }
                         change.consume()
                         // Choose one axis per hold. A diagonal tail cannot change a seek into a speed lock.
+                        if (sliding) {
+                            if (!holding) break
+                            currentHoldSlide?.invoke(delta.x - delta.x.coerceIn(-slop, slop))
+                            continue
+                        }
                         if (!seeking && !downward) {
                             if (isSidewaysDrag(delta.x, delta.y)) {
                                 if (kotlin.math.abs(delta.x) < slop) continue
+                                if (speedRail) {
+                                    // 长按后横滑＝调倍速（不松开长按，2× 继续，档位由回调换算）。
+                                    sliding = true
+                                    currentHoldSlide?.invoke(0f)
+                                    continue
+                                }
                                 if (!canSeek || currentSeekDrag?.invoke(SeekDragPhase.START, 0f) != true) break
                                 seeking = true
                                 releaseHold()
@@ -273,6 +296,7 @@ internal fun PlayerInteractionLayer(
                     }
                 } finally {
                     if (seeking) currentSeekDrag?.invoke(if (commit) SeekDragPhase.END else SeekDragPhase.CANCEL, fraction)
+                    if (sliding) currentHoldSlide?.invoke(null)
                 }
             }
         }
@@ -423,35 +447,59 @@ internal fun PlayerInteractionLayer(
         }
         .pointerInput(enabled, foreground, lifecycle, onDoubleTap != null) {
             if (!enabled || !foreground) return@pointerInput
+            // sync17：自写的点击判定（替代 detectTapGestures）。单击在抬起时立即回调，不等双击超时；
+            // 双击超时内同一区域的第二下才算双击（由调用方把第一下的效果撤回再做双击动作）。长按照旧。
+            val doubleTaps = onDoubleTap != null
+            val slopPx = 100.dp.toPx()
+            var lastTap: TapRecord? = null
+            fun resumed() = currentEnabled && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            fun pointOf(x: Float, y: Float) = DoubleTapPoint(
+                x = x / size.width.coerceAtLeast(1),
+                y = y / size.height.coerceAtLeast(1),
+                inSystemEdge = x < currentSystemEdges.first || x > size.width - currentSystemEdges.second,
+            )
             try {
-                detectTapGestures(
-                    onPress = {
-                        try { tryAwaitRelease() }
-                        finally { releaseHold() }
-                    },
-                    onDoubleTap = if (onDoubleTap == null) null else { position ->
-                        if (currentEnabled && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
-                            currentDoubleTap?.invoke(DoubleTapPoint(
-                                x = position.x / size.width.coerceAtLeast(1),
-                                y = position.y / size.height.coerceAtLeast(1),
-                                inSystemEdge = position.x < currentSystemEdges.first ||
-                                    position.x > size.width - currentSystemEdges.second,
-                            ))
-                    },
-                    onTap = { position ->
-                        if (currentEnabled && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
-                            currentTap(position.x / size.width.coerceAtLeast(1))
-                    },
-                    onLongPress = { position ->
-                        if (currentEnabled &&
-                            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && !holding) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    var up: androidx.compose.ui.input.pointer.PointerInputChange? = null
+                    val released = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                        up = waitForUpOrCancellation()
+                        true
+                    }
+                    if (released == null) {
+                        // Long press: 2× until every finger lifts (the hold handler above reads the moves).
+                        lastTap = null
+                        if (resumed() && !holding) {
                             holding = true
                             // A short buzz confirms that holding switched to 2×.
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             currentHoldChange(true)
                         }
-                    },
-                )
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (event.changes.none { it.pressed }) break
+                            }
+                        } finally { releaseHold() }
+                        return@awaitEachGesture
+                    }
+                    releaseHold()
+                    val change = up ?: run { lastTap = null; return@awaitEachGesture }
+                    change.consume()
+                    if (!resumed()) { lastTap = null; return@awaitEachGesture }
+                    val point = pointOf(change.position.x, change.position.y)
+                    val zone = doubleTapAction(point)
+                    val now = change.uptimeMillis
+                    if (doubleTaps && completesDoubleTap(lastTap, change.position.x, change.position.y, now, zone,
+                            viewConfiguration.doubleTapTimeoutMillis, viewConfiguration.doubleTapMinTimeMillis, slopPx)) {
+                        lastTap = null
+                        currentDoubleTap?.invoke(point)
+                        return@awaitEachGesture
+                    }
+                    if (currentTapStreak?.invoke(point.x) == true) { lastTap = null; return@awaitEachGesture }
+                    currentTap(point.x)
+                    lastTap = if (doubleTaps) TapRecord(change.position.x, change.position.y, now, zone) else null
+                }
             } finally {
                 releaseHold()
             }

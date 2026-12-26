@@ -28,14 +28,35 @@ internal const val LoadAheadItems = 12
 /** How many covers past the visible position are downloaded ahead of time (about 50 KB each). */
 internal const val PreloadCovers = 9
 
+/*
+ * sync17（不降画质的提速）：低端机降低列表预加载距离——提前下载的封面 9→4 张、提前请求下一页的余量 12→8 项。
+ * 低端机判定用系统给的可靠信号（[DeviceTier]），高端机保持原值。
+ */
+internal object DeviceTier {
+    @Volatile var lowEnd: Boolean = false
+
+    /** ActivityManager.isLowRamDevice, or a small per-app heap / total RAM. */
+    internal fun isLowEnd(lowRamDevice: Boolean, memoryClassMb: Int, totalMemBytes: Long): Boolean =
+        lowRamDevice || memoryClassMb in 1..192 || (totalMemBytes in 1 until 4L * 1024 * 1024 * 1024)
+
+    fun init(context: android.content.Context) {
+        val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager ?: return
+        val info = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+        lowEnd = isLowEnd(am.isLowRamDevice, am.memoryClass, info.totalMem)
+    }
+}
+
+internal fun preloadCoversFor(lowEnd: Boolean): Int = if (lowEnd) 4 else PreloadCovers
+internal fun loadAheadItemsFor(lowEnd: Boolean): Int = if (lowEnd) 8 else LoadAheadItems
+
 /** A failed page waits for the retry button, so a dead network cannot turn scrolling into a request loop. */
-internal fun shouldLoadAhead(feed: FeedState, remaining: Int): Boolean =
+internal fun shouldLoadAhead(feed: FeedState, remaining: Int, threshold: Int = loadAheadItemsFor(DeviceTier.lowEnd)): Boolean =
     feed.items.isNotEmpty() && feed.hasMore && !feed.loading && !feed.loadingMore && feed.error == null &&
-        remaining <= LoadAheadItems
+        remaining <= threshold
 
 /** The next covers below the visible position. [remaining] may include headers or a footer, which only shifts the window. */
-internal fun upcomingCovers(items: List<DramaCard>, remaining: Int): List<String> =
-    items.drop((items.size - remaining).coerceAtLeast(0)).take(PreloadCovers).map { it.cover }.filter { it.isNotBlank() }
+internal fun upcomingCovers(items: List<DramaCard>, remaining: Int, count: Int = preloadCoversFor(DeviceTier.lowEnd)): List<String> =
+    items.drop((items.size - remaining).coerceAtLeast(0)).take(count).map { it.cover }.filter { it.isNotBlank() }
 
 /**
  * Requests the next page as the visible position nears the end, so it is already in the list when the user gets

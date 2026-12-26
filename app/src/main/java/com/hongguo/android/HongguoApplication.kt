@@ -31,6 +31,7 @@ class HongguoApplication : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        DeviceTier.init(this)
         val preferences = getSharedPreferences("installation", MODE_PRIVATE)
         val deviceId = preferences.getString("device_id", null) ?: run {
             val random = SecureRandom()

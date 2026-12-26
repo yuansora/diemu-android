@@ -160,6 +160,11 @@ private fun DetailAmbientBackdrop(
     coverRequest: ImageRequest?,
     modifier: Modifier = Modifier,
 ) {
+    val posterPalette = LocalPosterPalette.current
+    val pageDark = COUITheme.colorScheme.isDark
+    val bottomTone = remember(posterPalette, pageDark) {
+        posterPalette?.let { Color(PosterColorMath.clampPageTone(it.bottomMedian, pageDark)) }
+    }
     Box(modifier.clip(RoundedCornerShape(0.dp))) {
         val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             Modifier
@@ -199,7 +204,16 @@ private fun DetailAmbientBackdrop(
             Modifier
                 .fillMaxSize()
                 .background(
-                    Brush.verticalGradient(
+                    // sync17：取到海报色时，底边先经过海报下部 28% 的中位色（按深浅色收敛过亮度 / 饱和度）再接页面底色，
+                    // 过渡带着海报自己的色调，不是灰。没取色时和原来一样。
+                    bottomTone?.let { tone ->
+                        Brush.verticalGradient(
+                            0.0f to Color.Black.copy(alpha = 0.36f),
+                            0.48f to Color.Black.copy(alpha = 0.16f),
+                            0.8f to tone.copy(alpha = 0.6f),
+                            1.0f to COUITheme.colorScheme.backgroundWithCard,
+                        )
+                    } ?: Brush.verticalGradient(
                         0.0f to Color.Black.copy(alpha = 0.36f),
                         0.48f to Color.Black.copy(alpha = 0.16f),
                         1.0f to COUITheme.colorScheme.backgroundWithCard,

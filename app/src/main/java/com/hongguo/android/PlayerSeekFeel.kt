@@ -152,3 +152,57 @@ internal object PlayerOrientationGuard {
         activity.window?.decorView?.postDelayed({ finish() }, 800L)
     }
 }
+
+/*
+ * sync17（用户 17:44 拍板）：单击立即响应。按下抬起就切清屏；双击超时内、同一区域落下的第二下
+ * 判定为双击——把第一下切的清屏切回去，再执行双击动作。不再用 detectTapGestures 那种
+ * 「挂了 onDoubleTap 每次单击都等约 300ms」的判定。
+ */
+internal data class TapRecord(val x: Float, val y: Float, val timeMs: Long, val zone: DoubleTapAction)
+
+/** Whether a tap at ([x], [y]) at [timeMs] completes a double tap with [previous]. */
+internal fun completesDoubleTap(previous: TapRecord?, x: Float, y: Float, timeMs: Long, zone: DoubleTapAction,
+                                timeoutMs: Long, minGapMs: Long, slopPx: Float): Boolean {
+    if (previous == null) return false
+    val gap = timeMs - previous.timeMs
+    if (gap < minGapMs || gap > timeoutMs) return false
+    if (zone != previous.zone) return false
+    val dx = x - previous.x
+    val dy = y - previous.y
+    return dx * dx + dy * dy <= slopPx * slopPx
+}
+
+/*
+ * 进度条补间（对比报告第 2 条）：只对「往前、小幅」的自然推进补间，时长等于轮询间隔，所以任何倍速下
+ * 都是匀速连续走、不会一顿一顿；seek、换集、往回、大跳一律直接到位。
+ */
+internal const val ProgressPollMillis = 350L
+
+/** Glide duration for the bar moving from [fromMs] to [toMs], or null to jump straight there. */
+internal fun progressGlideMillis(fromMs: Float, toMs: Float, maxStepMs: Float = ProgressPollMillis * 3.5f): Int? {
+    val delta = toMs - fromMs
+    return if (delta > 0f && delta <= maxStepMs) ProgressPollMillis.toInt() else null
+}
+
+/*
+ * 长按调倍速（用户 17:44 拍板，替代「长按后横滑拖进度」）：长按仍是 2×（或当前倍速以上的那一档）；
+ * 按住左右滑，每滑过 [stepPx] 换一档，档位就是倍速菜单的 PlaybackSpeeds。
+ */
+internal fun speedRailIndex(startIndex: Int, dragPx: Float, stepPx: Float, count: Int): Int {
+    if (count <= 0) return 0
+    val steps = if (stepPx <= 0f) 0 else (dragPx / stepPx).toInt()
+    return (startIndex + steps).coerceIn(0, count - 1)
+}
+
+/*
+ * 遮罩（对比报告第 7 条）：按屏幕高度比例加高加深，亮画面上白字可读；中部不压暗——
+ * 渐变在遮罩的前 40% 只到最深值的三成，真正变深在靠边那一段。COUI 无播放器遮罩组件，保留自绘。
+ */
+internal data class PlayerScrim(val heightFraction: Float, val maxAlpha: Float)
+
+internal fun playerTopScrim(landscape: Boolean) = if (landscape) PlayerScrim(.24f, .58f) else PlayerScrim(.20f, .55f)
+internal fun playerBottomScrim(landscape: Boolean) = if (landscape) PlayerScrim(.40f, .78f) else PlayerScrim(.36f, .80f)
+
+/** Gradient stops from the clear edge (0) to the dark edge (1). */
+internal fun playerScrimStops(maxAlpha: Float): List<Pair<Float, Float>> =
+    listOf(0f to 0f, .4f to maxAlpha * .3f, .75f to maxAlpha * .75f, 1f to maxAlpha)

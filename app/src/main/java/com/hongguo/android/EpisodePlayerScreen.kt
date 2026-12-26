@@ -24,6 +24,8 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.LocalActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -113,6 +115,8 @@ import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import com.hongguo.android.ui.rememberThrottledCouiHaptic
+import io.github.suqi8.coui.kmp.utils.CouiHapticEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -455,7 +459,10 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     val holdActive = doubleSpeedHeld && activeVideo != null && !sheetOpen
     // 长按下滑锁定会话倍速，再次下滑解除。
     val speedLocked = state.sessionPlaybackSpeed != null
-    val holdSpeed = state.holdPlaybackSpeed
+    // sync17（用户 17:44）：长按后左右滑调倍速，档位同倍速菜单；松手回到原速，下滑锁定锁的是调到的档。
+    var holdSpeedOverride by remember(state.video?.requestId) { mutableStateOf<Float?>(null) }
+    val holdSpeed = holdSpeedOverride ?: state.holdPlaybackSpeed
+    LaunchedEffect(doubleSpeedHeld) { if (!doubleSpeedHeld) holdSpeedOverride = null }
     var lockHint by remember(detail.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(lockHint) {
         if (lockHint != null) {
@@ -479,7 +486,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         if (active && doubleSpeedHeld && !sheetOpen && activeVideo != null &&
             playback.player?.isPlaying == true && model.state.value.video?.requestId == activeVideo.requestId
         ) {
-            model.togglePlaybackSpeedLock(activeVideo.requestId)
+            model.togglePlaybackSpeedLock(activeVideo.requestId, holdSpeedOverride)
             doubleSpeedHeld = false
             lockHint = if (speedLocked) "已取消倍速锁定" else "已锁定 ${playbackSpeedLabel(holdSpeed)}"
             true
@@ -522,19 +529,40 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         tapSeekBadge = target to tapSeek.streakDeltaMs
     }
     val onVideoDoubleTap: (DoubleTapPoint) -> Unit = { point ->
+        // 第一下已经立即切了清屏；判定为双击后先切回去，再做双击动作。
+        cleanScreen = !cleanScreen
         when (doubleTapAction(point)) {
             DoubleTapAction.REWIND -> tapSeekStep(false)
             DoubleTapAction.FORWARD -> tapSeekStep(true)
             DoubleTapAction.TOGGLE -> togglePlaybackFromVideo()
         }
     }
-    /** A single tap right after a side double tap keeps the streak going instead of toggling the controls. */
-    val onVideoTap: (Float) -> Unit = { x ->
+    /** 单击抬起即切清屏（不等双击超时）。 */
+    val onVideoTap: (Float) -> Unit = { cleanScreen = !cleanScreen }
+    /** 连点窗口内同侧再点一下：继续累加快退 / 快进，不切清屏。 */
+    val onVideoTapStreak: (Float) -> Boolean = { x ->
         val now = android.os.SystemClock.uptimeMillis()
         when {
-            x < DoubleTapSideFraction && tapSeek.continuing(false, now) -> tapSeekStep(false)
-            x > 1f - DoubleTapSideFraction && tapSeek.continuing(true, now) -> tapSeekStep(true)
-            else -> cleanScreen = !cleanScreen
+            x < DoubleTapSideFraction && tapSeek.continuing(false, now) -> { tapSeekStep(false); true }
+            x > 1f - DoubleTapSideFraction && tapSeek.continuing(true, now) -> { tapSeekStep(true); true }
+            else -> false
+        }
+    }
+    // 长按横滑调倍速：起点是长按时的倍速档，每滑过 36dp 换一档，换档带 COUI 档位震动（经全局 60ms 节流）。
+    val speedRailStepPx = with(LocalDensity.current) { 36.dp.toPx() }
+    var speedRailStart by remember { mutableIntStateOf(-1) }
+    val speedRailHaptic = rememberThrottledCouiHaptic()
+    val onHoldSlide: (Float?) -> Unit = slide@{ dx ->
+        if (dx == null) { speedRailStart = -1; return@slide }
+        if (!doubleSpeedHeld) return@slide
+        if (speedRailStart < 0) speedRailStart = PlaybackSpeeds.indexOf(holdSpeed).takeIf { it >= 0 }
+            ?: PlaybackSpeeds.indexOfFirst { it >= holdSpeed }.coerceAtLeast(0)
+        val next = PlaybackSpeeds[speedRailIndex(speedRailStart, dx, speedRailStepPx, PlaybackSpeeds.size)]
+        if (next != holdSpeed) {
+            holdSpeedOverride = next
+            // COUI 滑块拖过一档的 STEPPING_SHORT 震动；到两端用 EDGE_SHORT（同 COUI Slider）。
+            speedRailHaptic(if (next == PlaybackSpeeds.first() || next == PlaybackSpeeds.last())
+                CouiHapticEffect.EdgeShort else CouiHapticEffect.SteppingShort)
         }
     }
     LaunchedEffect(tapSeekBadge) {
@@ -952,6 +980,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             enabled = active && !sheetOpen && !inPip,
             onTap = onVideoTap,
             onDoubleTap = onVideoDoubleTap,
+            onTapStreak = onVideoTapStreak,
+            onHoldSlide = onHoldSlide,
             onHoldSpeedChange = { holding -> doubleSpeedHeld = holding && playback.isPlaying && !sheetOpen },
             onHoldSwipeDown = toggleSpeedLock,
             tapLabel = if (playback.playWhenReady && !playback.ended) "暂停" else "播放",
@@ -1006,6 +1036,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                         if (!landscape && !showComments && !touchLocked) PlayerInteractionLayer(modifier = Modifier.fillMaxSize().testTag("player_toggle"),
                             enabled = !sheetOpen && !inPip, onTap = onVideoTap,
                             onDoubleTap = onVideoDoubleTap,
+            onTapStreak = onVideoTapStreak,
+            onHoldSlide = onHoldSlide,
                             onHoldSpeedChange = { holding ->
                                 // Holding a paused video must not resume it or change the saved speed.
                                 doubleSpeedHeld = holding && playback.isPlaying && !sheetOpen
@@ -1015,7 +1047,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                             onAccessibilityClick = togglePlaybackFromVideo,
                             accessibilityActions = listOf(
                                 (if (cleanScreen) "显示控制栏" else "隐藏控制栏") to { cleanScreen = !cleanScreen },
-                            ), onSeekDrag = seekDrag)
+                            ))
                         // Just under a picture wider than tall, as in the official app; landscape is already full screen.
                         // A drag starting on this button must still reach the parent episode pager.
                         if (!landscape && !chromeHidden && state.firstFrameRendered && state.playbackError == null &&
@@ -1119,18 +1151,20 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp),
             enter = fadeIn(PlayerChromeFade), exit = fadeOut(PlayerChromeFade),
         ) {
-            Row(Modifier.clip(RoundedCornerShape(50)).background(PlayerPanelColor.copy(alpha = .85f))
-                .padding(horizontal = 13.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(COUIIcons.Redo, null, Modifier.size(16.dp), tint = COUITheme.colorScheme.labelOnColor)
+            // sync17：统一提示胶囊（PlayerOsd.kt）。长按时大字显示当前倍速（左右滑调档时跟着变），下面一行说明。
+            PlayerOsdPill(Modifier.testTag("player_hold_speed")) {
+                if (doubleSpeedHeld) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(COUIIcons.Redo, null, Modifier.size(16.dp), tint = COUITheme.colorScheme.labelOnColor)
+                        Text(" ${playbackSpeedLabel(holdSpeed)}", style = PlayerOsdTitleStyle, color = COUITheme.colorScheme.labelOnColor)
+                    }
+                }
                 val label = when {
-                    doubleSpeedHeld && speedLocked -> "已锁定 ${playbackSpeedLabel(holdSpeed)}，下滑解除"
-                    doubleSpeedHeld -> "${playbackSpeedLabel(holdSpeed)} 临时加速中 · 下滑锁定"
+                    doubleSpeedHeld && speedLocked -> "已锁定，下滑解除"
+                    doubleSpeedHeld -> "临时加速中 · 左右滑调速 · 下滑锁定"
                     else -> lockHint.orEmpty()
                 }
-                Text(" $label",
-                    style = COUITheme.textStyles.bodyXS.copy(fontWeight = FontWeight.Bold),
-                    color = COUITheme.colorScheme.labelOnColor
-                )
+                Text(label, style = PlayerOsdCaptionStyle, color = COUITheme.colorScheme.labelOnColor.copy(alpha = if (doubleSpeedHeld) .78f else 1f))
             }
         }
         // 上游：播放器内的短提示（进入/退出竖屏沉浸、定时关闭等）。
@@ -1144,16 +1178,9 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             exit = fadeOut(PlayerChromeFade),
         ) {
             if (noticeText != null) {
-                Text(
-                    noticeText,
-                    style = COUITheme.textStyles.bodyXS.copy(fontWeight = FontWeight.Medium),
-                    color = COUITheme.colorScheme.labelOnColor,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(PlayerPanelColor.copy(alpha = .85f))
-                        .padding(horizontal = 14.dp, vertical = 7.dp)
-                        .testTag("player_notice"),
-                )
+                PlayerOsdPill(Modifier.testTag("player_notice")) {
+                    Text(noticeText, style = PlayerOsdCaptionStyle, color = COUITheme.colorScheme.labelOnColor)
+                }
             }
         }
 
@@ -1166,6 +1193,21 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars.union(WindowInsets.displayCutout)))
                     Spacer(Modifier.height(16.dp))
                 }
+            }
+        }
+        // sync17：上下遮罩按屏高比例（PlayerSeekFeel.kt playerTopScrim / playerBottomScrim），随控制层一起淡入淡出；
+        // 底部至少盖住整块控制区。原来底部只铺控制列自身高度、最深 .62，顶栏 .42。
+        if (!touchLocked) AnimatedVisibility(!chromeHidden, Modifier.matchParentSize(), enter = fadeIn(PlayerChromeFade), exit = fadeOut(PlayerChromeFade)) {
+            BoxWithConstraints(Modifier.fillMaxSize().testTag("player_scrim")) {
+                val top = playerTopScrim(landscape)
+                val bottom = playerBottomScrim(landscape)
+                val minBottom = with(LocalDensity.current) { bottomChromeHeightPx.toDp() + 24.dp }
+                Box(Modifier.fillMaxWidth().height(maxHeight * top.heightFraction).align(Alignment.TopCenter)
+                    .background(Brush.verticalGradient(*playerScrimStops(top.maxAlpha).asReversed()
+                        .map { (at, alpha) -> (1f - at) to Color.Black.copy(alpha = alpha) }.toTypedArray())))
+                Box(Modifier.fillMaxWidth().height(maxOf(maxHeight * bottom.heightFraction, minBottom)).align(Alignment.BottomCenter)
+                    .background(Brush.verticalGradient(*playerScrimStops(bottom.maxAlpha)
+                        .map { (at, alpha) -> at to Color.Black.copy(alpha = alpha) }.toTypedArray())))
             }
         }
         if (!touchLocked) AnimatedVisibility(!chromeHidden, Modifier.align(Alignment.TopCenter), enter = fadeIn(PlayerChromeFade), exit = fadeOut(PlayerChromeFade)) {
@@ -1205,7 +1247,6 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         if (!touchLocked) AnimatedVisibility(!chromeHidden, Modifier.align(Alignment.BottomCenter), enter = fadeIn(PlayerChromeFade), exit = fadeOut(PlayerChromeFade)) {
         Column(Modifier.fillMaxWidth()
             .onSizeChanged { bottomChromeHeightPx = it.height }
-            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .62f))))
             // Full screen lines up with the top bar's edges and keeps clear of a camera cutout at either side.
             .then(if (landscape) Modifier.windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars)
                     .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
@@ -1834,7 +1875,7 @@ internal fun PlayerTopBar(
     // 第二十三轮播放页重构：顶部渐变减轻到 .42→0（只为状态栏和返回键可读）。竖屏只留返回 + 更多；
     // 横屏左上剧名 + 集数行，右上时间电量 → 收藏 / 小窗 / 更多（效果图 player-redesign/landscape-new.png）。
     Column(modifier.fillMaxWidth().testTag("player_top_bar")
-        .background(Brush.verticalGradient(0f to Color.Black.copy(alpha = .42f), 1f to Color.Transparent))
+        // sync17：顶部遮罩改由播放器按屏高比例统一画（player_scrim），顶栏自己不再叠一层。
         .windowInsetsPadding(safeInsets).padding(start = 8.dp, end = 12.dp, top = 2.dp, bottom = 10.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             CouiBackButton(
@@ -2017,35 +2058,23 @@ private fun SeekDragBadgeHost(fraction: () -> Float?, dragFrom: Long, durationMs
 @Composable
 private fun SeekTimePreview(fraction: () -> Float?, position: () -> Long, durationMs: Long, modifier: Modifier = Modifier) {
     val previewPos = fraction()?.let { (durationMs * it).toLong() } ?: position()
-    Row(
-        modifier
-            .clip(PlayerPopoverShape)
-            .background(PlayerPanelColor.copy(alpha = .9f))
-            .padding(horizontal = 16.dp, vertical = 9.dp)
-            .testTag("player_seek_preview"),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(playerTime(previewPos), style = COUITheme.textStyles.headlineXS.copy(fontWeight = FontWeight.SemiBold),
-            color = COUITheme.colorScheme.labelOnColor)
-        Text(" / ${playerTime(durationMs)}", style = COUITheme.textStyles.bodyS,
-            color = COUITheme.colorScheme.labelOnColor.copy(alpha = .55f))
+    PlayerOsdPill(modifier.testTag("player_seek_preview")) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(playerTime(previewPos), style = PlayerOsdTitleStyle, color = COUITheme.colorScheme.labelOnColor)
+            Text(" / ${playerTime(durationMs)}", style = PlayerOsdCaptionStyle,
+                color = COUITheme.colorScheme.labelOnColor.copy(alpha = .55f))
+        }
     }
 }
 
 @Composable
 private fun SeekDragBadge(targetMs: Long, durationMs: Long, deltaMs: Long, modifier: Modifier = Modifier) {
-    Column(modifier.clip(PlayerPopoverShape).background(PlayerPanelColor.copy(alpha = .9f))
-        .padding(horizontal = 20.dp, vertical = 12.dp).testTag("player_drag_seek"),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("${playerTime(targetMs)} / ${playerTime(durationMs)}",
-            style = COUITheme.textStyles.headlineS.copy(fontWeight = FontWeight.SemiBold),
-            color = COUITheme.colorScheme.labelOnColor
-        )
+    PlayerOsdPill(modifier.testTag("player_drag_seek")) {
+        Text("${playerTime(targetMs)} / ${playerTime(durationMs)}", style = PlayerOsdTitleStyle,
+            color = COUITheme.colorScheme.labelOnColor)
         val seconds = kotlin.math.abs(deltaMs) / 1000
-        Text(if (deltaMs >= 0) "快进 $seconds 秒" else "快退 $seconds 秒",
-            style = COUITheme.textStyles.bodyXS,
-            color = COUITheme.colorScheme.labelOnColor.copy(alpha = .75f)
-        )
+        Text(if (deltaMs >= 0) "快进 $seconds 秒" else "快退 $seconds 秒", style = PlayerOsdCaptionStyle,
+            color = COUITheme.colorScheme.labelOnColor.copy(alpha = .75f))
     }
 }
 
@@ -2196,28 +2225,37 @@ private fun PlayerTransportControls(
     /** 横屏底栏「选集」。 */
     onShowEpisodes: () -> Unit,
 ) {
-    val duration = playback.durationMs
-    // 播放位置平滑（第十三轮）：positionMs 由播放器轮询跳格更新，进度条与时间
-    // 文本共用同一份 AppMotion.progressSpec 补间值，两者始终对得上；拖动时
-    // seekFraction 非空、直接跟手，补间被完全绕开（红线）。
-    // sync17：回报的位置先过 seek 登记——seek 落地前的旧进度不显示；刚 seek 的目标直接跳到位（snap），
-    // 不从旧位置补间滑过去，看起来就不会回弹。
-    val reportedPositionMs = seekLatch.resolve(playback.positionMs).toFloat()
-    val smoothPosition = remember { Animatable(reportedPositionMs) }
-    val seekRevision = seekLatch.revision
-    var snappedRevision by remember { mutableIntStateOf(seekRevision) }
-    LaunchedEffect(reportedPositionMs, seekRevision) {
-        if (seekRevision != snappedRevision) {
-            snappedRevision = seekRevision
-            smoothPosition.snapTo(reportedPositionMs)
-        } else smoothPosition.animateTo(reportedPositionMs, AppMotion.progressSpec())
+    // sync17：Transport 只读低频的 ui（时长不随 350ms tick 变），不再在组合阶段读进度；
+    // 进度值只在进度条和时间文本这两片叶子里读，整行按钮不再跟着进度重组。
+    val duration = playback.ui.durationMs.takeIf { it > 0 } ?: playback.durationMs
+    val latestDuration by rememberUpdatedState(duration)
+    // 进度条补间（对比报告第 2 条，与 seek 防回弹合并）：
+    //  - 回报的位置先过 seek 登记（[SeekTargetLatch]），seek 落地前的旧进度不显示；
+    //  - 只有往前、小幅的自然推进才补间，时长 = 轮询间隔（[progressGlideMillis]），所以 1×、2×、3× 都是连续匀速，
+    //    不再「跑 300ms 停 50ms」；seek、换集、往回、大跳直接到位。
+    val smoothPosition = remember(playback) { Animatable(playback.positionMs.toFloat()) }
+    LaunchedEffect(playback, seekLatch) {
+        var seenRevision = seekLatch.revision
+        snapshotFlow { seekLatch.revision to playback.positionMs }.collectLatest { (revision, reported) ->
+            val target = seekLatch.resolve(reported).toFloat()
+            val glide = progressGlideMillis(smoothPosition.value, target)
+            if (revision != seenRevision || glide == null) {
+                seenRevision = revision
+                smoothPosition.snapTo(target)
+            } else smoothPosition.animateTo(target, tween(glide, easing = LinearEasing))
+        }
     }
-    val smoothPositionMs = smoothPosition.value
-    val seekFraction = seekFractionProvider()
-    val fraction = seekFraction ?: if (duration > 0) (smoothPositionMs / duration).coerceIn(0f, 1f) else 0f
-    val displayedPosition = seekFraction?.let { (duration * it).toLong() }
-        ?: smoothPositionMs.roundToLong().coerceIn(0, duration.coerceAtLeast(0))
-    val bufferedFraction = if (duration > 0) (playback.bufferedPositionMs.toFloat() / duration).coerceIn(0f, 1f) else 0f
+    val fractionProvider: () -> Float = {
+        seekFractionProvider() ?: latestDuration.let { d -> if (d > 0) (smoothPosition.value / d).coerceIn(0f, 1f) else 0f }
+    }
+    val positionProvider: () -> Long = {
+        val d = latestDuration
+        seekFractionProvider()?.let { (d * it).toLong() } ?: smoothPosition.value.roundToLong().coerceIn(0, d.coerceAtLeast(0))
+    }
+    val bufferedProvider: () -> Float = {
+        val d = latestDuration
+        if (d > 0) (playback.bufferedPositionMs.toFloat() / d).coerceIn(0f, 1f) else 0f
+    }
     // 上游 #89：拖动进度条时画面跟手预览——Media3 的 scrubbing 模式合并连续 seek、拖动期间静音，
     // 松手才落定并保存进度。进度条丢失（旋转、小窗、换集、退到后台）时必须退出 scrubbing 模式。
     val player = playback.player
@@ -2239,15 +2277,16 @@ private fun PlayerTransportControls(
             cancelScrub()
         }
     }
-    // 第二十六轮：竖屏进度条换 COUI IntentSlider（媒体进度条），播放状态驱动它的圆点 / 缓冲扫光；横屏不变。
-    val mediaState = if (landscape) null else when {
+    // 第二十六轮：竖屏进度条换 COUI IntentSlider（媒体进度条），播放状态驱动它的圆点 / 缓冲扫光。
+    // sync17：横屏也换成同一个 COUI IntentSlider（示例 MediaIntentSlider 写法，视频上白色配色），删掉自绘缓冲条。
+    val mediaState = when {
         playback.isBuffering && playback.playWhenReady -> IntentSliderPlaybackState.LoadingBuffering
         playback.playWhenReady && !playback.ended -> IntentSliderPlaybackState.Playing
         else -> IntentSliderPlaybackState.Paused
     }
     // 拖动时整条进度条的橡皮筋位移，时间文字跟着走（示例 MediaIntentSlider 的 label）；只在 graphicsLayer 里读，不触发重组。
     val dragOffset = remember { mutableFloatStateOf(0f) }
-    val seekBar: @Composable (Modifier) -> Unit = { barModifier -> PlayerSeekBar(value = fraction, bufferedFraction = bufferedFraction,
+    val seekBar: @Composable (Modifier) -> Unit = { barModifier -> PlayerSeekBar(value = fractionProvider, bufferedFraction = bufferedProvider,
         mediaPlaybackState = mediaState,
         onDragHorizontalOffsetChange = if (landscape) null else ({ dragOffset.floatValue = it }),
         onValueChange = { value ->
@@ -2262,7 +2301,7 @@ private fun PlayerTransportControls(
             val video = activeVideo
             if (player != null && !player.isReleased && player.isScrubbingModeEnabled) player.setScrubbingModeEnabled(false)
             if (video != null && duration > 0 && playback.matchesRequest(video.requestId)) {
-                val target = ((seekFractionProvider() ?: fraction) * duration).toLong().coerceIn(0, duration)
+                val target = (fractionProvider() * duration).toLong().coerceIn(0, duration)
                 seekLatch.register(target)
                 playback.player?.seekTo(target)
                 model.savePosition(video.episodeId, target, video.requestId, duration)
@@ -2273,8 +2312,8 @@ private fun PlayerTransportControls(
     val durationLabel = if (duration > 0) playerTime(duration) else "--:--"
     // Full screen, as on iOS: elapsed time and length either side of the bar, the buttons right under it.
     if (landscape) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(playerTime(displayedPosition),
-            style = COUITheme.textStyles.bodyXS,
+        PlayerTimeText(positionProvider,
+            style = COUITheme.textStyles.bodyXS.tabular(),
             modifier = Modifier.widthIn(min = 40.dp).testTag("player_time"),
             color = COUITheme.colorScheme.labelOnColor.copy(alpha = .9f),
             textAlign = TextAlign.Center,
@@ -2282,7 +2321,7 @@ private fun PlayerTransportControls(
         )
         seekBar(Modifier.weight(1f).padding(horizontal = 10.dp))
         Text(durationLabel,
-            style = COUITheme.textStyles.bodyXS,
+            style = COUITheme.textStyles.bodyXS.tabular(),
             modifier = Modifier.widthIn(min = 40.dp),
             color = COUITheme.colorScheme.labelOnColor.copy(alpha = .62f),
             textAlign = TextAlign.Center,
@@ -2329,8 +2368,8 @@ private fun PlayerTransportControls(
                 Text("选集", style = PlayerTextButtonStyle, color = onColor, maxLines = 1)
             }
         } else {
-            Text("${playerTime(displayedPosition)} / $durationLabel",
-                style = COUITheme.textStyles.bodyXS,
+            PlayerTimeText(positionProvider, suffix = " / $durationLabel",
+                style = COUITheme.textStyles.bodyXS.tabular(),
                 modifier = Modifier.weight(1f).padding(end = 4.dp).graphicsLayer { translationX = dragOffset.floatValue }
                     .testTag("player_time"),
                 color = onColor.copy(alpha = PlayerSecondaryAlpha),
@@ -2363,3 +2402,27 @@ private val PlayerTextButtonStyle: TextStyle
     @Composable get() = COUITheme.textStyles.bodyM.copy(fontWeight = FontWeight.Medium)
 /** 画面上的圆底控件（暂停时播放键、锁定）：与亮度 / 音量收起态同一黑色 .56（PlayerGestures backgroundAlpha）。 */
 internal val PlayerRoundControlColor = Color.Black.copy(alpha = .56f)
+
+
+/** sync17：时间数字一律等宽（tnum），数字变化时不左右抖。 */
+internal fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
+
+/**
+ * sync17：播放时间文本叶子组件。按秒变化才重组（derivedStateOf），补间值的逐帧变化不会带着父级重组。
+ */
+@Composable
+private fun PlayerTimeText(
+    position: () -> Long,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    suffix: String = "",
+    color: Color = Color.Unspecified,
+    textAlign: TextAlign? = null,
+    maxLines: Int = 1,
+    overflow: TextOverflow = TextOverflow.Clip,
+) {
+    val latest by rememberUpdatedState(position)
+    val seconds by remember { derivedStateOf { latest() / 1000 } }
+    Text(playerTime(seconds * 1000) + suffix, style = style, modifier = modifier, color = color,
+        textAlign = textAlign, maxLines = maxLines, overflow = overflow)
+}

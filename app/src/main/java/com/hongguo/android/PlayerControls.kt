@@ -51,18 +51,29 @@ internal fun qualityFallbackNotice(requested: String, actualDefinition: String):
 }
 
 /**
- * 播放进度条（COUI Slider）。
+ * 播放进度条：横竖屏共用 COUI 媒体进度条 [IntentSlider]（COUI 17 `COUIIntentSeekBar`）。
  *
- * COUI Slider 没有自定义 thumb / track 的槽位，也没有缓冲层：进度用主题 primary，轨道与拇指用
- * labelOnColor（半透明）——进度条画在黑色视频面上，labelOnColor 在深浅主题下都是白色，所以
- * 不用 sliderBackground（浅色主题下它是深色，落在黑面上看不见）；拖动时轨道与拇指由 COUI 自己
- * 放大，带触觉反馈。拖动 / 松手 seek 的逻辑不变。
- *
- * 缓冲层（第十三轮补回，此前因 Slider 无槽位被拿掉）：在 Slider 之下垫一条同高（48dp 触摸
- * 区内垂直居中、4dp 厚）的轨道，已缓冲段用 labelOnColor .45 提亮——未播放区段的 Slider
- * 底色只有 .22 半透明，垫层的提亮段透出来就是缓冲进度；已播放段被 primary 前景盖住，
- * 不受影响。[bufferedFraction] 由调用点从播放器快照的 bufferedPositionMs 换算。
+ * sync17：横屏原来的「普通 Slider + 自绘 4dp 缓冲条」删掉，和竖屏一样走示例 MediaIntentSlider 的写法
+ * （视频上白色配色、缓冲走 secondaryValue）。[value] / [bufferedFraction] 传的是读取函数：进度补间值只在
+ * 本组件里读，逐帧变化只让进度条自己重组，不带着整行控制条。
  */
+@Composable
+internal fun PlayerSeekBar(
+    value: () -> Float,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    bufferedFraction: () -> Float = { 0f },
+    mediaPlaybackState: IntentSliderPlaybackState = IntentSliderPlaybackState.Playing,
+    /** IntentSlider 拖动时整条跟手的橡皮筋位移（像素），时间文字可随之移动（示例 MediaIntentSlider）。 */
+    onDragHorizontalOffsetChange: ((Float) -> Unit)? = null,
+) {
+    PlayerMediaSeekBar(value(), onValueChange, onValueChangeFinished, enabled, modifier, bufferedFraction(),
+        mediaPlaybackState, onDragHorizontalOffsetChange)
+}
+
+/** Fixed-value form (instrumented tests and static previews). */
 @Composable
 internal fun PlayerSeekBar(
     value: Float,
@@ -71,57 +82,10 @@ internal fun PlayerSeekBar(
     enabled: Boolean,
     modifier: Modifier = Modifier,
     bufferedFraction: Float = 0f,
-    /**
-     * 第二十六轮：竖屏改用 COUI 媒体进度条 [IntentSlider]（COUI 17 `COUIIntentSeekBar`），缓冲走它自带的
-     * secondaryValue，不再垫自绘缓冲条。横屏暂不动（传 null 仍是下面的 Slider + 自绘缓冲层）。
-     */
     mediaPlaybackState: IntentSliderPlaybackState? = null,
-    /** IntentSlider 拖动时整条跟手的橡皮筋位移（像素），时间文字可随之移动（示例 MediaIntentSlider）。 */
     onDragHorizontalOffsetChange: ((Float) -> Unit)? = null,
-) {
-    if (mediaPlaybackState != null) {
-        PlayerMediaSeekBar(value, onValueChange, onValueChangeFinished, enabled, modifier, bufferedFraction,
-            mediaPlaybackState, onDragHorizontalOffsetChange)
-        return
-    }
-    Box(modifier.fillMaxWidth()) {
-        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-            Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))) {
-                Box(
-                    Modifier.fillMaxWidth(bufferedFraction.coerceIn(0f, 1f)).fillMaxHeight()
-                        .background(COUITheme.colorScheme.labelOnColor.copy(alpha = .45f)),
-                )
-            }
-        }
-        Slider(
-        value = value.coerceIn(0f, 1f),
-        onValueChange = onValueChange,
-        onValueChangeFinished = onValueChangeFinished,
-        enabled = enabled,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
-            if (!enabled) disabled()
-            // The COUI accessibility action only changes the value. A player seek must commit too.
-            setProgress { target ->
-                if (!enabled) false
-                else {
-                    onValueChange(target.coerceIn(0f, 1f))
-                    onValueChangeFinished()
-                    true
-                }
-            }
-        },
-        colors = SliderDefaults.sliderColors(
-            // 第二十三轮播放页重构：进度填充改白色（蓝色只表状态），未播放部分白 22%、缓冲白 45% 不变。
-            foregroundColor = COUITheme.colorScheme.labelOnColor,
-            disabledForegroundColor = COUITheme.colorScheme.labelOnColor.copy(alpha = .3f),
-            backgroundColor = COUITheme.colorScheme.labelOnColor.copy(alpha = .22f),
-            disabledBackgroundColor = COUITheme.colorScheme.labelOnColor.copy(alpha = .22f),
-            thumbColor = COUITheme.colorScheme.labelOnColor,
-            disabledThumbColor = COUITheme.colorScheme.labelOnColor.copy(alpha = .35f),
-        ),
-        )
-    }
-}
+) = PlayerSeekBar({ value }, onValueChange, onValueChangeFinished, enabled, modifier, { bufferedFraction },
+    mediaPlaybackState ?: IntentSliderPlaybackState.Paused, onDragHorizontalOffsetChange)
 
 /**
  * 竖屏播放进度条：COUI [IntentSlider]，写法照示例 app `IntentSliderDemo.kt` 的 MediaIntentSlider（:340–396）

@@ -111,7 +111,7 @@ class Sync17Test {
         assertNull(PosterColors.cached(""))
         val code = src("PosterColor.kt")
         // 种子只按封面地址 / 开关 remember 一次，不订阅后来到达的结果。
-        assertTrue(code.contains("val seed = remember(coverUrl, enabled, override)"))
+        assertTrue(code.contains("val posterPalette = remember(coverUrl, enabled) { if (enabled) PosterColors.palette(coverUrl) else null }"))
         // 交给 COUI 的 Monet 种子配色，深浅跟随 App。
         assertTrue(code.contains("ColorSchemeMode.MonetDark else ColorSchemeMode.MonetLight, keyColor = seed"))
         // 详情页（三种布局共用 CinemaDetailScreen）和预热都走这条路。

@@ -62,9 +62,9 @@ class Sync17PlayerTest {
     fun doubleTapIsWiredWithoutTouchingHoldAndSwipeLock() {
         val layer = src("PlayerInteractionLayer.kt")
         assertTrue(layer.contains("onDoubleTap: ((DoubleTapPoint) -> Unit)?"))
-        assertTrue(layer.contains("inSystemEdge = position.x < currentSystemEdges.first"))
+        assertTrue(layer.contains("inSystemEdge = x < currentSystemEdges.first"))
         // Long press 2× is still in the same detector.
-        assertTrue(layer.contains("onLongPress = { position ->"))
+        assertTrue(layer.contains("withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis)"))
         val screen = src("EpisodePlayerScreen.kt")
         assertEquals(2, Regex("onDoubleTap = onVideoDoubleTap").findAll(screen).count())
         assertEquals(2, Regex("onHoldSwipeDown = toggleSpeedLock").findAll(screen).count())
@@ -101,8 +101,8 @@ class Sync17PlayerTest {
         val screen = src("EpisodePlayerScreen.kt")
         // Seek bar release, picture drag release and double tap all register before seeking.
         assertTrue(Regex("seekLatch.register\\(target\\)").findAll(screen).count() >= 3)
-        assertTrue(screen.contains("seekLatch.resolve(playback.positionMs)"))
-        assertTrue(screen.contains("smoothPosition.snapTo(reportedPositionMs)"))
+        assertTrue(screen.contains("seekLatch.resolve(reported)"))
+        assertTrue(screen.contains("smoothPosition.snapTo(target)"))
     }
 
     // ---------- 13. 拖动预览 ----------

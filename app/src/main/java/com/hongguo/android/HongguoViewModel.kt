@@ -1159,10 +1159,12 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /** Keep the lock across episodes, but ignore late callbacks from a previous player. */
-    fun togglePlaybackSpeedLock(requestId: Long) {
+    fun togglePlaybackSpeedLock(requestId: Long, speed: Float? = null) {
         mutableState.update { current ->
             if (!current.playerOpen || current.video?.requestId != requestId) current
-            else current.copy(sessionPlaybackSpeed = if (current.sessionPlaybackSpeed == null) current.holdPlaybackSpeed else null)
+            // sync17：长按横滑调过档时锁定的是调到的那一档。
+            else current.copy(sessionPlaybackSpeed = if (current.sessionPlaybackSpeed == null)
+                (speed?.takeIf { it in PlaybackSpeeds } ?: current.holdPlaybackSpeed) else null)
         }
     }
 

@@ -48,7 +48,7 @@ internal object GuideScenes {
 
     private fun lerp(a: Float, b: Float, f: Float) = a + (b - a) * f
 
-    // ---- ① 长按 2 倍速、下滑锁定 ----
+    // ---- ① 长按 2 倍速、左右滑调速（sync17）、下滑锁定 ----
     private fun MutableList<GuidePrim>.speedScene(t: Float) {
         val px = 62f; val py = 14f; val pw = 176f; val ph = 300f
         add(GuidePrim.Rect(px, py, pw, ph, 22f, GuideInk.Video))
@@ -76,25 +76,30 @@ internal object GuideScenes {
             val scale = lerp(.9f, 1f, press)
             val cw = 112f * scale; val ch = 30f * scale
             add(GuidePrim.Rect(150f - cw / 2, 46f - ch / 2, cw, ch, ch / 2, GuideInk.Scrim, .55f * capsule))
-            add(GuidePrim.Label("2× 倍速播放中", 150f, 50.5f, 12.5f * scale, GuideInk.OnVideo, capsule * (1f - lock), bold = true))
-            add(GuidePrim.Label("2× 已锁定", 150f, 50.5f, 12.5f * scale, GuideInk.OnVideo, capsule * lock, bold = true))
+            // sync17：按住往右滑一档，2× 换成 2.5×，再下滑锁定的是 2.5×。
+            val up = ease(t, 1250f, 200f)
+            add(GuidePrim.Label("2× 倍速播放中", 150f, 50.5f, 12.5f * scale, GuideInk.OnVideo, capsule * (1f - lock) * (1f - up), bold = true))
+            add(GuidePrim.Label("2.5× 倍速播放中", 150f, 50.5f, 12.5f * scale, GuideInk.OnVideo, capsule * (1f - lock) * up, bold = true))
+            add(GuidePrim.Label("2.5× 已锁定", 150f, 50.5f, 12.5f * scale, GuideInk.OnVideo, capsule * lock, bold = true))
         }
-        // 手指：按下 → 下滑 55 → 抬起
+        // 手指：按下 → 右滑 36（换一档）→ 下滑 55 → 抬起
+        val side = ease(t, 1050f, 400f)
         val slide = ease(t, 1700f, 600f)
         val lift = ease(t, 2650f, 250f)
         val appear = ease(t, 450f, 200f)
         val fingerAlpha = appear * (1f - lift)
         if (fingerAlpha > 0f) {
             val fy = lerp(150f, 205f, slide)
+            val fx = lerp(150f, 186f, side)
             val ring = lerp(16f, 22f, press)
-            add(GuidePrim.Circle(150f, fy, ring, GuideInk.OnVideo, .22f * fingerAlpha))
-            add(GuidePrim.Circle(150f, fy, 9f, GuideInk.OnVideo, .7f * fingerAlpha))
+            add(GuidePrim.Circle(fx, fy, ring, GuideInk.OnVideo, .22f * fingerAlpha))
+            add(GuidePrim.Circle(fx, fy, 9f, GuideInk.OnVideo, .7f * fingerAlpha))
             // 下滑提示箭头（按住后、锁定前）
-            val hint = ease(t, 1200f, 200f) * (1f - ease(t, 2100f, 200f))
+            val hint = ease(t, 1450f, 200f) * (1f - ease(t, 2100f, 200f))
             if (hint > 0f) {
                 val hy = fy + 34f
-                add(GuidePrim.Line(143f, hy, 150f, hy + 7f, 2.5f, GuideInk.OnVideo, .7f * hint))
-                add(GuidePrim.Line(157f, hy, 150f, hy + 7f, 2.5f, GuideInk.OnVideo, .7f * hint))
+                add(GuidePrim.Line(fx - 7f, hy, fx, hy + 7f, 2.5f, GuideInk.OnVideo, .7f * hint))
+                add(GuidePrim.Line(fx + 7f, hy, fx, hy + 7f, 2.5f, GuideInk.OnVideo, .7f * hint))
             }
         }
     }

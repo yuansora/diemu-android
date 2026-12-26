@@ -36,10 +36,17 @@ import java.util.concurrent.ThreadFactory
  *    颜色基本就已经算好了；
  *  - 详情页没取到时补一次（[PosterColors.ensure]），供下次打开用。
  */
+/**
+ * sync17 一张海报取出的三种颜色：[average] 16×16 alpha 加权平均（ThemeController 种子）；[topMedian] 顶部约 15% 行、
+ * 水平中间 50% 的中位色（决定状态栏图标深浅）；[bottomMedian] 下部约 28% 的中位色（大图接页面的过渡色）。
+ * 中位色按亮度排序取中间那个像素，比平均值更不受字幕条、高光等少量极端像素影响。
+ */
+internal data class PosterPalette(val average: Int, val topMedian: Int, val bottomMedian: Int)
+
 internal object PosterColors {
     private const val SampleSize = 16
-    private val cache = object : LinkedHashMap<String, Int>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean = size > 400
+    private val cache = object : LinkedHashMap<String, PosterPalette>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PosterPalette>?): Boolean = size > 400
     }
     private val pending = HashSet<String>()
 
@@ -51,11 +58,13 @@ internal object PosterColors {
         }, "poster-color").apply { isDaemon = true }
     })
 
-    fun cached(url: String): Int? = if (url.isBlank()) null else synchronized(cache) { cache[url] }
+    fun cached(url: String): Int? = palette(url)?.average
+
+    fun palette(url: String): PosterPalette? = if (url.isBlank()) null else synchronized(cache) { cache[url] }
 
     /** 测试用：直接放一个结果。 */
     internal fun put(url: String, argb: Int) {
-        synchronized(cache) { cache[url] = argb }
+        synchronized(cache) { cache[url] = PosterPalette(argb, argb, argb) }
     }
 
     /** 已有结果或正在算就跳过；否则在后台从 Coil 磁盘缓存解码取色。 */
@@ -75,13 +84,13 @@ internal object PosterColors {
         }
     }
 
-    private fun fromDiskCache(context: Context, url: String): Int? {
+    private fun fromDiskCache(context: Context, url: String): PosterPalette? {
         val diskCache = context.imageLoader.diskCache ?: return null
         val snapshot = diskCache.openSnapshot(url) ?: return null
         return snapshot.use { decodeAverage(it.data.toFile().absolutePath) }
     }
 
-    private fun decodeAverage(path: String): Int? {
+    private fun decodeAverage(path: String): PosterPalette? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(path, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
@@ -90,12 +99,23 @@ internal object PosterColors {
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         val decoded = BitmapFactory.decodeFile(path, options) ?: return null
+        val w = decoded.width
+        val h = decoded.height
+        val all = IntArray(w * h)
+        decoded.getPixels(all, 0, w, 0, 0, w, h)
+        val top = PosterColorMath.region(all, w, h, .25f, .75f, 0f, .15f)
+        val bottom = PosterColorMath.region(all, w, h, 0f, 1f, .72f, 1f)
         val small = Bitmap.createScaledBitmap(decoded, SampleSize, SampleSize, true)
         if (small !== decoded) decoded.recycle()
         val pixels = IntArray(SampleSize * SampleSize)
         small.getPixels(pixels, 0, SampleSize, 0, 0, SampleSize, SampleSize)
         small.recycle()
-        return PosterColorMath.averageArgb(pixels)
+        val average = PosterColorMath.averageArgb(pixels) ?: return null
+        return PosterPalette(
+            average = average,
+            topMedian = PosterColorMath.medianByLuma(top) ?: average,
+            bottomMedian = PosterColorMath.medianByLuma(bottom) ?: average,
+        )
     }
 }
 
@@ -129,6 +149,109 @@ internal object PosterColorMath {
     }
 }
 
+/** sync17：海报中位色 / 状态栏判断 / 底色收敛（纯函数）。 */
+internal fun PosterColorMath.region(pixels: IntArray, width: Int, height: Int,
+                                    x0: Float, x1: Float, y0: Float, y1: Float): IntArray {
+    if (width <= 0 || height <= 0 || pixels.size < width * height) return IntArray(0)
+    val left = (width * x0).toInt().coerceIn(0, width - 1)
+    val right = (width * x1).toInt().coerceIn(left + 1, width)
+    val top = (height * y0).toInt().coerceIn(0, height - 1)
+    val bottom = (height * y1).toInt().coerceIn(top + 1, height)
+    val out = IntArray((right - left) * (bottom - top))
+    var i = 0
+    for (y in top until bottom) for (x in left until right) out[i++] = pixels[y * width + x]
+    return out
+}
+
+/** Perceived lightness 0..1 (Rec. 709 weights on sRGB components). */
+internal fun PosterColorMath.luma(argb: Int): Float =
+    (.2126f * ((argb shr 16) and 0xFF) + .7152f * ((argb shr 8) and 0xFF) + .0722f * (argb and 0xFF)) / 255f
+
+/** The pixel with the median lightness among the non-transparent ones (opaque), or null. */
+internal fun PosterColorMath.medianByLuma(pixels: IntArray): Int? {
+    val visible = pixels.filter { (it ushr 24) and 0xFF != 0 }
+    if (visible.isEmpty()) return null
+    val sorted = visible.sortedBy { luma(it) }
+    return sorted[sorted.size / 2] or (0xFF shl 24)
+}
+
+private fun channelLinear(c: Int): Double {
+    val v = c / 255.0
+    return if (v <= 0.04045) v / 12.92 else Math.pow((v + 0.055) / 1.055, 2.4)
+}
+
+/** WCAG relative luminance. */
+internal fun PosterColorMath.relativeLuminance(argb: Int): Double =
+    .2126 * channelLinear((argb shr 16) and 0xFF) + .7152 * channelLinear((argb shr 8) and 0xFF) +
+        .0722 * channelLinear(argb and 0xFF)
+
+/**
+ * 状态栏图标用深色吗：海报顶部中位色先叠上详情页大图顶部那层 [scrimAlpha] 黑色暗角（DetailAmbientBackdrop 顶部 .36），
+ * 再按 WCAG 对比度比较白图标和黑图标，哪个对比高用哪个。
+ */
+internal fun PosterColorMath.prefersDarkStatusIcons(topArgb: Int, scrimAlpha: Float = .36f): Boolean {
+    val keep = 1f - scrimAlpha
+    val r = (((topArgb shr 16) and 0xFF) * keep).toInt()
+    val g = (((topArgb shr 8) and 0xFF) * keep).toInt()
+    val b = ((topArgb and 0xFF) * keep).toInt()
+    val l = relativeLuminance((0xFF shl 24) or (r shl 16) or (g shl 8) or b)
+    val whiteContrast = 1.05 / (l + .05)
+    val blackContrast = (l + .05) / .05
+    return blackContrast > whiteContrast
+}
+
+/**
+ * 底色收敛：限制饱和度和亮度区间，保证上面文字的对比度——深色模式亮度 10–22%、饱和度 ≤0.48；
+ * 浅色模式亮度 76–88%、饱和度 ≤0.25。色相保留海报的。
+ */
+internal fun PosterColorMath.clampPageTone(argb: Int, dark: Boolean): Int {
+    val hsl = rgbToHsl(argb)
+    val sat = hsl[1].coerceAtMost(if (dark) .48f else .25f)
+    val light = if (dark) hsl[2].coerceIn(.10f, .22f) else hsl[2].coerceIn(.76f, .88f)
+    return hslToRgb(hsl[0], sat, light)
+}
+
+/** HSL in [0,360) / 0..1 / 0..1 (plain Kotlin so unit tests need no Android classes). */
+internal fun PosterColorMath.rgbToHsl(argb: Int): FloatArray {
+    val r = ((argb shr 16) and 0xFF) / 255f
+    val g = ((argb shr 8) and 0xFF) / 255f
+    val b = (argb and 0xFF) / 255f
+    val max = maxOf(r, g, b)
+    val min = minOf(r, g, b)
+    val l = (max + min) / 2f
+    val d = max - min
+    if (d == 0f) return floatArrayOf(0f, 0f, l)
+    val s = d / (1f - kotlin.math.abs(2f * l - 1f))
+    var h = when (max) {
+        r -> ((g - b) / d) % 6f
+        g -> (b - r) / d + 2f
+        else -> (r - g) / d + 4f
+    } * 60f
+    if (h < 0f) h += 360f
+    return floatArrayOf(h, s.coerceIn(0f, 1f), l)
+}
+
+internal fun PosterColorMath.hslToRgb(h: Float, s: Float, l: Float): Int {
+    val c = (1f - kotlin.math.abs(2f * l - 1f)) * s
+    val x = c * (1f - kotlin.math.abs((h / 60f) % 2f - 1f))
+    val m = l - c / 2f
+    val (r, g, b) = when ((h / 60f).toInt().coerceIn(0, 5)) {
+        0 -> Triple(c, x, 0f)
+        1 -> Triple(x, c, 0f)
+        2 -> Triple(0f, c, x)
+        3 -> Triple(0f, x, c)
+        4 -> Triple(x, 0f, c)
+        else -> Triple(c, 0f, x)
+    }
+    fun ch(v: Float) = ((v + m) * 255f).roundToIntSafe().coerceIn(0, 255)
+    return (0xFF shl 24) or (ch(r) shl 16) or (ch(g) shl 8) or ch(b)
+}
+
+private fun Float.roundToIntSafe(): Int = kotlin.math.round(this).toInt()
+
+/** 详情页当前海报的取色结果（关掉取色或还没取到时为 null）。 */
+internal val LocalPosterPalette = staticCompositionLocalOf<PosterPalette?> { null }
+
 /** Coil 加载监听：每张成功的网络图都在后台预取色（见 [PosterColors]）。 */
 internal class PosterColorPrefetch(private val context: Context) : EventListener {
     override fun onSuccess(request: ImageRequest, result: SuccessResult) {
@@ -151,15 +274,17 @@ internal val LocalPosterSeedOverride = staticCompositionLocalOf<Color?> { null }
 internal fun PosterTintedTheme(coverUrl: String, content: @Composable () -> Unit) {
     val enabled = LocalPosterTintEnabled.current
     val override = LocalPosterSeedOverride.current
-    val seed = remember(coverUrl, enabled, override) {
-        override ?: if (enabled) PosterColors.cached(coverUrl)?.let(::Color) else null
+    // 同一次读缓存：种子、状态栏顶部色、底部过渡色一起定下，这一次打开中途不变。
+    val posterPalette = remember(coverUrl, enabled) { if (enabled) PosterColors.palette(coverUrl) else null }
+    val seed = remember(coverUrl, enabled, override, posterPalette) {
+        override ?: posterPalette?.average?.let(::Color)
     }
     if (enabled && seed == null && coverUrl.isNotBlank()) {
         val context = LocalContext.current
         LaunchedEffect(coverUrl) { PosterColors.ensure(context, coverUrl) }
     }
     if (seed == null) {
-        content()
+        CompositionLocalProvider(LocalPosterPalette provides null, content = content)
         return
     }
     val dark = COUITheme.colorScheme.isDark
@@ -170,7 +295,7 @@ internal fun PosterTintedTheme(coverUrl: String, content: @Composable () -> Unit
         val colors = COUITheme.colorScheme
         val palette = remember(colors) { couiHongguoPalette(colors) }
         val bridged = remember(palette, colors) { palette.couiBridgedColorScheme(colors) }
-        CompositionLocalProvider(LocalHongguoPalette provides palette) {
+        CompositionLocalProvider(LocalHongguoPalette provides palette, LocalPosterPalette provides posterPalette) {
             MaterialTheme(colorScheme = bridged, content = content)
         }
     }

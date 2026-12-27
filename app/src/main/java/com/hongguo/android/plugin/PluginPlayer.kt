@@ -167,7 +167,18 @@ internal fun rememberFullScreenController(forceLandscape: Boolean = false): Full
     controller.landscape = landscape
     DisposableEffect(activity) {
         val original = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        // d10：画面画进刘海 / 挖孔一侧（同红果横屏），离开时还原。
+        val window = activity?.window
+        val originalCutout = if (android.os.Build.VERSION.SDK_INT >= 28) window?.attributes?.layoutInDisplayCutoutMode else null
+        if (forceLandscape && android.os.Build.VERSION.SDK_INT >= 28 && window != null) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         onDispose {
+            if (originalCutout != null && window != null && android.os.Build.VERSION.SDK_INT >= 28) {
+                window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = originalCutout }
+            }
             activity?.requestedOrientation = original
             activity?.window?.let { WindowCompat.getInsetsController(it, view).show(WindowInsetsCompat.Type.systemBars()) }
         }
@@ -190,6 +201,35 @@ internal fun rememberFullScreenController(forceLandscape: Boolean = false): Full
 
 internal class FullScreenController(private val activity: Activity?) {
     var landscape by mutableStateOf(false)
+    private var exiting = false
+
+    /**
+     * d10：先锁竖屏，等配置真的转成竖屏（或 600ms 兜底）再执行 [then]（关播放页）。
+     * 期间播放页还在最上面（黑底），下面的详情页转好竖屏后才露出来。
+     */
+    fun exitToPortraitThen(then: () -> Unit) {
+        val act = activity as? androidx.activity.ComponentActivity
+        if (act == null || act.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE) {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+            then(); return
+        }
+        if (exiting) return
+        exiting = true
+        act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+        var done = false
+        lateinit var listener: androidx.core.util.Consumer<Configuration>
+        val finish = {
+            if (!done) {
+                done = true; exiting = false
+                act.removeOnConfigurationChangedListener(listener)
+                // 等转完后的那一帧画好再关，避免竖屏的第一帧还是旧布局。
+                act.window?.decorView?.post { then() }
+            }
+        }
+        listener = androidx.core.util.Consumer { config -> if (config.orientation == Configuration.ORIENTATION_PORTRAIT) finish() }
+        act.addOnConfigurationChangedListener(listener)
+        act.window?.decorView?.postDelayed({ finish() }, 600L)
+    }
     fun set(fullScreen: Boolean) {
         activity?.requestedOrientation = if (fullScreen) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             else ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
@@ -221,7 +261,18 @@ internal fun PluginPlayerFrame(
     panelVisible: Boolean = false,
     onDismissPanel: () -> Unit = {},
     panel: @Composable ColumnScope.() -> Unit = {},
+    /** d10：解析 / 换集中（只横屏模式用：统一的 COUI 转圈，不再叠播放三角）。 */
+    loading: Boolean = false,
+    loadingText: String? = null,
 ) {
+    if (landscapeOnly) {
+        // d10：退出时先把屏幕转回竖屏、转好了再关页面，详情页不会以横屏布局闪一帧。
+        val exit = { fullScreen.exitToPortraitThen(onBack) }
+        PluginLandscapePlayer(title, subtitle, player, playback, onBack = exit, loading = loading, loadingText = loadingText,
+            modifier = modifier, centerOverlay = centerOverlay, topActions = topActions, hidden = hidden,
+            panelVisible = panelVisible, onDismissPanel = onDismissPanel, panel = panel)
+        return
+    }
     val landscape = fullScreen.landscape || landscapeOnly
     var controlsVisible by remember { mutableStateOf(true) }
     var lastTouch by remember { mutableLongStateOf(0L) }

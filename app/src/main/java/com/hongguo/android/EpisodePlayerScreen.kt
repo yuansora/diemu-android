@@ -2418,7 +2418,7 @@ internal val PlayerRoundControlColor = Color.Black.copy(alpha = .56f)
 internal fun TextStyle.tabular(): TextStyle = copy(fontFeatureSettings = "tnum")
 
 /** 横屏进度条两侧时间：COUI 小号字 + 粗体 + 等宽数字。 */
-private val PlayerLandscapeTimeStyle: TextStyle
+internal val PlayerLandscapeTimeStyle: TextStyle
     @Composable get() = COUITheme.textStyles.bodyXS.tabular().copy(fontWeight = FontWeight.Bold)
 
 /**
@@ -2433,7 +2433,7 @@ private val PlayerLandscapeTimeStyle: TextStyle
  * 进位时数值变小，那一格会往下滚（CapyPlayer 是继续往上）。按要求不改库，保持原样。
  */
 @Composable
-private fun PlayerRollingClock(
+internal fun PlayerRollingClock(
     position: () -> Long,
     durationMs: Long,
     style: TextStyle,

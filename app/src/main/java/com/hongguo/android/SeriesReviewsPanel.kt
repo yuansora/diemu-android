@@ -97,7 +97,7 @@ internal fun SeriesReviewStats(
 
     Column(
         modifier = modifier.fillMaxWidth().testTag("detail_reviews_stats"),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
+        verticalArrangement = Arrangement.spacedBy(com.hongguo.android.ui.DiemuMaterial.ItemGap - 4.dp),
     ) {
         if (heatValue.isNotBlank() || favoriteValue.isNotBlank()) {
             Row(
@@ -128,11 +128,10 @@ internal fun SeriesReviewStats(
                 }
             }
         }
-        Surface(
+        // d10 材质表：剧评条 = 内容卡（原粉色 containerRed 实底 + 描边，和整页取色、旁边小卡都不是一种材质）。
+        com.hongguo.android.ui.DiemuCard(
             onClick = onReviews,
-            shape = RoundedCornerShape(16.dp),
-            color = colors.containerRed,
-            border = BorderStroke(1.dp, colors.divider),
+            padding = PaddingValues(0.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
@@ -141,7 +140,8 @@ internal fun SeriesReviewStats(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -182,14 +182,10 @@ private fun DetailMetricCard(
     borderColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
-        modifier = modifier,
-    ) {
+    // d10 材质表：热度 / 收藏 = 内容卡（原半透明 + 描边 12dp 圆角）。
+    com.hongguo.android.ui.DiemuCard(padding = PaddingValues(horizontal = 14.dp, vertical = 9.dp), modifier = modifier) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            modifier = Modifier,
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Row(

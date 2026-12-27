@@ -313,10 +313,21 @@ internal fun PosterColorMath.prefersDarkStatusIcons(topArgb: Int, scrimAlpha: Fl
  * 否则夹到 0.12–0.25（深色）/ 0.15–0.35（浅色）；亮度深色夹到 0.18–0.30，浅色夹到 0.88–0.93。
  * 白字（深色）/ 黑字（浅色）对比度 ≥ 4.5 由单测锁住。
  */
-internal fun PosterColorMath.cinemaBackdrop(argb: Int, dark: Boolean): Int {
+internal fun PosterColorMath.cinemaBackdrop(argb: Int, dark: Boolean, strength: TintStrength = TintStrength.STANDARD): Int {
     val hsl = rgbToHsl(argb)
-    val sat = if (hsl[1] < .08f) hsl[1] else if (dark) hsl[1].coerceIn(.12f, .25f) else hsl[1].coerceIn(.15f, .35f)
-    val light = if (dark) hsl[2].coerceIn(.18f, .30f) else hsl[2].coerceIn(.88f, .93f)
+    // d10「取色强度」：柔和 = 饱和度区间整体 ×0.55、浅色更亮；浓郁 = 区间上移（仍守住文字对比度的亮度区间）。
+    val (dMin, dMax, lMin, lMax) = when (strength) {
+        TintStrength.SOFT -> floatArrayOf(.07f, .14f, .08f, .19f)
+        TintStrength.STANDARD -> floatArrayOf(.12f, .25f, .15f, .35f)
+        TintStrength.RICH -> floatArrayOf(.20f, .38f, .28f, .55f)
+    }.let { listOf(it[0], it[1], it[2], it[3]) }
+    val sat = if (hsl[1] < .08f) hsl[1] else if (dark) hsl[1].coerceIn(dMin, dMax) else hsl[1].coerceIn(lMin, lMax)
+    val light = when {
+        dark -> hsl[2].coerceIn(.18f, .30f)
+        strength == TintStrength.SOFT -> hsl[2].coerceIn(.91f, .95f)
+        strength == TintStrength.RICH -> hsl[2].coerceIn(.85f, .90f)
+        else -> hsl[2].coerceIn(.88f, .93f)
+    }
     return hslToRgb(hsl[0], sat, light)
 }
 
@@ -419,8 +430,14 @@ internal val LocalPosterSeedOverride = staticCompositionLocalOf<Color?> { null }
  *  - 子树结构不随有没有颜色变化（始终包同一个 COUITheme），一镜到底 / 预热 / 状态不受影响。
  */
 @Composable
-internal fun PosterTintedTheme(coverUrl: String, fallbackUrl: String? = null, content: @Composable () -> Unit) {
-    val enabled = LocalPosterTintEnabled.current
+internal fun PosterTintedTheme(
+    coverUrl: String,
+    fallbackUrl: String? = null,
+    enabled: Boolean = LocalPosterTintEnabled.current,
+    /** d10 全局取色：颜色在种子之间连续补间（不按地址新建 Animatable），换频道时整页平滑过渡。 */
+    continuous: Boolean = false,
+    content: @Composable () -> Unit,
+) {
     val override = LocalPosterSeedOverride.current
     val appColors = COUITheme.colorScheme
     val dark = appColors.isDark
@@ -449,15 +466,16 @@ internal fun PosterTintedTheme(coverUrl: String, fallbackUrl: String? = null, co
     }
     val base = seedColors ?: appColors
     val pageTarget = seed?.let {
-        val tone = PosterColorMath.cinemaBackdrop(it.toArgb(), dark)
+        val tone = PosterColorMath.cinemaBackdrop(it.toArgb(), dark, DiemuPrefs.tintStrength)
         Color(if (dark) PosterColorMath.liftAboveLstar(tone, PosterColorMath.lstar(appColors.backgroundWithCard.toArgb())) else tone)
     } ?: appColors.backgroundWithCard
     val cardTarget = if (seed != null) PosterCardOverlay(dark).compositeOver(pageTarget) else appColors.cardBackground
     val primaryTarget = base.primary
     val spec = AppMotion.selectColorSpec()
-    val page = remember(key) { Animatable(pageTarget) }
-    val card = remember(key) { Animatable(cardTarget) }
-    val primary = remember(key) { Animatable(primaryTarget) }
+    val animKey: Any = if (continuous) Unit else key
+    val page = remember(animKey) { Animatable(pageTarget) }
+    val card = remember(animKey) { Animatable(cardTarget) }
+    val primary = remember(animKey) { Animatable(primaryTarget) }
     LaunchedEffect(page, pageTarget) { page.animateTo(pageTarget, spec) }
     LaunchedEffect(card, cardTarget) { card.animateTo(cardTarget, spec) }
     LaunchedEffect(primary, primaryTarget) { primary.animateTo(primaryTarget, spec) }

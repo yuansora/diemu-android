@@ -71,6 +71,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
@@ -598,6 +600,9 @@ private fun CardsHomeContinueRow(history: List<LibraryEntry>, model: HongguoView
     val entries = remember(history) { history.take(10) }
     Column(Modifier.testTag("cards_continue"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         CinemaSectionHeader("继续观看", count = history.size, onMore = { model.openPlayHistory() })
+        // d10：只有一条时整行一张大卡（不再左边一张小卡、右边一大片空）。
+        val single = entries.size == 1
+        val singleWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - com.hongguo.android.ui.DiemuMaterial.PageMargin * 2
         CinemaRow(entries, key = { "resume_${it.card.id}" }) { _, entry ->
             val anchor = rememberLaunchAnchor()
             val total = entry.card.episodeCount
@@ -607,11 +612,12 @@ private fun CardsHomeContinueRow(history: List<LibraryEntry>, model: HongguoView
                 cover = entry.card.cover,
                 progress = if (total > 0) (entry.episodeIndex.coerceAtLeast(1).toFloat() / total) else null,
                 badge = if (entry.positionMs > 0 && entry.completedCaption == null) cinemaClock(entry.positionMs) else null,
+                width = if (single) singleWidth else 220.dp,
                 onClick = {
-                    PlayerLaunchOrigin.offer(entry.card, anchor, 14.dp, squircle = true)
+                    PlayerLaunchOrigin.offer(entry.card, anchor, com.hongguo.android.ui.DiemuMaterial.CardRadius, squircle = true)
                     model.openLibraryShared(entry)
                 },
-                cardModifier = Modifier.sharedContainerSource(dramaSharedKey(entry.card.id), cornerRadius = 14.dp).launchAnchor(anchor),
+                cardModifier = Modifier.sharedContainerSource(dramaSharedKey(entry.card.id), cornerRadius = com.hongguo.android.ui.DiemuMaterial.CardRadius).launchAnchor(anchor),
                 posterModifier = Modifier.sharedPosterSource(dramaSharedKey(entry.card.id), 0.dp),
                 modifier = Modifier.testTag("cards_continue_${entry.card.id}"),
             )
@@ -635,7 +641,7 @@ private fun CardsHomePosterRow(state: HongguoUiState, ranked: List<DramaCard>, m
                 onClick = { model.openDramaShared(card) },
                 ratio = DramaPosterRatio,
                 badge = "${index + 1}",
-                cardModifier = Modifier.sharedContainerSource(dramaSharedKey(card.id), cornerRadius = 14.dp),
+                cardModifier = Modifier.sharedContainerSource(dramaSharedKey(card.id), cornerRadius = com.hongguo.android.ui.DiemuMaterial.CardRadius),
                 posterModifier = Modifier.sharedPosterSource(dramaSharedKey(card.id), 0.dp),
                 modifier = Modifier.testTag("cards_rank_$index"),
             )
@@ -651,7 +657,13 @@ private fun CardsHomePosterRow(state: HongguoUiState, ranked: List<DramaCard>, m
  */
 @Composable
 private fun CinemaDramaHome(state: HongguoUiState, model: HongguoViewModel) {
-    val items = state.home.items
+    // d10：切频道时新频道还没到就继续显示上一频道的内容（压暗），新内容到了再按 COUI 淡入替换，
+    // 不再一下子清空成骨架（录屏 d9 00:19）。
+    val liveItems = state.home.items
+    var heldItems by remember { mutableStateOf(liveItems) }
+    if (liveItems.isNotEmpty()) heldItems = liveItems
+    val switching = liveItems.isEmpty() && state.home.loading && heldItems.isNotEmpty()
+    val items = if (switching) heldItems else liveItems
     val slides = remember(items) {
         items.take(5).map { CinemaSlide(it.id, it.title, if (it.episodeCount > 0) "短剧 · 全 ${it.episodeCount} 集" else "短剧", it.cover) }
     }
@@ -660,6 +672,8 @@ private fun CinemaDramaHome(state: HongguoUiState, model: HongguoViewModel) {
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     val pager = androidx.compose.foundation.pager.rememberPagerState { slides.size }
     val tone = cinemaPageTone(slides.getOrNull(pager.currentPage)?.image)
+    // d10 全局取色种子：当前频道首图（不跟轮播每 5 秒翻页，整 App 不随之重组）。
+    SideEffect { AppTintSeed.url = slides.firstOrNull()?.image }
     val carouselHeight = rememberCinemaCarouselHeight()
     val pluginEntries = com.hongguo.android.plugin.LocalPluginHomeEntries.current
     val feeds = HomeFeedOrder.map { feed ->
@@ -673,6 +687,14 @@ private fun CinemaDramaHome(state: HongguoUiState, model: HongguoViewModel) {
     LaunchedEffect(state.homeFeed, items.firstOrNull()?.cover) {
         items.firstOrNull()?.cover?.takeIf { it.isNotBlank() }?.let { FeedCovers.covers[state.homeFeed.name] = it }
     }
+    // d10：「全部剧集」网格的海报提前排进 Coil 队列（d9 录屏 00:11 网格骨架长时间不换图：滚到时才开始请求）。
+    val prefetchContext = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(gridItems) {
+        val loader = coil.Coil.imageLoader(prefetchContext)
+        gridItems.take(24).forEach { card ->
+            if (card.cover.isNotBlank()) loader.enqueue(coil.request.ImageRequest.Builder(prefetchContext).data(card.cover).build())
+        }
+    }
     // 轮播与页面底色：每次频道切换回到第一张。
     LaunchedEffect(state.homeFeed) { if (pager.pageCount > 0) pager.scrollToPage(0) }
     CinemaHomePage(
@@ -681,6 +703,7 @@ private fun CinemaDramaHome(state: HongguoUiState, model: HongguoViewModel) {
         title = "首页",
         pill = "短剧 · $feedName",
         fadeDistance = carouselHeight,
+        overImage = DiemuPrefs.homeLayout.isShown(HomeModule.CAROUSEL) && slides.isNotEmpty(),
         modifier = Modifier.testTag("cards_home"),
         actions = { tint ->
             IconButton(onClick = { model.openPlayHistory() }, modifier = Modifier.testTag("cards_history")) {
@@ -688,75 +711,97 @@ private fun CinemaDramaHome(state: HongguoUiState, model: HongguoViewModel) {
             }
         },
     ) {
-        item(key = "carousel") {
-            CinemaCarousel(
-                slides = slides,
-                pager = pager,
-                list = list,
-                height = carouselHeight,
-                tone = tone,
-                onClick = { index -> items.getOrNull(index)?.let(model::openDramaShared) },
-                slideModifier = { index ->
-                    val card = items.getOrNull(index)
-                    if (card == null) Modifier else Modifier.sharedContainerSource(dramaSharedKey(card.id), cornerRadius = 0.dp, squircle = false)
-                },
-            )
-        }
-        if (pluginEntries != null) item(key = "plugin_entries") { Box(Modifier.padding(horizontal = 16.dp)) { pluginEntries() } }
-        if (state.history.isNotEmpty()) item(key = "cinema_continue") { CardsHomeContinueRow(state.history, model) }
-        item(key = "cinema_feeds") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                CinemaSectionHeader("频道", count = feeds.size)
-                CinemaRow(feeds, key = { it.first.name }) { _, (feed, name) ->
-                    val selected = feed == state.homeFeed
-                    CinemaCategoryCard(
-                        title = name,
-                        image = if (selected) items.firstOrNull()?.cover else FeedCovers.covers[feed.name],
-                        selected = selected,
-                        icon = when (feed) {
-                            HomeFeed.LATEST -> COUIIcons.Months
-                            HomeFeed.LIVE_ACTION -> COUIIcons.Contacts
-                            HomeFeed.COMIC -> COUIIcons.Image
-                            else -> COUIIcons.Promotions
+        // 轮播被关掉时顶栏下面留出状态栏 + 顶栏高度，内容不钻到顶栏下。
+        if (!DiemuPrefs.homeLayout.isShown(HomeModule.CAROUSEL)) item(key = "top_spacer") { Spacer(Modifier.statusBarsPadding().height(52.dp)) }
+        // d10「首页模块显示与排序」（软件设置 → 首页）：按用户排的顺序渲染，关掉的不渲染。
+        DiemuPrefs.homeLayout.visible.forEach { module ->
+            when (module) {
+                HomeModule.CAROUSEL -> {
+                item(key = "carousel") {
+                    CinemaCarousel(
+                        slides = slides,
+                        pager = pager,
+                        list = list,
+                        height = carouselHeight,
+                        tone = tone,
+                        onClick = { index -> items.getOrNull(index)?.let(model::openDramaShared) },
+                        slideModifier = { index ->
+                            val card = items.getOrNull(index)
+                            if (card == null) Modifier else Modifier.sharedContainerSource(dramaSharedKey(card.id), cornerRadius = 0.dp, squircle = false)
                         },
-                        subtitle = when (feed) {
-                            HomeFeed.LATEST -> "最新上线"
-                            HomeFeed.LIVE_ACTION -> "真人演绎"
-                            HomeFeed.COMIC -> "动态漫剧"
-                            else -> "为你挑选"
-                        },
-                        onClick = { haptics(AppHaptic.Tap); model.selectHomeFeed(feed) },
-                        width = 168.dp,
-                        modifier = Modifier.testTag("cards_feed_${feed.name}"),
                     )
+                }
+                }
+                HomeModule.ENTRIES -> {
+                    if (pluginEntries != null) item(key = "plugin_entries") { Box(Modifier.padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin)) { pluginEntries() } }
+                }
+                HomeModule.CONTINUE -> {
+                    if (state.history.isNotEmpty()) item(key = "cinema_continue") { CardsHomeContinueRow(state.history, model) }
+                }
+                HomeModule.CHANNELS -> {
+                item(key = "cinema_feeds") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CinemaSectionHeader("频道", count = feeds.size)
+                        CinemaRow(feeds, key = { it.first.name }) { _, (feed, name) ->
+                            val selected = feed == state.homeFeed
+                            CinemaCategoryCard(
+                                title = name,
+                                image = if (selected) items.firstOrNull()?.cover else FeedCovers.covers[feed.name],
+                                selected = selected,
+                                icon = when (feed) {
+                                    HomeFeed.LATEST -> COUIIcons.Months
+                                    HomeFeed.LIVE_ACTION -> COUIIcons.Contacts
+                                    HomeFeed.COMIC -> COUIIcons.Image
+                                    else -> COUIIcons.Promotions
+                                },
+                                subtitle = when (feed) {
+                                    HomeFeed.LATEST -> "最新上线"
+                                    HomeFeed.LIVE_ACTION -> "真人演绎"
+                                    HomeFeed.COMIC -> "动态漫剧"
+                                    else -> "为你挑选"
+                                },
+                                onClick = { haptics(AppHaptic.Tap); model.selectHomeFeed(feed) },
+                                width = 168.dp,
+                                modifier = Modifier.testTag("cards_feed_${feed.name}"),
+                            )
+                        }
+                    }
+                }
+                }
+                HomeModule.RANKED -> {
+                val ranked = items.take(5)
+                if (ranked.isNotEmpty()) item(key = "cinema_ranked") { CardsHomePosterRow(state, ranked, model) }
+                }
+                HomeModule.GUESS -> {
+                if (rowItems.isNotEmpty()) item(key = "cinema_guess") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CinemaSectionHeader(if (state.homeFeed == HomeFeed.LIVE_ACTION) "更多剧集" else "猜你想看", count = items.size - 5)
+                        CinemaRow(rowItems, key = { "guess_${it.id}" }) { index, card -> CinemaDramaPoster(card, "cards_result_${index + 5}", model) }
+                    }
+                }
+                }
+                HomeModule.ALL -> {
+                if (gridItems.isNotEmpty()) {
+                    item(key = "cinema_all_header") { CinemaSectionHeader("全部剧集") }
+                    val columns = DiemuPrefs.posterSize.gridColumns
+                    val rows = gridItems.chunked(columns)
+                    items(rows.size, key = { "grid_${rows[it].first().id}" }) { row ->
+                        Row(Modifier.fillMaxWidth().padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin)
+                            .animateItem(fadeInSpec = AppMotion.fadeSpec(), placementSpec = AppMotion.offsetSpring(), fadeOutSpec = AppMotion.fadeSpec()),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            rows[row].forEachIndexed { i, card ->
+                                Box(Modifier.weight(1f)) { CinemaDramaPoster(card, "cards_result_${20 + row * columns + i}", model, fill = true) }
+                            }
+                            repeat(columns - rows[row].size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
                 }
             }
         }
         if (state.home.loading && items.isEmpty()) item(key = "loading") { CardsLoading("正在读取剧集…") }
         if (state.home.loaded && !state.home.loading && items.isEmpty() && state.home.error == null)
             item(key = "empty") { EmptyPrompt("这一页暂时没有剧集", "可以刷新，或切换上方频道。") }
-        val ranked = items.take(5)
-        if (ranked.isNotEmpty()) item(key = "cinema_ranked") { CardsHomePosterRow(state, ranked, model) }
-        if (rowItems.isNotEmpty()) item(key = "cinema_guess") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                CinemaSectionHeader(if (state.homeFeed == HomeFeed.LIVE_ACTION) "更多剧集" else "猜你想看", count = items.size - 5)
-                CinemaRow(rowItems, key = { "guess_${it.id}" }) { index, card -> CinemaDramaPoster(card, "cards_result_${index + 5}", model) }
-            }
-        }
-        if (gridItems.isNotEmpty()) {
-            item(key = "cinema_all_header") { CinemaSectionHeader("全部剧集") }
-            val rows = gridItems.chunked(3)
-            items(rows.size, key = { "grid_${rows[it].first().id}" }) { row ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-                    .animateItem(fadeInSpec = AppMotion.fadeSpec(), placementSpec = AppMotion.offsetSpring(), fadeOutSpec = AppMotion.fadeSpec()),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    rows[row].forEachIndexed { i, card ->
-                        Box(Modifier.weight(1f)) { CinemaDramaPoster(card, "cards_result_${20 + row * 3 + i}", model, fill = true) }
-                    }
-                    repeat(3 - rows[row].size) { Spacer(Modifier.weight(1f)) }
-                }
-            }
-        }
         state.home.error?.let { error -> item(key = "error") {
             FailurePanel(error, if (items.isNotEmpty() && state.home.hasMore) model::loadMoreHome else model::retryHome, "cards_retry")
         } }
@@ -772,8 +817,8 @@ private fun CinemaDramaPoster(card: DramaCard, tag: String, model: HongguoViewMo
         cover = card.cover,
         onClick = { model.openDramaShared(card) },
         ratio = DramaPosterRatio,
-        width = if (fill) androidx.compose.ui.unit.Dp.Unspecified else 112.dp,
-        cardModifier = Modifier.sharedContainerSource(dramaSharedKey(card.id), cornerRadius = 14.dp),
+        width = if (fill) androidx.compose.ui.unit.Dp.Unspecified else DiemuPrefs.posterSize.rowWidth,
+        cardModifier = Modifier.sharedContainerSource(dramaSharedKey(card.id), cornerRadius = com.hongguo.android.ui.DiemuMaterial.CardRadius),
         posterModifier = Modifier.sharedPosterSource(dramaSharedKey(card.id), 0.dp),
         modifier = (if (fill) Modifier.fillMaxWidth() else Modifier).testTag(tag),
     )

@@ -113,6 +113,7 @@ internal fun AnimeCinemaHome(model: HongguoViewModel, kind: PluginPageKind) {
     val list = rememberLazyListState()
     val pager = rememberPagerState { slides.size }
     val tone = cinemaPageTone(slides.getOrNull(pager.currentPage)?.image)
+    if (kind == PluginPageKind.Home) androidx.compose.runtime.SideEffect { com.hongguo.android.AppTintSeed.url = slides.firstOrNull()?.image }
     val height = rememberCinemaCarouselHeight()
     val openSources = { model.selectTab(AppTab.SOURCE_MANAGER) }
     // d9：点番剧直接进详情（Bangumi 信息先出），播放源在详情下方后台逐条搜索，不再先跳搜索页。
@@ -129,9 +130,10 @@ internal fun AnimeCinemaHome(model: HongguoViewModel, kind: PluginPageKind) {
         pill = if (rules.isEmpty()) null else "$enabled 条规则",
         fadeDistance = height,
         onPill = openSources,
+        overImage = slides.isNotEmpty(),
         modifier = Modifier.testTag("anime_screen"),
         actions = { tint ->
-            if (kind == PluginPageKind.Hub) IconButton(onClick = { model.closePluginPage(AppTab.ANIME_HUB) }) { Icon(COUIIcons.Back, "返回", tint = tint) }
+            // d10：分区首页不放返回键（系统返回照常），只留搜索与源管理。
             IconButton(onClick = { model.selectTab(AppTab.ANIME_SEARCH) }, modifier = Modifier.testTag("anime_search_entry")) {
                 Icon(COUIIcons.Search, "搜索", tint = tint)
             }
@@ -169,11 +171,11 @@ internal fun AnimeCinemaHome(model: HongguoViewModel, kind: PluginPageKind) {
             // d9：每日放送加载中用海报骨架（同首页 PosterSkeletonGrid 的呼吸），不再只是一行空的「正在读取…」。
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 CinemaSectionHeader("今日放送")
-                com.hongguo.android.ui.PosterSkeletonGrid("正在读取每日放送…", Modifier.padding(horizontal = 16.dp), columns = 3, rows = 1)
+                com.hongguo.android.ui.PosterSkeletonGrid("正在读取每日放送…", Modifier.padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin), columns = 3, rows = 1)
             }
         }
         calendarError?.let { error -> item(key = "calendar_error") {
-            Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(error, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
                 SmallAction("重试") { bangumi.loadCalendar(force = true) }
             }
@@ -191,7 +193,7 @@ internal fun AnimeCinemaHome(model: HongguoViewModel, kind: PluginPageKind) {
             }
         }
         item(key = "credit") {
-            Text("番剧信息来自 Bangumi 番组计划", Modifier.padding(horizontal = 20.dp), style = COUITheme.textStyles.bodyXS,
+            Text("番剧信息来自 Bangumi 番组计划", Modifier.padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin), style = COUITheme.textStyles.bodyXS,
                 color = COUITheme.colorScheme.labelTertiary)
         }
     }
@@ -288,15 +290,14 @@ internal fun AnimeDetailScreen(model: HongguoViewModel) {
 @Composable
 private fun AnimeSourceCard(source: AnimeSourceState, selected: Boolean, onClick: () -> Unit) {
     val colors = COUITheme.colorScheme
-    io.github.suqi8.coui.kmp.basic.Card(
+    // d10 材质表：播放源卡 = 内容卡（原灰色实底小圆角、选中换淡蓝底），选中 = 统一主题色描边。
+    com.hongguo.android.ui.DiemuCard(
         onClick = onClick,
-        cornerRadius = 14.dp,
-        insideMargin = androidx.compose.foundation.layout.PaddingValues(0.dp),
-        colors = io.github.suqi8.coui.kmp.basic.CardDefaults.defaultColors(
-            color = if (selected) colors.primary.copy(alpha = 0.12f) else colors.cardBackground),
+        selected = selected,
+        padding = androidx.compose.foundation.layout.PaddingValues(0.dp),
         modifier = Modifier.width(176.dp).height(92.dp).testTag("anime_source_${source.ruleName}"),
     ) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = com.hongguo.android.ui.DiemuMaterial.CardPadding, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.size(8.dp).clip(androidx.compose.foundation.shape.CircleShape).background(when {
                     source.ready -> colors.primary

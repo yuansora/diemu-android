@@ -66,7 +66,7 @@ internal fun PluginEntriesRow(onVod: () -> Unit, onAnime: () -> Unit, onTv: () -
     val rules by repo.rules.collectAsStateWithLifecycle()
     val playlists by repo.playlists.collectAsStateWithLifecycle()
     val vodSites by remember(context) { VodRepository.get(context) }.sites.collectAsStateWithLifecycle()
-    Row(modifier.fillMaxWidth().testTag("plugin_entries"), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(modifier.fillMaxWidth().testTag("plugin_entries"), horizontalArrangement = Arrangement.spacedBy(com.hongguo.android.ui.DiemuMaterial.ItemGap)) {
         PluginEntryCard("影视", if (vodSites.isEmpty()) "未添加接口" else "${vodSites.count { it.enabled }} 个接口",
             COUIIcons.Image, onVod, Modifier.weight(1f).testTag("plugin_entry_vod"))
         PluginEntryCard("动漫", if (rules.isEmpty()) "未添加规则" else "${rules.count { it.enabled }} 条规则",
@@ -76,19 +76,20 @@ internal fun PluginEntriesRow(onVod: () -> Unit, onAnime: () -> Unit, onTv: () -
     }
 }
 
+/**
+ * d10：三张并排入口卡原来是「图标 | 标题+副标 | 箭头」横排，1/3 屏宽里标题只剩十几 dp，被挤成竖排「影/视」。
+ * 改成竖排布局（图标在上、标题、副标），材质 = 材质表内容卡。
+ */
 @Composable
 private fun PluginEntryCard(title: String, summary: String, icon: androidx.compose.ui.graphics.vector.ImageVector,
                             onClick: () -> Unit, modifier: Modifier) {
-    Card(onClick = onClick, modifier = modifier, cornerRadius = 16.dp) {
-        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(icon, null, tint = COUITheme.colorScheme.primary, modifier = Modifier.size(24.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, style = COUITheme.textStyles.bodyL, fontWeight = FontWeight.Bold, color = COUITheme.colorScheme.labelPrimary)
-                Text(summary, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
-            }
-            Icon(COUIIcons.ChevronForward, null, tint = COUITheme.colorScheme.labelTertiary, modifier = Modifier.size(16.dp))
-        }
+    com.hongguo.android.ui.DiemuCard(onClick = onClick, modifier = modifier) {
+        Icon(icon, null, tint = COUITheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+        androidx.compose.foundation.layout.Spacer(Modifier.size(10.dp))
+        Text(title, style = com.hongguo.android.ui.DiemuMaterial.CardTitle.copy(fontSize = COUITheme.textStyles.bodyL.fontSize),
+            color = COUITheme.colorScheme.labelPrimary, maxLines = 1, softWrap = false)
+        Text(summary, style = com.hongguo.android.ui.DiemuMaterial.CardSub, color = COUITheme.colorScheme.labelSecondary,
+            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
 

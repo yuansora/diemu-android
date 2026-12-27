@@ -196,7 +196,7 @@ internal fun AnimePlayerScreen(model: HongguoViewModel) {
     val request by repo.animePlay.collectAsStateWithLifecycle()
     val (player, playback) = rememberPluginPlayer()
     val fullScreen = rememberFullScreenController(forceLandscape = true)
-    val close = { model.closePluginPage(AppTab.ANIME_PLAYER) }
+    val close = { fullScreen.exitToPortraitThen { model.closePluginPage(AppTab.ANIME_PLAYER) } }
     val req = request
     val rule = req?.let { repo.ruleOf(it.item.ruleName) }
     val episode = req?.roads?.getOrNull(req.road)?.episodes?.getOrNull(req.episode)
@@ -278,7 +278,7 @@ internal fun AnimePlayerScreen(model: HongguoViewModel) {
             val nextRoad = (req.road + 1).takeIf { it < req.roads.size }
             val switchRoad = { r: Int -> repo.playAnime(req.item, req.roads, r, req.episode.coerceAtMost(req.roads[r].episodes.size - 1)) }
             when {
-                sniffing -> SniffingOverlay(episodeKey, attempt)
+                sniffing -> Unit // d10：转圈由横屏播放器统一画
                 sniffError != null -> PlayerCenterMessage(sniffError!!) {
                     OverlayButton("重试") { attempt++ }
                     if (nextRoad != null) OverlayButton("换线路") { switchRoad(nextRoad) }
@@ -289,10 +289,12 @@ internal fun AnimePlayerScreen(model: HongguoViewModel) {
                     if (nextRoad != null) OverlayButton("换线路") { switchRoad(nextRoad) }
                     OverlayButton("返回详情") { close() }
                 }
-                playback.buffering -> Box(Modifier.align(Alignment.Center)) { BufferingSpinner() }
+                playback.buffering -> Unit
             }
         },
         landscapeOnly = true,
+        loading = sniffing,
+        loadingText = if (sniffing) "正在解析视频地址…" else null,
         panelVisible = panelOpen,
         onDismissPanel = { panelOpen = false },
         panel = {

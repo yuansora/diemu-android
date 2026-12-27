@@ -97,6 +97,7 @@ import io.github.suqi8.coui.kmp.basic.rememberTopAppBarSearchState
 import io.github.suqi8.coui.kmp.basic.topAppBarSearchContent
 import io.github.suqi8.coui.kmp.basic.topAppBarSearchResults
 import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Image
 import io.github.suqi8.coui.kmp.icon.extended.Back
 import io.github.suqi8.coui.kmp.icon.extended.Forward
 import io.github.suqi8.coui.kmp.icon.extended.Layers
@@ -137,6 +138,7 @@ private fun VodHomePage(model: HongguoViewModel, kind: PluginPageKind) {
     val list = rememberLazyListState()
     val pager = rememberPagerState { slides.size }
     val tone = cinemaPageTone(slides.getOrNull(pager.currentPage)?.image)
+    if (kind == PluginPageKind.Home) androidx.compose.runtime.SideEffect { com.hongguo.android.AppTintSeed.url = slides.firstOrNull()?.image }
     val height = rememberCinemaCarouselHeight()
     val openSources = { model.selectTab(AppTab.SOURCE_MANAGER) }
     val open: (VodItem) -> Unit = { repo.openVod(it); model.selectTab(AppTab.VOD_DETAIL) }
@@ -148,9 +150,10 @@ private fun VodHomePage(model: HongguoViewModel, kind: PluginPageKind) {
         pill = site?.name,
         fadeDistance = height,
         onPill = openSources,
+        overImage = slides.isNotEmpty(),
         modifier = Modifier.testTag("vod_home"),
         actions = { tint ->
-            if (kind == PluginPageKind.Hub) IconButton(onClick = { model.closePluginPage(AppTab.VOD_HUB) }) { Icon(COUIIcons.Back, "返回", tint = tint) }
+            // d10：分区首页不放返回键（系统返回照常）。
             IconButton(onClick = { model.selectTab(AppTab.SEARCH) }) { Icon(COUIIcons.Search, "搜索", tint = tint) }
             IconButton(onClick = openSources, modifier = Modifier.testTag("vod_sources")) { Icon(COUIIcons.Layers, "源管理", tint = tint) }
         },
@@ -158,13 +161,20 @@ private fun VodHomePage(model: HongguoViewModel, kind: PluginPageKind) {
         if (loaded && sites.isEmpty()) {
             item(key = "spacer") { Spacer(Modifier.statusBarsPadding().height(52.dp)) }
             item(key = "empty") {
-                PluginEmptyState("还没有影视接口", "在「源管理 → 影视接口」里填写你自己的苹果CMS 接口地址或 TVBox 配置地址，App 不内置任何站点。", onOpenSources = openSources)
+                // d10：空状态在可视区里居中（原来挤在顶栏下面）。
+                Box(Modifier.fillParentMaxHeight(0.72f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    PluginEmptyState("还没有影视接口", "在「源管理 → 影视接口」里填写你自己的苹果CMS 接口地址或 TVBox 配置地址，App 不内置任何站点。", onOpenSources = openSources)
+                }
             }
             return@CinemaHomePage
         }
         if (site == null) {
             item(key = "spacer") { Spacer(Modifier.statusBarsPadding().height(52.dp)) }
-            item(key = "disabled") { PluginEmptyState("影视接口都已关闭", "在「源管理」里打开至少一个接口。", onOpenSources = openSources) }
+            item(key = "disabled") {
+                Box(Modifier.fillParentMaxHeight(0.72f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    PluginEmptyState("影视接口都已关闭", "在「源管理」里打开至少一个接口。", onOpenSources = openSources)
+                }
+            }
             return@CinemaHomePage
         }
         item(key = "carousel") {
@@ -223,7 +233,7 @@ private fun LoadingRow(text: String) {
 
 @Composable
 private fun BasicCard(content: @Composable () -> Unit) {
-    Card(Modifier.padding(horizontal = 16.dp)) { CardListGroup { item { content() } } }
+    Card(Modifier.padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin)) { CardListGroup { item { content() } } }
 }
 
 /** 「标题 数量 ›」+ 横向 2:3 海报行（影视用源自带的海报）。 */
@@ -426,10 +436,15 @@ internal fun PluginCinemaDetail(
             derivedStateOf { cinemaTitleVisible(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset, slotPx * 0.72f) }
         }
         var summaryExpanded by rememberSaveable(title) { mutableStateOf(false) }
+        var posterOpen by remember(image) { mutableStateOf(false) }
+        if (posterOpen) com.hongguo.android.DetailPosterLightbox(image, title, wide = false, onDismiss = { posterOpen = false })
         Box(modifier.fillMaxSize().background(colors.backgroundWithCard).onGloballyPositioned { pageTop[0] = it.positionInWindow().y }) {
-            val request = rememberCrossfadeRequest(image)
-            CinemaHeroBackdrop(request, slot, frame, heroTopPx = { heroTop.floatValue }, visible = { list.firstVisibleItemIndex == 0 },
-                contentDescription = title)
+            // d10：按图片地址重建大图（同一个详情页换了片子时不先闪上一部的海报，录屏 d9 00:51）。
+            androidx.compose.runtime.key(image) {
+                val request = rememberCrossfadeRequest(image)
+                CinemaHeroBackdrop(request, slot, frame, heroTopPx = { heroTop.floatValue }, visible = { list.firstVisibleItemIndex == 0 },
+                    contentDescription = title)
+            }
             // d9：顶栏模糊改用 COUI TopAppBarGlow。只把列表录进背景层（固定大图不录），回弹位移在录制层里面，
             // 不会出现 sync17-d2 那种第二份模糊标题。
             val blur = com.hongguo.android.ui.coui.LocalCouiBlurEnabled.current && io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported()
@@ -449,7 +464,12 @@ internal fun PluginCinemaDetail(
                 item(key = "actions") {
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
                         CinemaPlayPill(playLabel, onPlay, enabled = playEnabled, loading = playLoading, modifier = Modifier.testTag("plugin_play"))
-                        CinemaActionRow { actions() }
+                        // d10：与短剧详情同一组圆钮，末尾同样有「海报」全屏查看（带进出过渡）。
+                        CinemaActionRow {
+                            actions()
+                            com.hongguo.android.CinemaRoundAction(io.github.suqi8.coui.kmp.icon.COUIIcons.Image, "海报", enabled = image.isNotBlank(),
+                                onClick = { posterOpen = true }, modifier = Modifier.testTag("plugin_detail_poster"))
+                        }
                     }
                 }
                 if (!summary.isNullOrBlank()) item(key = "summary") { CinemaSummary(summary, summaryExpanded, { summaryExpanded = !summaryExpanded }) }
@@ -559,7 +579,7 @@ internal fun VodPlayerScreen(model: HongguoViewModel) {
     val request by repo.play.collectAsStateWithLifecycle()
     val (player, playback) = rememberPluginPlayer()
     val fullScreen = rememberFullScreenController(forceLandscape = true)
-    val close = { model.closePluginPage(AppTab.VOD_PLAYER) }
+    val close = { fullScreen.exitToPortraitThen { model.closePluginPage(AppTab.VOD_PLAYER) } }
     val req = request
     val episode = req?.roads?.getOrNull(req.road)?.episodes?.getOrNull(req.episode)
     if (req == null || episode == null) { Box(Modifier.fillMaxSize()) { PromptText("没有正在播放的影片") }; return }
@@ -622,7 +642,7 @@ internal fun VodPlayerScreen(model: HongguoViewModel) {
         centerOverlay = {
             val nextRoad = (req.road + 1).takeIf { it < req.roads.size }
             when {
-                sniffing -> SniffingOverlay(episodeKey, attempt)
+                sniffing -> Unit // d10：转圈由横屏播放器统一画
                 sniffError != null -> PlayerCenterMessage(sniffError!!) {
                     OverlayButton("重试") { attempt++ }
                     if (nextRoad != null) OverlayButton("换线路") { repo.switchRoad(nextRoad) }
@@ -633,10 +653,12 @@ internal fun VodPlayerScreen(model: HongguoViewModel) {
                     if (nextRoad != null) OverlayButton("换线路") { repo.switchRoad(nextRoad) }
                     OverlayButton("返回详情") { close() }
                 }
-                playback.buffering -> Box(Modifier.align(Alignment.Center)) { BufferingSpinner() }
+                playback.buffering -> Unit
             }
         },
         landscapeOnly = true,
+        loading = sniffing,
+        loadingText = if (sniffing) "正在解析视频地址…" else null,
         panelVisible = panelOpen,
         onDismissPanel = { panelOpen = false },
         panel = {

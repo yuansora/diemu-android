@@ -123,6 +123,8 @@ class MainActivity : ComponentActivity() {
         PerfLog.install(window) // sync10：卡顿 / 重组日志，默认关闭（见 PerfLog.kt）
         if (TvMode.redirectFromPhoneIfNeeded(this)) return
         OfflineDownloadManager.get(this)
+        DiemuPrefs.init(this)
+        if (savedInstanceState == null) StartPageGate.createdAt = android.os.SystemClock.elapsedRealtime() else StartPageGate.pending = false
         if (intent?.getBooleanExtra(OfflineDownloadService.EXTRA_OPEN_DOWNLOADS, false) == true) {
             pendingOpenDownloads.value = true
         }
@@ -190,6 +192,19 @@ class MainActivity : ComponentActivity() {
             val pluginRepo = remember { com.hongguo.android.plugin.PluginRepository.get(this@MainActivity) }
             val contentMode by pluginRepo.contentMode.collectAsStateWithLifecycle()
             val dramaContent = contentMode.showsDrama
+            // d10「默认启动页」：混合模式下冷启动直接进用户选的分区（其他模式由「内容模式」决定首页）。只在启动后最初几秒内生效一次。
+            LaunchedEffect(contentMode) {
+                if (StartPageGate.pending && contentMode == com.hongguo.android.plugin.ContentMode.MIXED &&
+                    android.os.SystemClock.elapsedRealtime() - StartPageGate.createdAt < 4_000) {
+                    StartPageGate.pending = false
+                    when (DiemuPrefs.startPage) {
+                        StartPage.VOD -> model.selectTab(AppTab.VOD_HUB)
+                        StartPage.ANIME -> model.selectTab(AppTab.ANIME_HUB)
+                        StartPage.TV -> model.selectTab(AppTab.TV_HUB)
+                        StartPage.DRAMA -> Unit
+                    }
+                }
+            }
             // 沉浸暗场's video feed stays dark in every mode, with its status bar and bottom bar.
             // Upstream direct play: tapping a card can open the player without a detail page underneath it.
             val showDetailPage = state.selectedCard != null &&
@@ -213,6 +228,10 @@ class MainActivity : ComponentActivity() {
                 showDetailPage && detailPictureUnderBar && detailPictureLight
             HongguoTheme(layout, dark = dark, windowDark = dark || feedDark || updateDarkWindow, statusBarOverPicture = statusBarOverPicture,
                 applyToWindow = !state.playerOpen, statusBarPictureLight = statusBarPictureLight) {
+                // d10 取色全局化：首页当前频道首图取色带到发现、片单、我的、设置和影视 / 动漫 / 电视页（底栏 / 顶栏凝光随之变）。
+                // 「软件设置 → 外观 → 界面跟随海报取色」关掉时回到主题色。详情页仍套自己的 PosterTintedTheme（按自身海报）。
+                // continuous：种子换了颜色连续补间，不跳色。播放器开着时不参与（播放器自有深色）。
+                PosterTintedTheme(AppTintSeed.url.orEmpty(), enabled = DiemuPrefs.appTint && !feedDark, continuous = true) {
                 CompositionLocalProvider(
                     LocalDetailPictureUnderBar provides { detailPictureUnderBar = it },
                     LocalDetailPictureLight provides { detailPictureLight = it },
@@ -424,7 +443,9 @@ class MainActivity : ComponentActivity() {
                                 val navScroll = rememberFloatingActionButtonScrollState(autoShowDelayMillis = 0L)
                                 // 换 tab（点底栏或横滑停稳）、沉浸首页的竖向视频流：胶囊一律显示。
                                 LaunchedEffect(mainPagerState.selectedPage, feedDark) { navScroll.show() }
-                                val capsuleShown = navCapsuleVisible(feedCommentsOpen, feedDark, navScroll.visible)
+                                // d10：列表在顶部时胶囊一定显示（d9 录屏首屏只有搜索圆钮、胶囊 12 秒后才出来）。
+                                LaunchedEffect(NavReveal.tick) { navScroll.show() }
+                                val capsuleShown = navCapsuleVisible(feedCommentsOpen, feedDark, navScroll.visible || !DiemuPrefs.navHideOnScroll)
                                 // The floating bar's backdrop is ONE shell-level recording (round 18, 6df3b98) — now exactly
                                 // where the COUI example records it: around the main shell's pager (MainShell.kt:88/104),
                                 // with the bar a sibling outside the recording (no self-sampling).
@@ -440,7 +461,9 @@ class MainActivity : ComponentActivity() {
                                         .padding(bottom = if (floatingNav) (navClearance - bottomSafe).coerceAtLeast(0.dp) else 0.dp)) },
                                 ) { insets ->
                                     val direction = LocalLayoutDirection.current
-                                    val pagePadding = PaddingValues(
+                                    // d10：插件横屏播放器铺满整屏（含刘海一侧），不再留出约 72px 浅灰条（逐帧复核 00:58–01:13）。
+                                    val pluginPlayerTab = state.tab == AppTab.ANIME_PLAYER || state.tab == AppTab.VOD_PLAYER
+                                    val pagePadding = if (pluginPlayerTab) PaddingValues(0.dp) else PaddingValues(
                                         start = insets.calculateStartPadding(direction),
                                         end = insets.calculateEndPadding(direction),
                                     )
@@ -621,8 +644,20 @@ class MainActivity : ComponentActivity() {
                                                 // Example CompactShell: the floating bar sits over the pager and samples its recording
                                                 // (MainShell.kt:91–100, MainBottomBar.kt). Hiding it for the feed's comments uses the
                                                 // bar's own COUI 17 show / hide springs (FloatingNavigationBar `visible`).
+                                                // d10：底栏胶囊下方内容渐隐进页面底色（录屏：胶囊直接压在海报行上）。跟胶囊一起显隐。
+                                                if (!wide && !feedDark) {
+                                                    val fadeAlpha by androidx.compose.animation.core.animateFloatAsState(
+                                                        if (capsuleShown) 1f else 0f, com.hongguo.android.ui.AppMotion.fadeSpec(), label = "navFade")
+                                                    val base = COUITheme.colorScheme.backgroundWithCard
+                                                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(navClearance + 12.dp)
+                                                        .graphicsLayer { alpha = fadeAlpha }
+                                                        .background(androidx.compose.ui.graphics.Brush.verticalGradient(
+                                                            0f to base.copy(alpha = 0f), .55f to base.copy(alpha = .72f), 1f to base.copy(alpha = .92f))))
+                                                }
                                                 if (!wide) Box(Modifier.align(Alignment.BottomCenter)) {
                                                     HongguoTheme(layout, dark = dark || feedDark, applyToWindow = false) {
+                                                    // d10：底栏选中色 / 凝光跟全局海报取色走（同页面底色）。
+                                                    PosterTintedTheme(AppTintSeed.url.orEmpty(), enabled = DiemuPrefs.appTint && !feedDark, continuous = true) {
                                                         val material = rememberMaterialBackdropProvider(navBackdrop.takeIf { playerActive })
                                                         CompositionLocalProvider(LocalMaterialBackdrop provides material) {
                                                             AppNavigation(MainTabs[mainPagerState.selectedPage], selectMainTab,
@@ -631,6 +666,7 @@ class MainActivity : ComponentActivity() {
                                                                     capsuleHeight = with(density) { it.height.toDp() }
                                                                 }, visible = capsuleShown, searchVisible = !feedCommentsOpen)
                                                         }
+                                                    }
                                                     }
                                                 }
                                             }
@@ -788,7 +824,8 @@ class MainActivity : ComponentActivity() {
                 if (showMain && !updateCoversPage) ReservationResultDialog(accountState.reservationResult, accountModel::consumeReservationResult)
                 }
                 }
-            }
+            } // AppTint
+                }
             } // LocalThemeAccent
             } // importReady
             if (splashActive.value) LaunchSplashOverlay(dark = splashDark, contentReady = importReady && homeReady.value,

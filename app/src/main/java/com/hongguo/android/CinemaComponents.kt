@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -64,6 +65,10 @@ import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
 import io.github.suqi8.coui.kmp.icon.extended.Play
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import com.hongguo.android.ui.DiemuMaterial
+import com.hongguo.android.ui.DiemuCard
+import com.hongguo.android.ui.DiemuImageCard
+import com.hongguo.android.ui.DiemuImageScrim
 import kotlin.math.max
 import kotlin.math.min
 
@@ -193,15 +198,26 @@ internal fun CinemaPlayPill(label: String, onClick: () -> Unit, modifier: Modifi
             .then(if (dark) Modifier else Modifier.border(1.dp, COUITheme.colorScheme.divider, CircleShape))
             .testTag("cinema_play"),
     ) {
-        if (loading) {
+        // d10：图标 ↔ 转圈、文案变化都用 COUI 现成的换法（AnimatedLoadingSwap / AnimatedContent + AppMotion.fadeSpec），不再跳变。
+        com.hongguo.android.ui.AnimatedLoadingSwap(loading, spinner = {
             CircularProgressIndicator(size = 18.dp, strokeWidth = 2.dp,
                 colors = ProgressIndicatorDefaults.loadingViewColors(foregroundColor = Color.Black, backgroundColor = Color.Transparent))
-        } else {
+        }) {
             Icon(COUIIcons.Play, null, tint = Color.Black, modifier = Modifier.size(20.dp))
         }
         Spacer(Modifier.width(6.dp))
-        Text(label, color = Color.Black, style = COUITheme.textStyles.bodyL.copy(fontWeight = FontWeight.Bold),
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        androidx.compose.animation.AnimatedContent(
+            targetState = label,
+            transitionSpec = {
+                (androidx.compose.animation.fadeIn(com.hongguo.android.ui.AppMotion.fadeSpec()) togetherWith
+                    androidx.compose.animation.fadeOut(com.hongguo.android.ui.AppMotion.fadeSpec()))
+                    .using(androidx.compose.animation.SizeTransform(clip = false))
+            },
+            label = "cinemaPlayLabel",
+        ) { text ->
+            Text(text, color = Color.Black, style = COUITheme.textStyles.bodyL.copy(fontWeight = FontWeight.Bold),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -222,9 +238,9 @@ internal fun CinemaRoundAction(
             onClick = onClick,
             enabled = enabled,
             backgroundColor = colors.cardBackground,
-            cornerRadius = 24.dp,
-            minWidth = 48.dp,
-            minHeight = 48.dp,
+            cornerRadius = DiemuMaterial.ActionSize / 2,
+            minWidth = DiemuMaterial.ActionSize,
+            minHeight = DiemuMaterial.ActionSize,
         ) {
             if (iconContent != null) iconContent()
             else Icon(icon, label, tint = if (active) colors.primaryText else colors.labelPrimary, modifier = Modifier.size(22.dp))
@@ -268,13 +284,13 @@ internal fun CinemaSectionHeader(title: String, count: Int? = null, onMore: (() 
     Row(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = DiemuMaterial.PageMargin - 4.dp)
             .then(if (onMore != null) Modifier.clip(io.github.suqi8.coui.kmp.squircle.SquircleShape(10.dp)).couiClickable(onClick = onMore) else Modifier)
-            .padding(vertical = 6.dp),
+            .padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(title, color = colors.labelPrimary, style = COUITheme.textStyles.headlineXS.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold),
+        Text(title, color = colors.labelPrimary, style = DiemuMaterial.SectionTitle,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         if (count != null && count > 0) Text("$count", color = colors.labelSecondary, style = COUITheme.textStyles.bodyS)
         if (onMore != null) Icon(COUIIcons.ChevronForward, null, tint = colors.labelSecondary, modifier = Modifier.size(16.dp))
@@ -287,7 +303,10 @@ internal fun CinemaSectionHeader(title: String, count: Int? = null, onMore: (() 
 internal fun rememberCrossfadeRequest(url: String): ImageRequest? {
     val context = LocalContext.current
     return remember(context, url) {
-        url.trim().takeIf { it.isNotEmpty() }?.let { ImageRequest.Builder(context).data(it).crossfade(AppMotion.ImageCrossfadeMillis).build() }
+        // d10：同一地址的小图（卡片上已显示的那张）在内存缓存里就先垫上，详情大图不再从空容器等起；没有缓存时照常淡入。
+        url.trim().takeIf { it.isNotEmpty() }?.let {
+            ImageRequest.Builder(context).data(it).placeholderMemoryCacheKey(it).crossfade(AppMotion.ImageCrossfadeMillis).build()
+        }
     }
 }
 
@@ -299,7 +318,7 @@ internal fun CinemaPosterCard(
     cover: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    width: Dp = 112.dp,
+    width: Dp = DiemuPrefs.posterSize.rowWidth,
     ratio: Float = 2f / 3f,
     badge: String? = null,
     posterModifier: Modifier = Modifier,
@@ -307,8 +326,7 @@ internal fun CinemaPosterCard(
 ) {
     val colors = COUITheme.colorScheme
     Column(modifier.width(width), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Card(onClick = onClick, cornerRadius = 14.dp, insideMargin = PaddingValues(0.dp),
-            colors = CardDefaults.defaultColors(color = colors.container4), modifier = cardModifier) {
+        DiemuImageCard(onClick = onClick, modifier = cardModifier) {
             Box(posterModifier.fillMaxWidth().aspectRatio(ratio)) {
                 val request = rememberCrossfadeRequest(cover)
                 if (request != null) AsyncImage(request, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -316,9 +334,9 @@ internal fun CinemaPosterCard(
             }
         }
         Column(Modifier.padding(horizontal = 2.dp)) {
-            Text(title, color = colors.labelPrimary, style = COUITheme.textStyles.bodyS.copy(fontWeight = FontWeight.SemiBold),
+            Text(title, color = colors.labelPrimary, style = DiemuMaterial.CardTitle,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!subtitle.isNullOrBlank()) Text(subtitle, color = colors.labelSecondary, style = COUITheme.textStyles.bodyXS,
+            if (!subtitle.isNullOrBlank()) Text(subtitle, color = colors.labelSecondary, style = DiemuMaterial.CardSub,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -353,14 +371,12 @@ internal fun CinemaContinueCard(
 ) {
     val colors = COUITheme.colorScheme
     Column(modifier.width(width), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Card(onClick = onClick, cornerRadius = 14.dp, insideMargin = PaddingValues(0.dp),
-            colors = CardDefaults.defaultColors(color = colors.container4), modifier = cardModifier) {
+        DiemuImageCard(onClick = onClick, modifier = cardModifier) {
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
                 val request = rememberCrossfadeRequest(cover)
                 if (request != null) AsyncImage(request, title, posterModifier.fillMaxSize(), contentScale = ContentScale.Crop,
                     alignment = Alignment.TopCenter)
-                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(40.dp)
-                    .background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.42f))))
+                DiemuImageScrim()
                 if (!badge.isNullOrBlank()) CinemaBadge(badge, Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 10.dp), leadingPlay = true)
                 if (progress != null) LinearProgressIndicator(
                     progress = progress.coerceIn(0f, 1f),
@@ -372,9 +388,9 @@ internal fun CinemaContinueCard(
             }
         }
         Column(Modifier.padding(horizontal = 2.dp)) {
-            Text(title, color = colors.labelPrimary, style = COUITheme.textStyles.bodyS.copy(fontWeight = FontWeight.SemiBold),
+            Text(title, color = colors.labelPrimary, style = DiemuMaterial.CardTitle,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!subtitle.isNullOrBlank()) Text(subtitle, color = colors.labelSecondary, style = COUITheme.textStyles.bodyXS,
+            if (!subtitle.isNullOrBlank()) Text(subtitle, color = colors.labelSecondary, style = DiemuMaterial.CardSub,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -392,8 +408,8 @@ internal fun <T> CinemaRow(
     LazyRow(
         modifier = modifier.fillMaxWidth(),
         state = state,
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(horizontal = DiemuMaterial.PageMargin),
+        horizontalArrangement = Arrangement.spacedBy(DiemuMaterial.ItemGap),
     ) {
         itemsIndexed(items, key = { _, item -> key(item) }) { index, item -> itemContent(index, item) }
     }
@@ -422,19 +438,17 @@ internal fun CinemaEpisodeStrip(
     LazyRow(
         modifier = modifier.fillMaxWidth().testTag("${tagPrefix}_strip"),
         state = state,
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(horizontal = DiemuMaterial.PageMargin),
+        horizontalArrangement = Arrangement.spacedBy(DiemuMaterial.ItemGap),
     ) {
         itemsIndexed(labels, key = { index, _ -> index }) { index, label ->
             val selected = index == current
-            Card(
+            DiemuCard(
                 onClick = { onClick(index) },
-                cornerRadius = 14.dp,
-                insideMargin = PaddingValues(0.dp),
-                colors = CardDefaults.defaultColors(color = colors.cardBackground),
+                selected = selected,
+                padding = PaddingValues(0.dp),
                 modifier = Modifier
                     .width(136.dp)
-                    .then(if (selected) Modifier.border(1.5.dp, colors.primary, io.github.suqi8.coui.kmp.squircle.SquircleShape(14.dp)) else Modifier)
                     .testTag("${tagPrefix}_$index"),
             ) {
                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).padding(12.dp)) {

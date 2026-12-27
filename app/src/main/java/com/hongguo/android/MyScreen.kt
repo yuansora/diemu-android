@@ -848,16 +848,7 @@ internal fun ThemeStyleScreen(state: HongguoUiState, model: HongguoViewModel, on
                     onSelectedIndexChange = { model.setThemeAccent(ThemeAccent.entries[it]) },
                 )
             }
-            // sync17：详情页跟随海报取色。COUI SwitchPreference（示例 SettingsPage 的开关行写法），紧跟主题色。
-            item {
-                SwitchPreference(
-                    title = stringResource(R.string.settings_detail_poster_tint),
-                    summary = stringResource(R.string.settings_detail_poster_tint_summary),
-                    checked = state.detailPosterTint,
-                    modifier = Modifier.testTag("detail_poster_tint"),
-                    onCheckedChange = model::setDetailPosterTint,
-                )
-            }
+            // d10：取色开关移到下面「海报取色」一组（界面跟随 / 详情页跟随 / 取色强度）。
             // sync17-d7：内容模式（短剧 / 动漫 / 电视 / 混合），决定首页、发现与搜索显示什么；底栏不变。
             item { ContentModeSetting() }
             item {
@@ -870,6 +861,8 @@ internal fun ThemeStyleScreen(state: HongguoUiState, model: HongguoViewModel, on
                 )
             }
         }
+        DiemuTintSettings(state, model)
+        DiemuHomeSettings()
         SettingsGroup(title = stringResource(R.string.settings_display_device)) {
             item { DisplayModeSetting() }
         }

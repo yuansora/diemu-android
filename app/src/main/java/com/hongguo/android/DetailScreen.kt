@@ -325,7 +325,8 @@ private fun CinemaDetailContent(
                 .apply {
                     // 卡片封面加载失败、退到 detail.cover 时，先用卡片那张（若在内存缓存里）垫着，不出现空白。
                     val cardCover = card.cover.trim()
-                    if (cardCover.isNotEmpty() && cardCover != url) placeholderMemoryCacheKey(cardCover)
+                    // d10：同一地址也挂（卡片那张是小尺寸，详情要大图，Coil 判尺寸不够会重新解码 → 空容器等图）。
+                    if (cardCover.isNotEmpty()) placeholderMemoryCacheKey(cardCover)
                 }
                 .build()
         }
@@ -1124,29 +1125,37 @@ private fun LazyListScope.detailEpisodes(
  * 背景是盖在照片上的纯黑遮罩（照片面常暗，深浅主题下都保持黑色），不是 UI 配色。
  */
 @Composable
-private fun DetailPosterLightbox(url: String, title: String, wide: Boolean, onDismiss: () -> Unit) {
+internal fun DetailPosterLightbox(url: String, title: String, wide: Boolean, onDismiss: () -> Unit) {
+    // d10：进出都有过渡（录屏 d9 00:20 黑底硬切、关闭时半透明叠影）：窗口自身不压暗，黑底淡入淡出，
+    // 海报从 0.92 缩放 + 淡入（COUI 小弹簧，无回弹），关闭先播完退出动画再关 Dialog。
+    val shown = remember { androidx.compose.animation.core.MutableTransitionState(false) }
+    LaunchedEffect(Unit) { shown.targetState = true }
+    val close = { shown.targetState = false }
+    LaunchedEffect(shown.currentState, shown.targetState, shown.isIdle) {
+        if (!shown.targetState && !shown.currentState && shown.isIdle) onDismiss()
+    }
     // 上游：旋转时按横竖屏重建 Dialog，否则 window 的 decorFitsSystemWindows 不会跟着变。
     key(wide) {
         Dialog(
-            onDismissRequest = onDismiss,
+            onDismissRequest = close,
             properties = DialogProperties(
                 usePlatformDefaultWidth = false,
                 // 横屏让遮罩铺到状态栏区域；竖屏保持原来的窗口内边距。
                 decorFitsSystemWindows = !wide,
             ),
         ) {
-            if (wide) {
-                // 上游横屏：原图铺满、0.36 透黑底与状态栏压图一致，点任意位置关闭。
-                val view = LocalView.current
-                LaunchedEffect(Unit) {
-                    (view.parent as? DialogWindowProvider)?.window?.setDimAmount(0f)
-                }
+            val view = LocalView.current
+            LaunchedEffect(Unit) {
+                (view.parent as? DialogWindowProvider)?.window?.setDimAmount(0f)
             }
+            androidx.compose.animation.AnimatedVisibility(shown,
+                enter = androidx.compose.animation.fadeIn(AppMotion.fadeSpec()),
+                exit = androidx.compose.animation.fadeOut(AppMotion.fadeSpec())) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = if (wide) 0.36f else 0.92f))
-                    .clickable(onClick = onDismiss)
+                    .clickable(onClick = close)
                     .testTag("detail_poster_lightbox"),
                 contentAlignment = Alignment.Center,
             ) {
@@ -1172,6 +1181,10 @@ private fun DetailPosterLightbox(url: String, title: String, wide: Boolean, onDi
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f, fill = false)
+                                .animateEnterExit(
+                                    enter = androidx.compose.animation.scaleIn(AppMotion.springSpec(), initialScale = 0.92f),
+                                    exit = androidx.compose.animation.scaleOut(AppMotion.springSpec(), targetScale = 0.92f),
+                                )
                                 .clip(DramaPosterShape),
                         )
                         Text(text = "完整海报 · 点击任意位置关闭",
@@ -1180,7 +1193,7 @@ private fun DetailPosterLightbox(url: String, title: String, wide: Boolean, onDi
                         )
                     }
                     IconButton(
-                        onClick = onDismiss,
+                        onClick = close,
                         material = false,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -1193,6 +1206,7 @@ private fun DetailPosterLightbox(url: String, title: String, wide: Boolean, onDi
                         Icon(COUIIcons.Close, contentDescription = "关闭原图", tint = COUITheme.colorScheme.labelOnColor)
                     }
                 }
+            }
             }
         }
     }

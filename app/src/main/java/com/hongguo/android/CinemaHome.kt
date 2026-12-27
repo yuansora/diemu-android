@@ -28,6 +28,7 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
@@ -60,6 +61,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.hongguo.android.ui.AppMotion
+import com.hongguo.android.ui.DiemuMaterial
+import com.hongguo.android.ui.DiemuImageCard
+import com.hongguo.android.ui.DiemuImageScrim
 import com.hongguo.android.ui.couiClickable
 import com.hongguo.android.ui.coui.CouiLazyColumn
 import io.github.suqi8.coui.kmp.basic.Card
@@ -100,12 +104,12 @@ internal fun cinemaPageTone(url: String?): Color {
     val colors = COUITheme.colorScheme
     val dark = colors.isDark
     val context = LocalContext.current
-    val enabled = LocalPosterTintEnabled.current && !url.isNullOrBlank()
+    val enabled = DiemuPrefs.appTint && !url.isNullOrBlank()
     @Suppress("UNUSED_VARIABLE") val revision = PosterColors.revision.intValue
     if (enabled) LaunchedEffect(url) { PosterColors.ensure(context, url!!) }
     val palette = if (enabled) PosterColors.palette(url!!) else null
     val target = palette?.let {
-        val tone = PosterColorMath.cinemaBackdrop(it.average, dark)
+        val tone = PosterColorMath.cinemaBackdrop(it.average, dark, DiemuPrefs.tintStrength)
         Color(if (dark) PosterColorMath.liftAboveLstar(tone, PosterColorMath.lstar(colors.backgroundWithCard.toArgb())) else tone)
     } ?: colors.backgroundWithCard
     // 轮播翻页时底色平滑过渡（COUI 选择色 300ms），不跳色。
@@ -126,6 +130,8 @@ internal fun CinemaHomePage(
     fadeDistance: Dp,
     modifier: Modifier = Modifier,
     onPill: (() -> Unit)? = null,
+    /** d10：页面顶上没有轮播大图（空状态、未配置）时为 false：顶栏一开始就是实的、图标用主文字色，不再白色图标压在浅底上看不见。 */
+    overImage: Boolean = true,
     actions: @Composable RowScope.(tint: Color) -> Unit = {},
     content: LazyListScope.() -> Unit,
 ) {
@@ -144,11 +150,13 @@ internal fun CinemaHomePage(
                 modifier = Modifier.fillMaxSize(),
                 state = list,
                 contentPadding = PaddingValues(bottom = 24.dp).plusNavClearance(),
-                verticalArrangement = Arrangement.spacedBy(22.dp),
+                verticalArrangement = Arrangement.spacedBy(DiemuMaterial.SectionGap),
                 content = content,
             )
         }
-        val progress = { cinemaHomeBarProgress(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset, fadePx) }
+        val atTop by remember(list) { derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset < 8 } }
+        LaunchedEffect(atTop) { if (atTop) NavReveal.tick++ }
+        val progress = { if (!overImage) 1f else cinemaHomeBarProgress(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset, fadePx) }
         Box(Modifier.fillMaxWidth().testTag("cinema_home_bar")) {
             Box(Modifier.matchParentSize().graphicsLayer { alpha = progress() }) {
                 if (backdrop != null) {
@@ -178,7 +186,7 @@ internal fun CinemaHomePage(
                     }
                     Spacer(Modifier.weight(1f))
                     // 操作图标：压在轮播大图上是白色，顶栏凝光出来后换成主文字色。
-                    val p = cinemaHomeBarProgressState(list, fadePx)
+                    val p = if (!overImage) 1f else cinemaHomeBarProgressState(list, fadePx)
                     actions(lerp(Color.White, colors.labelPrimary, p))
                 }
                 // COUI 凝光的延伸带（TopAppBarGlowDefaults.ExtraHeight）：内容在这里渐进变清晰，不再硬切。
@@ -209,7 +217,7 @@ internal fun CinemaSourcePill(text: String, onClick: (() -> Unit)?, modifier: Mo
         onClick = onClick,
         cornerRadius = 14.dp,
         insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-        colors = CardDefaults.defaultColors(color = colors.cardBackground),
+        colors = CardDefaults.defaultColors(),
         modifier = modifier.testTag("cinema_source_pill"),
     ) {
         Text(text, color = colors.labelSecondary, style = COUITheme.textStyles.bodyXS, maxLines = 1)
@@ -236,9 +244,12 @@ internal fun CinemaCarousel(
         Spacer(modifier.fillMaxWidth().height(height * 0.45f).statusBarsPadding())
         return
     }
-    LaunchedEffect(pager, slides.size) {
+    // d10：自动翻页开关与间隔来自「软件设置 → 首页」。
+    val auto = DiemuPrefs.carouselAuto
+    val intervalMs = DiemuPrefs.carouselSeconds * 1000L
+    if (auto) LaunchedEffect(pager, slides.size, intervalMs) {
         snapshotFlow { pager.settledPage }.collectLatest { page ->
-            delay(CinemaCarouselIntervalMillis)
+            delay(intervalMs)
             if (slides.size > 1 && list.firstVisibleItemIndex == 0 && !pager.isScrollInProgress) {
                 pager.animateScrollToPage((page + 1) % slides.size)
             }
@@ -297,9 +308,8 @@ internal fun CinemaCarousel(
 }
 
 /**
- * 分类入口行的横版大卡（录屏「媒体库」行）：有图时图 + 底部暗角 + 白字。
- * d9：没有图时不再是一张空白白卡——主题色淡染的渐变底 + 左上 COUI 线性图标 + 片名与副标题，
- * 图稍后到了（见 [rememberFeedCovers]）再按 COUI 图片淡入盖上去。
+ * 分类入口行的横版大卡（录屏「媒体库」行）。d10 材质表：有图 = 图片卡（统一圆角 + 统一底部渐变 + 白字），
+ * 没图 = 内容卡实底（不再是半透明浅蓝）；选中态 = 统一主题色描边。两种状态同一尺寸、同一文字层级，图晚到按 COUI 淡入盖上。
  */
 @Composable
 internal fun CinemaCategoryCard(
@@ -313,34 +323,23 @@ internal fun CinemaCategoryCard(
     subtitle: String? = null,
 ) {
     val colors = COUITheme.colorScheme
-    val tint = colors.primary.copy(alpha = if (selected) 0.22f else 0.12f).compositeOverSafe(colors.cardBackground)
-    val tintEnd = colors.primary.copy(alpha = if (selected) 0.08f else 0.04f).compositeOverSafe(colors.cardBackground)
-    Card(
-        onClick = onClick,
-        cornerRadius = 14.dp,
-        insideMargin = PaddingValues(0.dp),
-        colors = CardDefaults.defaultColors(color = colors.cardBackground),
-        modifier = modifier.width(width),
-    ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2.1f).background(Brush.linearGradient(listOf(tint, tintEnd)))) {
-            if (icon != null) androidx.compose.foundation.Image(
-                icon, null,
-                colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(colors.primary),
-                modifier = Modifier.align(Alignment.TopStart).padding(14.dp).size(22.dp),
-            )
-            val request = image?.let { rememberCrossfadeRequest(it) }
+    DiemuImageCard(onClick = onClick, selected = selected, modifier = modifier.width(width)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2.1f)) {
+            val request = image?.takeIf { it.isNotBlank() }?.let { rememberCrossfadeRequest(it) }
             if (request != null) {
                 AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.05f), 1f to Color.Black.copy(alpha = 0.55f))))
-            }
-            Column(Modifier.align(Alignment.BottomStart).padding(14.dp)) {
+                DiemuImageScrim()
+            } else if (icon != null) androidx.compose.foundation.Image(
+                icon, null,
+                colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(if (selected) colors.primary else colors.labelSecondary),
+                modifier = Modifier.align(Alignment.TopStart).padding(DiemuMaterial.CardPadding).size(22.dp),
+            )
+            Column(Modifier.align(Alignment.BottomStart).padding(DiemuMaterial.CardPadding)) {
                 Text(title, color = if (request != null) Color.White else if (selected) colors.primaryText else colors.labelPrimary,
                     style = COUITheme.textStyles.headlineXS.copy(fontWeight = FontWeight.Bold), maxLines = 1)
                 if (!subtitle.isNullOrBlank()) Text(subtitle, color = if (request != null) Color.White.copy(alpha = 0.8f) else colors.labelSecondary,
-                    style = COUITheme.textStyles.bodyXS, maxLines = 1)
+                    style = DiemuMaterial.CardSub, maxLines = 1)
             }
-            if (selected) Box(Modifier.align(Alignment.TopEnd).padding(10.dp).size(8.dp).clip(CircleShape)
-                .background(if (request != null) Color.White else colors.primary))
         }
     }
 }
@@ -348,11 +347,6 @@ internal fun CinemaCategoryCard(
 /** d9：每个频道最近一次加载到的首张海报（进程内记住），频道大卡切走后仍有图。 */
 internal object FeedCovers {
     val covers = androidx.compose.runtime.mutableStateMapOf<String, String>()
-}
-
-private fun Color.compositeOverSafe(background: Color): Color {
-    val a = alpha
-    return Color(red * a + background.red * (1 - a), green * a + background.green * (1 - a), blue * a + background.blue * (1 - a), 1f)
 }
 
 /** 首页轮播尺寸（BoxWithConstraints 外的屏幕量）。 */

@@ -1,5 +1,8 @@
 package com.hongguo.android.plugin
 
+import io.github.suqi8.coui.kmp.blur.TopAppBarGlow
+import io.github.suqi8.coui.kmp.icon.extended.Playlist
+import io.github.suqi8.coui.kmp.blur.layerBackdrop
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -407,6 +410,7 @@ internal fun PluginCinemaDetail(
     posterRatio: Float = 2f / 3f,
     actions: @Composable () -> Unit = {},
     extra: LazyListScope.() -> Unit = {},
+    beforeEpisodes: LazyListScope.() -> Unit = {},
 ) {
     PosterTintedTheme(coverUrl = image) {
         val colors = COUITheme.colorScheme
@@ -426,8 +430,13 @@ internal fun PluginCinemaDetail(
             val request = rememberCrossfadeRequest(image)
             CinemaHeroBackdrop(request, slot, frame, heroTopPx = { heroTop.floatValue }, visible = { list.firstVisibleItemIndex == 0 },
                 contentDescription = title)
+            // d9：顶栏模糊改用 COUI TopAppBarGlow。只把列表录进背景层（固定大图不录），回弹位移在录制层里面，
+            // 不会出现 sync17-d2 那种第二份模糊标题。
+            val blur = com.hongguo.android.ui.coui.LocalCouiBlurEnabled.current && io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported()
+            val backdrop = if (blur) io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop(
+                androidx.compose.ui.graphics.rememberGraphicsLayer(), backgroundColor = colors.backgroundWithCard) else null
             CouiLazyColumn(
-                Modifier.fillMaxSize().testTag("plugin_detail"),
+                Modifier.fillMaxSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier).testTag("plugin_detail"),
                 state = list,
                 contentPadding = PaddingValues(bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -444,6 +453,7 @@ internal fun PluginCinemaDetail(
                     }
                 }
                 if (!summary.isNullOrBlank()) item(key = "summary") { CinemaSummary(summary, summaryExpanded, { summaryExpanded = !summaryExpanded }) }
+                beforeEpisodes()
                 if (episodes.isNotEmpty()) item(key = "episodes") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         CinemaSectionHeader("选集", count = episodes.size)
@@ -456,16 +466,30 @@ internal fun PluginCinemaDetail(
                 }
                 extra()
             }
-            // 顶栏：返回钮常驻（压在大图上是白色），上滑过 hero 后淡入底色与小标题。
+            // 顶栏：返回钮常驻（压在大图上是白色），上滑过 hero 后淡入 COUI 凝光（模糊 + 渐变底 + 24dp 延伸带）与小标题。
             val barAlpha by androidx.compose.animation.core.animateFloatAsState(if (titleShown) 1f else 0f, AppMotion.fadeSpec(), label = "pluginBar")
-            Column(Modifier.fillMaxWidth()) {
-                Box(Modifier.fillMaxWidth().graphicsLayer { alpha = barAlpha }.background(colors.backgroundWithCard).statusBarsPadding())
-                Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("plugin_back")) {
-                        Icon(COUIIcons.Back, "返回", tint = androidx.compose.ui.graphics.lerp(Color.White, colors.labelPrimary, barAlpha))
+            val glowPx = with(LocalDensity.current) { 60.dp.toPx() }
+            Box(Modifier.fillMaxWidth()) {
+                Box(Modifier.matchParentSize().graphicsLayer { alpha = barAlpha }) {
+                    if (backdrop != null) TopAppBarGlow(
+                        backdrop = backdrop,
+                        scrollOffsetPx = { barAlpha * glowPx },
+                        isDark = colors.isDark,
+                        baseColor = colors.backgroundWithCard,
+                        enabled = true,
+                    ) else Box(Modifier.matchParentSize().padding(bottom = io.github.suqi8.coui.kmp.blur.TopAppBarGlowDefaults.ExtraHeight)
+                        .background(colors.backgroundWithCard))
+                }
+                Column(Modifier.fillMaxWidth()) {
+                    Spacer(Modifier.fillMaxWidth().statusBarsPadding())
+                    Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onBack, modifier = Modifier.testTag("plugin_back")) {
+                            Icon(COUIIcons.Back, "返回", tint = androidx.compose.ui.graphics.lerp(Color.White, colors.labelPrimary, barAlpha))
+                        }
+                        Text(title, color = colors.labelPrimary, style = COUITheme.textStyles.bodyL.copy(fontWeight = FontWeight.Bold), maxLines = 1,
+                            modifier = Modifier.weight(1f).graphicsLayer { alpha = barAlpha })
                     }
-                    Text(title, color = colors.labelPrimary, style = COUITheme.textStyles.bodyL.copy(fontWeight = FontWeight.Bold), maxLines = 1,
-                        modifier = Modifier.weight(1f).graphicsLayer { alpha = barAlpha })
+                    Spacer(Modifier.height(io.github.suqi8.coui.kmp.blur.TopAppBarGlowDefaults.ExtraHeight))
                 }
             }
         }
@@ -534,7 +558,7 @@ internal fun VodPlayerScreen(model: HongguoViewModel) {
     val repo = remember(context) { VodRepository.get(context) }
     val request by repo.play.collectAsStateWithLifecycle()
     val (player, playback) = rememberPluginPlayer()
-    val fullScreen = rememberFullScreenController()
+    val fullScreen = rememberFullScreenController(forceLandscape = true)
     val close = { model.closePluginPage(AppTab.VOD_PLAYER) }
     val req = request
     val episode = req?.roads?.getOrNull(req.road)?.episodes?.getOrNull(req.episode)
@@ -543,6 +567,7 @@ internal fun VodPlayerScreen(model: HongguoViewModel) {
     val direct = VodParser.looksLikeMediaUrl(episode.url)
     val episodeKey = "${req.item.key}#${req.road}#${req.episode}"
     var attempt by remember { mutableIntStateOf(0) }
+    var panelOpen by remember { mutableStateOf(false) }
     var sniffing by remember(episodeKey, attempt) { mutableStateOf(!direct) }
     var resolved by remember(episodeKey, attempt) { mutableStateOf<String?>(null) }
     var sniffError by remember(episodeKey, attempt) { mutableStateOf<String?>(null) }
@@ -590,18 +615,38 @@ internal fun VodPlayerScreen(model: HongguoViewModel) {
                     rule = sniffRule,
                     onFound = { url -> if (sniffing) { sniffing = false; resolved = url; player.playUrl(context, url, "", "", req.resumeMs) } },
                     onTimeout = { if (sniffing) { sniffing = false; sniffError = "没有解析到视频地址（可换线路再试）" } },
+                    timeoutMs = SniffTimeoutMs,
                 )
             }
         },
         centerOverlay = {
+            val nextRoad = (req.road + 1).takeIf { it < req.roads.size }
             when {
-                sniffing -> PlayerCenterMessage("正在解析视频地址…")
-                sniffError != null -> PlayerCenterMessage(sniffError!!) { OverlayButton("重试") { attempt++ } }
-                playback.error != null -> PlayerCenterMessage(playback.error!!) { OverlayButton("重试") { attempt++ } }
+                sniffing -> SniffingOverlay(episodeKey, attempt)
+                sniffError != null -> PlayerCenterMessage(sniffError!!) {
+                    OverlayButton("重试") { attempt++ }
+                    if (nextRoad != null) OverlayButton("换线路") { repo.switchRoad(nextRoad) }
+                    OverlayButton("返回详情") { close() }
+                }
+                playback.error != null -> PlayerCenterMessage(playback.error!!) {
+                    OverlayButton("重试") { attempt++ }
+                    if (nextRoad != null) OverlayButton("换线路") { repo.switchRoad(nextRoad) }
+                    OverlayButton("返回详情") { close() }
+                }
                 playback.buffering -> Box(Modifier.align(Alignment.Center)) { BufferingSpinner() }
             }
         },
+        landscapeOnly = true,
+        panelVisible = panelOpen,
+        onDismissPanel = { panelOpen = false },
+        panel = {
+            CouiLazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(vertical = 8.dp)) {
+                animeEpisodeItems(req.roads, req.road, highlight = req.episode,
+                    onRoad = { road -> repo.switchRoad(road) }) { index -> repo.switchEpisode(index); panelOpen = false }
+            }
+        },
         topActions = {
+            IconButton(onClick = { panelOpen = true }, material = false) { Icon(COUIIcons.Playlist, "选集", tint = Color.White) }
             if (req.episode + 1 < roadEpisodes.size) IconButton(onClick = { repo.switchEpisode(req.episode + 1) }, material = false) {
                 Icon(COUIIcons.Forward, "下一集", tint = Color.White)
             }

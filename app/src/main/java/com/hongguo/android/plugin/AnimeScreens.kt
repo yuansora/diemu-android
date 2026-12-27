@@ -99,7 +99,7 @@ internal fun AnimeBrowseScreen(model: HongguoViewModel, kind: PluginPageKind) {
     val openSources = { model.selectTab(AppTab.SOURCE_MANAGER) }
     val openItem: (AnimeSearchItem, Int) -> Unit = { item, road ->
         keyboard?.hide(); focus.clearFocus()
-        repo.openAnime(item, road)
+        repo.openAnimeSubject(item.name, null, item, road)
         model.selectTab(AppTab.ANIME_DETAIL)
     }
     var captchaRule by remember { mutableStateOf<String?>(null) }
@@ -313,7 +313,7 @@ internal fun AnimeDiscoverScreen(model: HongguoViewModel) {
                 }
             }
             animeHistoryItems(history, repo) { entry ->
-                repo.openAnime(AnimeSearchItem(entry.ruleName, entry.title, entry.src), entry.road)
+                repo.openAnimeSubject(entry.title, null, AnimeSearchItem(entry.ruleName, entry.title, entry.src), entry.road)
                 model.selectTab(AppTab.ANIME_DETAIL)
             }
         }
@@ -394,7 +394,7 @@ internal fun PluginSearchSection(query: String, model: HongguoViewModel) {
                             else -> state.items.take(10).forEach { result ->
                                 item {
                                     BasicComponent(title = result.name, summary = result.ruleName, onClick = {
-                                        repo.openAnime(result); model.selectTab(AppTab.ANIME_DETAIL)
+                                        repo.openAnimeSubject(result.name, null, result); model.selectTab(AppTab.ANIME_DETAIL)
                                     })
                                 }
                             }

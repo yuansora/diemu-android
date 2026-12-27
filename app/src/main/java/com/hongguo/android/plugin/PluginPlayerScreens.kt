@@ -1,5 +1,8 @@
 package com.hongguo.android.plugin
 
+import io.github.suqi8.coui.kmp.icon.extended.Playlist
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -166,6 +169,22 @@ internal fun TvPlayerScreen(model: HongguoViewModel) {
 
 // ================= 动漫 =================
 
+/** d9：嗅探超时（原 30 秒没有任何反馈，用户以为卡死）。 */
+internal const val SniffTimeoutMs = 20_000L
+
+/** 解析中的加载态：COUI 转圈 + 文案；超过 6 秒补一句进度说明，不让人以为卡住。 */
+@Composable
+internal fun BoxScope.SniffingOverlay(key: String, attempt: Int) {
+    var seconds by remember(key, attempt) { mutableIntStateOf(0) }
+    LaunchedEffect(key, attempt) { while (true) { delay(1_000); seconds++ } }
+    Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+        BufferingSpinner()
+        Text(if (seconds < 6) "正在解析视频地址…" else "仍在解析（${seconds}s / ${SniffTimeoutMs / 1000}s）", color = White.copy(alpha = .9f),
+            style = COUITheme.textStyles.bodyS)
+    }
+}
+
 /**
  * 动漫播放页：先用不可见 WebView 嗅探剧集页的视频地址（同 Kazumi），再交给 Media3 播放（带规则的 UA / Referer）。
  * 每 5 秒、换集与离开时记一次进度（独立的动漫观看记录）；播完自动下一集。
@@ -176,7 +195,7 @@ internal fun AnimePlayerScreen(model: HongguoViewModel) {
     val repo = remember(context) { PluginRepository.get(context) }
     val request by repo.animePlay.collectAsStateWithLifecycle()
     val (player, playback) = rememberPluginPlayer()
-    val fullScreen = rememberFullScreenController()
+    val fullScreen = rememberFullScreenController(forceLandscape = true)
     val close = { model.closePluginPage(AppTab.ANIME_PLAYER) }
     val req = request
     val rule = req?.let { repo.ruleOf(it.item.ruleName) }
@@ -187,6 +206,7 @@ internal fun AnimePlayerScreen(model: HongguoViewModel) {
     }
     val episodeKey = "${req.item.src}#${req.road}#${req.episode}"
     var attempt by remember { mutableIntStateOf(0) }
+    var panelOpen by remember { mutableStateOf(false) }
     var sniffing by remember(episodeKey, attempt) { mutableStateOf(true) }
     var resolved by remember(episodeKey, attempt) { mutableStateOf<String?>(null) }
     var sniffError by remember(episodeKey, attempt) { mutableStateOf<String?>(null) }
@@ -250,18 +270,39 @@ internal fun AnimePlayerScreen(model: HongguoViewModel) {
                         }
                     },
                     onTimeout = { if (sniffing) { sniffing = false; sniffError = "没有解析到视频地址（规则可能已失效，或需要换线路）" } },
+                    timeoutMs = SniffTimeoutMs,
                 )
             }
         },
         centerOverlay = {
+            val nextRoad = (req.road + 1).takeIf { it < req.roads.size }
+            val switchRoad = { r: Int -> repo.playAnime(req.item, req.roads, r, req.episode.coerceAtMost(req.roads[r].episodes.size - 1)) }
             when {
-                sniffing -> PlayerCenterMessage("正在解析视频地址…")
-                sniffError != null -> PlayerCenterMessage(sniffError!!) { OverlayButton("重试") { attempt++ } }
-                playback.error != null -> PlayerCenterMessage(playback.error!!) { OverlayButton("重新解析") { attempt++ } }
+                sniffing -> SniffingOverlay(episodeKey, attempt)
+                sniffError != null -> PlayerCenterMessage(sniffError!!) {
+                    OverlayButton("重试") { attempt++ }
+                    if (nextRoad != null) OverlayButton("换线路") { switchRoad(nextRoad) }
+                    OverlayButton("返回详情") { close() }
+                }
+                playback.error != null -> PlayerCenterMessage(playback.error!!) {
+                    OverlayButton("重新解析") { attempt++ }
+                    if (nextRoad != null) OverlayButton("换线路") { switchRoad(nextRoad) }
+                    OverlayButton("返回详情") { close() }
+                }
                 playback.buffering -> Box(Modifier.align(Alignment.Center)) { BufferingSpinner() }
             }
         },
+        landscapeOnly = true,
+        panelVisible = panelOpen,
+        onDismissPanel = { panelOpen = false },
+        panel = {
+            CouiLazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(vertical = 8.dp)) {
+                animeEpisodeItems(req.roads, req.road, highlight = req.episode,
+                    onRoad = { road -> repo.playAnime(req.item, req.roads, road, 0) }) { index -> repo.switchEpisode(index); panelOpen = false }
+            }
+        },
         topActions = {
+            IconButton(onClick = { panelOpen = true }, material = false) { Icon(COUIIcons.Playlist, "选集", tint = White) }
             if (req.episode + 1 < roadEpisodes.size) {
                 IconButton(onClick = { repo.switchEpisode(req.episode + 1) }, material = false) { Icon(COUIIcons.Forward, "下一集", tint = White) }
             }

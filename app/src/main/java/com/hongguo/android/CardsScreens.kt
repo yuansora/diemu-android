@@ -55,6 +55,10 @@ import io.github.suqi8.coui.kmp.basic.topAppBarSearchContent
 import io.github.suqi8.coui.kmp.basic.topAppBarSearchResults
 import io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults
 import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Months
+import io.github.suqi8.coui.kmp.icon.extended.Contacts
+import io.github.suqi8.coui.kmp.icon.extended.Image
+import io.github.suqi8.coui.kmp.icon.extended.Promotions
 import io.github.suqi8.coui.kmp.icon.extended.Play
 import io.github.suqi8.coui.kmp.icon.extended.Recent
 import io.github.suqi8.coui.kmp.icon.extended.Tune
@@ -665,6 +669,10 @@ private fun CinemaDramaHome(state: HongguoUiState, model: HongguoViewModel) {
     val haptics = rememberAppHaptics()
     LoadAheadEffect(state.home, { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 },
         { list.layoutInfo.totalItemsCount }, onLoad = model::loadMoreHome)
+    // d9：记下当前频道的首张海报，频道大卡切走后仍显示它。
+    LaunchedEffect(state.homeFeed, items.firstOrNull()?.cover) {
+        items.firstOrNull()?.cover?.takeIf { it.isNotBlank() }?.let { FeedCovers.covers[state.homeFeed.name] = it }
+    }
     // 轮播与页面底色：每次频道切换回到第一张。
     LaunchedEffect(state.homeFeed) { if (pager.pageCount > 0) pager.scrollToPage(0) }
     CinemaHomePage(
@@ -703,8 +711,20 @@ private fun CinemaDramaHome(state: HongguoUiState, model: HongguoViewModel) {
                     val selected = feed == state.homeFeed
                     CinemaCategoryCard(
                         title = name,
-                        image = if (selected) items.firstOrNull()?.cover else null,
+                        image = if (selected) items.firstOrNull()?.cover else FeedCovers.covers[feed.name],
                         selected = selected,
+                        icon = when (feed) {
+                            HomeFeed.LATEST -> COUIIcons.Months
+                            HomeFeed.LIVE_ACTION -> COUIIcons.Contacts
+                            HomeFeed.COMIC -> COUIIcons.Image
+                            else -> COUIIcons.Promotions
+                        },
+                        subtitle = when (feed) {
+                            HomeFeed.LATEST -> "最新上线"
+                            HomeFeed.LIVE_ACTION -> "真人演绎"
+                            HomeFeed.COMIC -> "动态漫剧"
+                            else -> "为你挑选"
+                        },
                         onClick = { haptics(AppHaptic.Tap); model.selectHomeFeed(feed) },
                         width = 168.dp,
                         modifier = Modifier.testTag("cards_feed_${feed.name}"),

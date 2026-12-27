@@ -29,6 +29,8 @@ data class BangumiSubject(
     val score: Double,
     val summary: String,
     val airDate: String,
+    /** 搜索结果里的播出平台（TV / WEB / OVA / 剧场版 …），日历条目里没有。 */
+    val platform: String = "",
 ) {
     val title: String get() = nameCn.ifBlank { name }
 }
@@ -54,6 +56,7 @@ object BangumiParser {
             score = rating?.optDouble("score", 0.0)?.takeIf { !it.isNaN() } ?: 0.0,
             summary = o.optString("summary").trim(),
             airDate = o.optString("air_date").ifBlank { o.optString("date") }.trim(),
+            platform = o.optString("platform").trim(),
         )
     }
 
@@ -76,6 +79,43 @@ object BangumiParser {
         val data = JSONObject(text.trim()).optJSONArray("data") ?: return null
         return (0 until data.length()).firstNotNullOfOrNull { data.optJSONObject(it)?.let(::parseSubject) }
     }
+
+    fun parseSearchAll(text: String): List<BangumiSubject> {
+        val data = JSONObject(text.trim()).optJSONArray("data") ?: return emptyList()
+        return (0 until data.length()).mapNotNull { data.optJSONObject(it)?.let(::parseSubject) }
+    }
+
+    /** 比较用的片名：去括号杂项、空白与标点，统一小写。 */
+    fun normalize(name: String): String = cleanKeyword(name).lowercase()
+        .replace(Regex("[\\s\\p{Punct}·・：:！!？?，,。、～~—–\\-]+"), "")
+
+    /** 片名相似度 0..1：相同 1；一方包含另一方按长度比打折；否则字符二元组 Dice 系数。 */
+    fun similarity(a: String, b: String): Double {
+        val x = normalize(a); val y = normalize(b)
+        if (x.isEmpty() || y.isEmpty()) return 0.0
+        if (x == y) return 1.0
+        if (x.contains(y) || y.contains(x)) return 0.9 * minOf(x.length, y.length).toDouble() / maxOf(x.length, y.length)
+        fun grams(s: String) = if (s.length < 2) listOf(s) else (0 until s.length - 1).map { s.substring(it, it + 2) }
+        val gx = grams(x); val gy = grams(y).toMutableList()
+        var hit = 0
+        for (g in gx) { val i = gy.indexOf(g); if (i >= 0) { hit++; gy.removeAt(i) } }
+        return 2.0 * hit / (gx.size + grams(y).size)
+    }
+
+    /**
+     * d9：按片名挑最像的番剧（原来直接取搜索第一条，「电锯人」会配成「动画【电锯人】手机游戏 OP Movie」）。
+     * 分数 = 片名相似度（中文名、原名取高）+ TV 动画加分；低于 [MinConfidence] 视为没匹配上，不用 Bangumi 数据。
+     */
+    fun bestMatch(query: String, candidates: List<BangumiSubject>): BangumiSubject? = candidates
+        .map { c ->
+            val sim = maxOf(similarity(query, c.nameCn), similarity(query, c.name))
+            val bonus = when (c.platform.uppercase()) { "TV" -> 0.08; "WEB" -> 0.03; "" -> 0.0; else -> -0.05 }
+            c to (sim + bonus)
+        }
+        .filter { it.second >= MinConfidence }
+        .maxByOrNull { it.second }?.first
+
+    const val MinConfidence = 0.55
 
     /** 搜索关键词：去掉规则站点常见的「第二季」以外的杂项（[] 括号内容、清晰度标记）。 */
     fun cleanKeyword(name: String): String = name
@@ -129,13 +169,19 @@ class BangumiClient(private val http: OkHttpClient) {
                 .put("keyword", BangumiParser.cleanKeyword(key).ifEmpty { key })
                 .put("filter", JSONObject().put("type", JSONArray().put(2)))
                 .toString().toRequestBody("application/json".toMediaType())
-                http.newCall(request("$Base/v0/search/subjects?limit=1").post(body).build()).execute().use { r ->
-                    if (!r.isSuccessful) null else BangumiParser.parseSearch(r.body?.string().orEmpty())
+                http.newCall(request("$Base/v0/search/subjects?limit=10").post(body).build()).execute().use { r ->
+                    if (!r.isSuccessful) null else BangumiParser.bestMatch(key, BangumiParser.parseSearchAll(r.body?.string().orEmpty()))
                 }
             }.getOrNull()
             _meta.update { it + (key to subject) }
             synchronized(pending) { pending.remove(key) }
         }
+    }
+
+    /** d9：每日放送里点开的番剧已经有确切的条目，直接记下，不再按片名去搜（避免配错）。 */
+    fun seed(name: String, subject: BangumiSubject) {
+        val key = name.trim()
+        if (key.isNotEmpty()) _meta.update { it + (key to subject) }
     }
 
     companion object {

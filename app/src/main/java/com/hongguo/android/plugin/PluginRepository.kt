@@ -54,6 +54,39 @@ data class AnimeDetailUi(
 )
 
 /** 当前要播放的一集。 */
+/**
+ * d9：动漫详情下方「播放源」区的一张卡 = 一条已启用规则：后台按片名搜索 → 挑最像的一条 → 读它的线路与选集。
+ * [item] 为空且不在加载 = 这条规则里没找到。
+ */
+data class AnimeSourceState(
+    val ruleName: String,
+    val loading: Boolean = true,
+    val item: AnimeSearchItem? = null,
+    val roads: List<AnimeRoad> = emptyList(),
+    val error: String? = null,
+    val captcha: Boolean = false,
+) {
+    val episodeCount: Int get() = roads.maxOfOrNull { it.episodes.size } ?: 0
+    val ready: Boolean get() = !loading && item != null && roads.isNotEmpty()
+}
+
+/**
+ * d9：动漫详情（先展示番剧信息，再在下面逐个出现播放源卡片）。[subject] 来自 Bangumi（每日放送点进来时已知；
+ * 从记录 / 搜索结果进来时按片名补）。[selected] = 当前选中的规则名，下面显示它的线路与选集。
+ */
+data class AnimeSubjectUi(
+    val title: String = "",
+    val subject: BangumiSubject? = null,
+    val sources: List<AnimeSourceState> = emptyList(),
+    val selected: String? = null,
+    val road: Int = 0,
+    /** 用户手动点过某张源卡：之后到达的结果不再自动改选。 */
+    val pinned: Boolean = false,
+) {
+    val current: AnimeSourceState? get() = sources.firstOrNull { it.ruleName == selected }
+    val searching: Boolean get() = sources.any { it.loading }
+}
+
 data class AnimePlayRequest(
     val item: AnimeSearchItem,
     val roads: List<AnimeRoad>,
@@ -111,6 +144,9 @@ class PluginRepository private constructor(private val app: Context) {
     val animeSearch: StateFlow<AnimeSearchUi> = _animeSearch.asStateFlow()
     private val _animeDetail = MutableStateFlow(AnimeDetailUi())
     val animeDetail: StateFlow<AnimeDetailUi> = _animeDetail.asStateFlow()
+    private val _animeSubject = MutableStateFlow(AnimeSubjectUi())
+    val animeSubject: StateFlow<AnimeSubjectUi> = _animeSubject.asStateFlow()
+    private var subjectJobs: List<Job> = emptyList()
     private val _animePlay = MutableStateFlow<AnimePlayRequest?>(null)
     val animePlay: StateFlow<AnimePlayRequest?> = _animePlay.asStateFlow()
     private val _tvPlay = MutableStateFlow<TvPlayRequest?>(null)
@@ -464,6 +500,100 @@ class PluginRepository private constructor(private val app: Context) {
 
     fun selectRoad(road: Int) = _animeDetail.update { it.copy(road = road) }
 
+    /**
+     * d9：打开动漫详情。[title] 是要搜的片名（只把片名发给规则站点）；[pinnedItem] 不为空时（继续观看 / 搜索结果）
+     * 这条规则直接用它、不再搜索，其余规则照常后台搜索作为「其他源」。每条规则一张卡，结果到一个更新一个。
+     */
+    fun openAnimeSubject(title: String, subject: BangumiSubject? = null, pinnedItem: AnimeSearchItem? = null, preferredRoad: Int = 0) {
+        val keyword = title.trim()
+        subjectJobs.forEach { it.cancel() }
+        val rules = _rules.value.filter { it.enabled || it.rule.name == pinnedItem?.ruleName }.map { it.rule }
+            .sortedByDescending { it.name == pinnedItem?.ruleName }
+        _animeSubject.value = AnimeSubjectUi(
+            title = keyword,
+            subject = subject,
+            sources = rules.map { AnimeSourceState(it.name) },
+            selected = pinnedItem?.ruleName,
+            road = preferredRoad,
+            pinned = pinnedItem != null,
+        )
+        if (keyword.isEmpty()) return
+        subjectJobs = rules.map { rule ->
+            scope.launch {
+                val pinned = pinnedItem?.takeIf { it.ruleName == rule.name }
+                val state = try {
+                    when {
+                        !rule.supported -> AnimeSourceState(rule.name, loading = false, error = "暂不支持此规则的 API 模式")
+                        else -> {
+                            var captcha = false
+                            val item = pinned ?: run {
+                                val parse = KazumiRuleEngine.parseSearch(requestSearch(rule, keyword), rule)
+                                captcha = parse.captcha
+                                bestAnimeMatch(keyword, parse.items)
+                            }
+                            if (item == null) AnimeSourceState(rule.name, loading = false, captcha = captcha)
+                            else {
+                                // 先把「找到了」放出去（卡片立即出现标题），再读线路与选集。
+                                publishSource(keyword, AnimeSourceState(rule.name, loading = true, item = item))
+                                val roads = KazumiRuleEngine.parseChapters(
+                                    fetchText(KazumiRuleEngine.chapterUrl(rule, item.src), KazumiRuleEngine.headers(rule)), rule)
+                                if (roads.isEmpty()) AnimeSourceState(rule.name, loading = false, item = item, error = "没有读到剧集")
+                                else AnimeSourceState(rule.name, loading = false, item = item, roads = roads)
+                            }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    AnimeSourceState(rule.name, loading = false, item = pinned, error = e.readable())
+                }
+                publishSource(keyword, state)
+            }
+        }
+    }
+
+    private fun publishSource(keyword: String, state: AnimeSourceState) {
+        _animeSubject.update { ui ->
+            if (ui.title != keyword) return@update ui
+            val sources = ui.sources.map { if (it.ruleName == state.ruleName) state else it }
+            // 没手动选过时：第一张读到选集的卡自动选中（规则顺序优先）。
+            val autoSelect = !ui.pinned && (ui.current?.ready != true) && state.ready
+            if (autoSelect) ui.copy(sources = sources, selected = state.ruleName, road = 0)
+            else ui.copy(sources = sources)
+        }
+    }
+
+    fun selectAnimeSource(ruleName: String) = _animeSubject.update {
+        if (it.selected == ruleName) it else it.copy(selected = ruleName, road = 0, pinned = true)
+    }
+
+    fun selectAnimeSubjectRoad(road: Int) = _animeSubject.update { it.copy(road = road) }
+
+    fun setAnimeSubjectMeta(subject: BangumiSubject?) = _animeSubject.update { it.copy(subject = subject) }
+
+    /** 重试一张源卡（重新搜索这条规则）。 */
+    fun retryAnimeSource(ruleName: String) {
+        val ui = _animeSubject.value
+        val rule = ruleOf(ruleName) ?: return
+        val keyword = ui.title.ifEmpty { return }
+        publishSource(keyword, AnimeSourceState(ruleName))
+        subjectJobs = subjectJobs + scope.launch {
+            val state = try {
+                val parse = KazumiRuleEngine.parseSearch(requestSearch(rule, keyword), rule)
+                val item = bestAnimeMatch(keyword, parse.items)
+                if (item == null) AnimeSourceState(ruleName, loading = false, captcha = parse.captcha)
+                else {
+                    val roads = KazumiRuleEngine.parseChapters(
+                        fetchText(KazumiRuleEngine.chapterUrl(rule, item.src), KazumiRuleEngine.headers(rule)), rule)
+                    AnimeSourceState(ruleName, loading = false, item = item, roads = roads, error = if (roads.isEmpty()) "没有读到剧集" else null)
+                }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                AnimeSourceState(ruleName, loading = false, error = e.readable())
+            }
+            publishSource(keyword, state)
+        }
+    }
+
     fun playAnime(item: AnimeSearchItem, roads: List<AnimeRoad>, road: Int, episode: Int) {
         val history = _animeHistory.value.firstOrNull { it.id == animeHistoryId(item.ruleName, item.src) }
         val resume = if (history != null && history.road == road && history.episode == episode &&
@@ -497,6 +627,7 @@ class PluginRepository private constructor(private val app: Context) {
     }
 
     // ---------------- 网络 ----------------
+
 
     private fun requestSearch(rule: KazumiRule, keyword: String): String {
         val request = KazumiRuleEngine.searchRequest(rule, keyword)
@@ -679,4 +810,12 @@ private object WebViewCookieJar : CookieJar {
         val header = manager()?.getCookie(url.toString()) ?: return emptyList()
         return header.split(';').mapNotNull { Cookie.parse(url, it.trim()) }
     }
+}
+
+/** d9：规则搜索结果里挑和片名最像的一条（相似度同 Bangumi 匹配）；都不像时取第一条（规则站点的片名常带季数后缀）。 */
+internal fun bestAnimeMatch(title: String, items: List<AnimeSearchItem>): AnimeSearchItem? {
+    if (items.isEmpty()) return null
+    val scored = items.map { it to BangumiParser.similarity(title, it.name) }
+    val best = scored.maxByOrNull { it.second }!!
+    return if (best.second > 0.3) best.first else items.first()
 }

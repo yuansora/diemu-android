@@ -1,5 +1,6 @@
 package com.hongguo.android.plugin
 
+import androidx.compose.foundation.layout.fillMaxHeight
 import android.app.Activity
 import android.content.Context
 import android.content.pm.ActivityInfo
@@ -157,7 +158,7 @@ internal fun rememberPluginPlayer(): Pair<ExoPlayer, PluginPlaybackState> {
  * 返回键先退出全屏；离开页面恢复进入前的方向与系统栏。
  */
 @Composable
-internal fun rememberFullScreenController(): FullScreenController {
+internal fun rememberFullScreenController(forceLandscape: Boolean = false): FullScreenController {
     val context = LocalContext.current
     val view = LocalView.current
     val activity = remember(context) { context.findActivity() }
@@ -171,6 +172,8 @@ internal fun rememberFullScreenController(): FullScreenController {
             activity?.window?.let { WindowCompat.getInsetsController(it, view).show(WindowInsetsCompat.Type.systemBars()) }
         }
     }
+    // d9：动漫 / 影视点播放直接进横屏全屏（照 CapyPlayer），没有中间的竖屏播放页。
+    LaunchedEffect(forceLandscape) { if (forceLandscape) controller.set(true) }
     LaunchedEffect(landscape) {
         val window = activity?.window ?: return@LaunchedEffect
         val insets = WindowCompat.getInsetsController(window, view)
@@ -181,7 +184,7 @@ internal fun rememberFullScreenController(): FullScreenController {
             insets.show(WindowInsetsCompat.Type.systemBars())
         }
     }
-    BackHandler(enabled = landscape) { controller.set(false) }
+    BackHandler(enabled = landscape && !forceLandscape) { controller.set(false) }
     return controller
 }
 
@@ -213,8 +216,13 @@ internal fun PluginPlayerFrame(
     bottomBar: @Composable ColumnScope.() -> Unit = {},
     hidden: @Composable () -> Unit = {},
     below: @Composable ColumnScope.() -> Unit = {},
+    /** d9：只横屏（动漫 / 影视）：始终铺满、返回键直接离开、不显示全屏切换；[panel] 是右侧滑出的选集面板。 */
+    landscapeOnly: Boolean = false,
+    panelVisible: Boolean = false,
+    onDismissPanel: () -> Unit = {},
+    panel: @Composable ColumnScope.() -> Unit = {},
 ) {
-    val landscape = fullScreen.landscape
+    val landscape = fullScreen.landscape || landscapeOnly
     var controlsVisible by remember { mutableStateOf(true) }
     var lastTouch by remember { mutableLongStateOf(0L) }
     LaunchedEffect(controlsVisible, playback.playing, lastTouch) {
@@ -239,7 +247,7 @@ internal fun PluginPlayerFrame(
                             .padding(horizontal = 4.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        CouiBackButton(onClick = { if (landscape) fullScreen.set(false) else onBack() }, tint = white, material = false)
+                        CouiBackButton(onClick = { if (landscape && !landscapeOnly) fullScreen.set(false) else onBack() }, tint = white, material = false)
                         Column(Modifier.weight(1f).padding(start = 4.dp)) {
                             Text(title, color = white, style = COUITheme.textStyles.bodyL, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (subtitle.isNotEmpty()) Text(subtitle, color = white.copy(alpha = .75f), style = COUITheme.textStyles.bodyXS,
@@ -262,7 +270,7 @@ internal fun PluginPlayerFrame(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) { bottomBar() }
-                            IconButton(onClick = { fullScreen.toggle() }, material = false) {
+                            if (!landscapeOnly) IconButton(onClick = { fullScreen.toggle() }, material = false) {
                                 Icon(COUIIcons.RotateLeft, if (landscape) "退出全屏" else "全屏", tint = white)
                             }
                         }
@@ -271,7 +279,29 @@ internal fun PluginPlayerFrame(
             }
         }
     }
-    if (landscape) {
+    if (landscapeOnly) {
+        Box(modifier.fillMaxSize().background(Color.Black)) {
+            videoBox(Modifier.fillMaxSize())
+            // 选集面板：右侧滑入的 COUI 卡片底色面板，点面板外收起。
+            AnimatedVisibility(visible = panelVisible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .35f))
+                    .pointerInput(Unit) { detectTapGestures(onTap = { onDismissPanel() }) })
+            }
+            AnimatedVisibility(
+                visible = panelVisible,
+                enter = androidx.compose.animation.slideInHorizontally(com.hongguo.android.ui.AppMotion.offsetSpring()) { it } + fadeIn(),
+                exit = androidx.compose.animation.slideOutHorizontally(com.hongguo.android.ui.AppMotion.offsetSpring()) { it } + fadeOut(),
+                modifier = Modifier.align(Alignment.CenterEnd),
+            ) {
+                Column(
+                    Modifier.fillMaxHeight().width(340.dp).background(COUITheme.colorScheme.backgroundWithCard)
+                        .windowInsetsPadding(WindowInsets.displayCutout).padding(vertical = 12.dp)
+                        .pointerInput(Unit) { detectTapGestures { } },
+                ) { panel() }
+            }
+        }
+        androidx.activity.compose.BackHandler(enabled = panelVisible) { onDismissPanel() }
+    } else if (landscape) {
         videoBox(modifier.fillMaxSize())
     } else {
         Column(modifier.fillMaxSize().background(COUITheme.colorScheme.backgroundWithCard)) {

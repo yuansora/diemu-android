@@ -111,7 +111,7 @@ internal fun CancelReservationDialog(title: String, onDismiss: () -> Unit, onCon
         onDismissRequest = onDismiss,
         customContent = {
             Text(
-                "将在红果账号中取消《$title》的预约。",
+                "将在${BrandText.account}中取消《$title》的预约。",
                 modifier = Modifier.padding(horizontal = 24.dp),
                 style = COUITheme.textStyles.bodyM,
             )
@@ -141,15 +141,15 @@ internal fun AccountConfirmationDialogs(
         val blur = panelBlur(MaterialBlurDefaults::dialog)
         OverlayDialog(
             show = true,
-            title = if (localReset) "清除本机保存的登录态？" else "退出红果账号？",
+            title = if (localReset) "清除本机保存的登录态？" else "退出${BrandText.account}？",
             backgroundModifier = blur?.backgroundModifier ?: Modifier,
             backgroundColor = blur?.backgroundColor ?: DialogDefaults.backgroundColor(),
             materialStroke = blur != null,
             onDismissRequest = onDismissLogout,
             customContent = {
                 Text(
-                    if (localReset) "将清除这台设备保存的红果登录信息，之后需要重新登录。未登录时的记录保留。"
-                    else "将退出${accountLabel ?: "本机保存的红果账号"}并停止账号同步，未登录时的记录保留。",
+                    if (localReset) "将清除这台设备保存的登录信息，之后需要重新登录。未登录时的记录保留。"
+                    else "将退出${accountLabel ?: "本机保存的${BrandText.account}"}并停止账号同步，未登录时的记录保留。",
                     modifier = Modifier.padding(horizontal = 24.dp),
                     style = COUITheme.textStyles.bodyM,
                 )

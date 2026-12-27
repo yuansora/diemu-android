@@ -85,7 +85,7 @@ internal fun CloudLibraryContent(
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = state.profile?.nickname?.ifBlank { "红果账号" }.orEmpty(),
+                        text = state.profile?.nickname?.ifBlank { "${BrandText.account}" }.orEmpty(),
                         color = COUITheme.colorScheme.labelSecondary,
                         style = COUITheme.textStyles.bodyXS,
                         maxLines = 1,
@@ -110,7 +110,7 @@ internal fun CloudLibraryContent(
                             AccountSessionStatus.WEBSITE_ONLY -> "官网已登录，云片单待连接"
                             AccountSessionStatus.NEEDS_VERIFICATION -> "账号需要重新验证"
                             AccountSessionStatus.RESTORING -> "正在确认已保存账号"
-                            else -> "连接红果账号，查看云片单"
+                            else -> "连接${BrandText.account}，查看云片单"
                         },
                         color = COUITheme.colorScheme.labelPrimary,
                         fontWeight = FontWeight.SemiBold,
@@ -130,7 +130,7 @@ internal fun CloudLibraryContent(
                     if (state.sessionStatus == AccountSessionStatus.RESTORING) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                     Button(onClick = onSignIn, modifier = Modifier.testTag("cloud_open_account"),
                         colors = ButtonDefaults.buttonColorsPrimary()) {
-                        Text(if (state.sessionStatus == AccountSessionStatus.SIGNED_OUT) "登录红果账号" else "打开账号管理", style = COUITheme.textStyles.bodyM)
+                        Text(if (state.sessionStatus == AccountSessionStatus.SIGNED_OUT) "登录${BrandText.account}" else "打开账号管理", style = COUITheme.textStyles.bodyM)
                     }
                 }
             }
@@ -275,7 +275,7 @@ internal fun LazyListScope.cloudLibraryItems(
 internal fun accountStatsLine(state: AccountState): String? {
     val stats = state.stats
     return listOfNotNull(
-        state.profile?.id?.takeIf { it.isNotBlank() }?.let { "红果号 $it" },
+        state.profile?.id?.takeIf { it.isNotBlank() }?.let { "${BrandText.idLabel} $it" },
         stats?.follows?.let { "关注 $it" },
         stats?.fans?.let { "粉丝 $it" },
         stats?.likes?.let { "获赞 $it" },

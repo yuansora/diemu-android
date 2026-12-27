@@ -731,7 +731,8 @@ private fun CinemaDetailContent(
                         CouiBackButton(
                             onClick = model::closeDetail,
                             modifier = Modifier.testTag("detail_back"),
-                            tint = if (titleShown) COUITheme.colorScheme.labelPrimary else COUITheme.colorScheme.labelOnColor,
+                            // d12：与影视 / 动漫详情同一颗 COUI 顶栏材质钮，箭头始终 labelPrimary（玻璃底上可读），不再白箭头切换。
+                            tint = COUITheme.colorScheme.labelPrimary,
                         )
                     },
                     scrollBehavior = scrollBehavior,

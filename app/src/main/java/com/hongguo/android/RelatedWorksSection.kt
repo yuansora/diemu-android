@@ -233,7 +233,7 @@ internal fun RelatedWorksSection(
         OverlayDialog(
             show = true,
             title = "预约这部作品？",
-            summary = "将在红果账号中预约《${work.series.title}》" + work.releaseText.takeIf { it.isNotEmpty() }?.let { "（$it）" }.orEmpty() +
+            summary = "将在${BrandText.account}中预约《${work.series.title}》" + work.releaseText.takeIf { it.isNotEmpty() }?.let { "（$it）" }.orEmpty() +
                 "，上线后可在账号的预约列表查看。",
             backgroundModifier = blur?.backgroundModifier ?: Modifier,
             backgroundColor = blur?.backgroundColor ?: DialogDefaults.backgroundColor(),

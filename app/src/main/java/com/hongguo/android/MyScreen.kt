@@ -255,9 +255,11 @@ private fun RefinedAccountCard(
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .clip(shape)
-            .background(Brush.linearGradient(listOf(COUITheme.colorScheme.cardBackground, COUITheme.colorScheme.container4))),
+            .background(if (BuildConfig.DIEMU_BRAND) Brush.linearGradient(listOf(COUITheme.colorScheme.cardBackground, COUITheme.colorScheme.cardBackground))
+                else Brush.linearGradient(listOf(COUITheme.colorScheme.cardBackground, COUITheme.colorScheme.container4))),
     ) {
-        Box(Modifier.matchParentSize(), contentAlignment = Alignment.TopEnd) {
+        // d12（用户截图「背景图还是原来红果的」）：叠幕不画红果 logo 水印与右上光晕，登录卡就是 COUI 卡片实底。
+        if (!BuildConfig.DIEMU_BRAND) Box(Modifier.matchParentSize(), contentAlignment = Alignment.TopEnd) {
             Box(
                 Modifier.offset(x = 28.dp, y = (-32).dp).size(136.dp)
                     .background(Brush.radialGradient(listOf(COUITheme.colorScheme.primary.copy(alpha = 0.10f), Color.Transparent))),
@@ -287,7 +289,7 @@ private fun RefinedAccountCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (signedIn) {
-                        val initial = accountName?.trim()?.firstOrNull()?.toString() ?: "果"
+                        val initial = accountName?.trim()?.firstOrNull()?.toString() ?: if (BuildConfig.DIEMU_BRAND) "我" else "果"
                         Text(initial, color = COUITheme.colorScheme.primaryText, style = COUITheme.textStyles.headlineS, fontWeight = FontWeight.Bold)
                     } else {
                         Icon(COUIIcons.Contacts, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.labelSecondary)
@@ -297,7 +299,7 @@ private fun RefinedAccountCard(
 
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(
-                        text = accountName ?: "登录红果账号",
+                        text = accountName ?: "登录${BrandText.account}",
                         color = COUITheme.colorScheme.labelPrimary,
                         style = COUITheme.textStyles.headlineXS,
                         fontWeight = FontWeight.Bold,
@@ -1248,7 +1250,14 @@ internal fun AboutSoftwareSection(modifier: Modifier = Modifier) {
         // section: 24.dp above the name, 4.dp between name and version, 20.dp
         // below before the first group, so the block reads as a designed header
         // in the page's rhythm instead of text floating in the icon's hole.
-        Column(
+        // d12（用户截图「这里应该加logo」）：叠幕用 COUI 自己的 AppInfoPreference（60dp 图标 16dp 圆角 + 名称 + 版本），
+        // 图标是叠幕胶片 launcher 图。红果 flavor 保持原来的无图标标题块。
+        if (BuildConfig.DIEMU_BRAND) io.github.suqi8.coui.kmp.preference.AppInfoPreference(
+            appName = stringResource(R.string.settings_about_app_name),
+            appVersion = stringResource(R.string.settings_about_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
+            icon = { androidx.compose.foundation.Image(painterResource(R.drawable.ic_logo), null, Modifier.fillMaxSize()) },
+            modifier = Modifier.padding(top = 24.dp).testTag("about_app_info"),
+        ) else Column(
             modifier = Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 20.dp).testTag("about_app_info"),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {

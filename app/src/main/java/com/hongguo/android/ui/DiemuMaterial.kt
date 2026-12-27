@@ -61,7 +61,8 @@ internal object DiemuMaterial {
     val HeaderGap: Dp = 8.dp
     val CardRadius: Dp = 16.dp
     val CardPadding: Dp = 14.dp
-    val SelectedStroke: Dp = 1.5.dp
+    // d12：录屏 7e883a 00:26–00:48 播放源卡 / 选集卡描边太重——细到 1dp、主题色 60% 透明度。
+    val SelectedStroke: Dp = 1.dp
     val ActionSize: Dp = 48.dp
 
     /** 播放器面板（深色玻璃之上的实底兜底色，SurfaceView 上无法取背景模糊）。 */
@@ -81,7 +82,7 @@ internal val ImageScrim: Brush = Brush.verticalGradient(0f to Color.Transparent,
 /** 选中描边（材质表第 5 条）。 */
 @Composable
 internal fun Modifier.diemuSelected(selected: Boolean, radius: Dp = DiemuMaterial.CardRadius): Modifier =
-    if (selected) this.border(DiemuMaterial.SelectedStroke, COUITheme.colorScheme.primary, SquircleShape(radius)) else this
+    if (selected) this.border(DiemuMaterial.SelectedStroke, COUITheme.colorScheme.primary.copy(alpha = 0.6f), SquircleShape(radius)) else this
 
 /** 内容卡（材质表第 3 条）。 */
 @Composable

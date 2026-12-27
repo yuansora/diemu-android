@@ -161,7 +161,7 @@ internal fun CinemaHeroBackdrop(
 internal fun BoxScope.CinemaTitleBlock(title: String, meta: List<String>, secondary: String? = null) {
     val colors = COUITheme.colorScheme
     Column(
-        Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 4.dp),
+        Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = DiemuMaterial.PageMargin).padding(bottom = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -182,28 +182,34 @@ internal fun BoxScope.CinemaTitleBlock(title: String, meta: List<String>, second
     }
 }
 
-/** 白色胶囊大按钮「▶ 续播 / 播放」（COUI Button，按压缩放用库自带的 pressScale）。 */
+/**
+ * 主按钮「▶ 续播 / 播放」（材质表第 8 条：COUI Button 胶囊）。
+ * d12（用户截图 1000025945：白胶囊右侧和底边一圈不均匀的深色描边）：根因是白色自定义填充让 COUI 走了 Secondary
+ * 材质层（边缘光），外面又叠了一圈 CircleShape 描边——描边是正圆角、按钮是 COUI 超椭圆，两条轮廓错开。
+ * 现在就是 COUI 自己的主色按钮：buttonColorsPrimary（取色后的主色 + onPrimary），材质 Auto → Primary 预设，不加任何描边阴影。
+ */
 @Composable
 internal fun CinemaPlayPill(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, loading: Boolean = false) {
-    val dark = COUITheme.colorScheme.isDark
+    val content = if (enabled || loading) COUITheme.colorScheme.onPrimary else COUITheme.colorScheme.disabledOnPrimaryButton
     Button(
         onClick = onClick,
+        // 加载中仍用主色实底（不是禁用灰），只是点不动。
         enabled = enabled,
         cornerRadius = 26.dp,
         minHeight = 52.dp,
-        colors = ButtonDefaults.buttonColors(color = Color.White, contentColor = Color.Black,
-            disabledColor = Color.White.copy(alpha = 0.6f), disabledContentColor = Color.Black.copy(alpha = 0.45f)),
+        colors = if (loading) ButtonDefaults.buttonColorsPrimary(disabledColor = COUITheme.colorScheme.primary,
+            disabledContentColor = COUITheme.colorScheme.onPrimary) else ButtonDefaults.buttonColorsPrimary(),
+        // d12 边距统一：主按钮左右与页面同为 16dp（原来 86% 宽，左右各 ~28dp，和下面卡片对不齐）。
         modifier = modifier
-            .fillMaxWidth(0.86f)
-            .then(if (dark) Modifier else Modifier.border(1.dp, COUITheme.colorScheme.divider, CircleShape))
+            .padding(horizontal = DiemuMaterial.PageMargin)
+            .fillMaxWidth()
             .testTag("cinema_play"),
     ) {
-        // d10：图标 ↔ 转圈、文案变化都用 COUI 现成的换法（AnimatedLoadingSwap / AnimatedContent + AppMotion.fadeSpec），不再跳变。
         com.hongguo.android.ui.AnimatedLoadingSwap(loading, spinner = {
             CircularProgressIndicator(size = 18.dp, strokeWidth = 2.dp,
-                colors = ProgressIndicatorDefaults.loadingViewColors(foregroundColor = Color.Black, backgroundColor = Color.Transparent))
+                colors = ProgressIndicatorDefaults.loadingViewColors(foregroundColor = content, backgroundColor = Color.Transparent))
         }) {
-            Icon(COUIIcons.Play, null, tint = Color.Black, modifier = Modifier.size(20.dp))
+            Icon(COUIIcons.Play, null, tint = content, modifier = Modifier.size(20.dp))
         }
         Spacer(Modifier.width(6.dp))
         androidx.compose.animation.AnimatedContent(
@@ -215,7 +221,7 @@ internal fun CinemaPlayPill(label: String, onClick: () -> Unit, modifier: Modifi
             },
             label = "cinemaPlayLabel",
         ) { text ->
-            Text(text, color = Color.Black, style = COUITheme.textStyles.bodyL.copy(fontWeight = FontWeight.Bold),
+            Text(text, color = content, style = COUITheme.textStyles.bodyL.copy(fontWeight = FontWeight.Bold),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -271,7 +277,8 @@ internal fun CinemaSummary(text: String, expanded: Boolean, onToggle: () -> Unit
             .animateContentSize(AppMotion.sizeSpring())
             .clip(io.github.suqi8.coui.kmp.squircle.SquircleShape(12.dp))
             .couiClickable(onClickLabel = if (expanded) "收起简介" else "展开简介", onClick = onToggle)
-            .padding(horizontal = 24.dp, vertical = 4.dp)
+            // d12 边距统一：页面左右 16dp（材质表 PageMargin），与主按钮、播放源卡同一条边。
+            .padding(horizontal = DiemuMaterial.PageMargin, vertical = 4.dp)
             .testTag("cinema_summary"),
     )
 }
@@ -405,6 +412,10 @@ internal fun <T> CinemaRow(
     state: LazyListState = rememberLazyListState(),
     itemContent: @Composable (Int, T) -> Unit,
 ) {
+    // d12（录屏 7e883a 00:21–00:24「继续观看」第一张卡片名被左边裁掉）：LazyRow 按 key 保持位置，新看的一部插到最前面时
+    // 行停在原来那张上，新卡只露出右半截。首项变了就回到行首。
+    val firstKey = items.firstOrNull()?.let(key)
+    androidx.compose.runtime.LaunchedEffect(firstKey) { if (state.firstVisibleItemIndex <= 1) state.scrollToItem(0) }
     LazyRow(
         modifier = modifier.fillMaxWidth(),
         state = state,

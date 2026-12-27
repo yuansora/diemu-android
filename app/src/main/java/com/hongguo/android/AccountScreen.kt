@@ -226,7 +226,7 @@ internal fun AccountScreen(
                         title = when (sessionStatus) {
                             AccountSessionStatus.NEEDS_VERIFICATION -> "账号需要重新验证"
                             AccountSessionStatus.RESTORING -> "正在确认已保存账号"
-                            else -> "登录红果账号"
+                            else -> "登录${BrandText.account}"
                         },
                     )
                 }
@@ -345,7 +345,7 @@ internal fun AccountScreen(
                         state.websiteProfile?.takeIf { it.nickname != null || it.avatarUrl != null }?.let { website ->
                             item {
                                 BasicComponent(
-                                    title = website.nickname ?: "红果用户",
+                                    title = website.nickname ?: "${BrandText.user}",
                                     summary = "官网会话有效 · 手机云账号待连接",
                                     startAction = {
                                         AccountAvatar(
@@ -425,7 +425,7 @@ internal fun AccountScreen(
                                 BasicComponent(
                                     title = if (localResetRequired) "恢复本机账号登录" else "已保存的账号等待验证",
                                     summary = state.profile?.let {
-                                        "${it.nickname.ifBlank { "红果用户" }} · 账号 ${it.id}"
+                                        "${it.nickname.ifBlank { "${BrandText.user}" }} · 账号 ${it.id}"
                                     },
                                     startAction = {
                                         AccountAvatar(
@@ -571,7 +571,7 @@ internal fun AccountScreen(
         },
         accountLabel = if (state.sessionStatus == AccountSessionStatus.WEBSITE_ONLY)
             state.websiteProfile?.nickname?.let { "官网账号「$it」的本机登录会话" } ?: "本机保存的官网登录会话"
-        else state.profile?.let { "${it.nickname.ifBlank { "红果用户" }}（账号 ${it.id}）" },
+        else state.profile?.let { "${it.nickname.ifBlank { "${BrandText.user}" }}（账号 ${it.id}）" },
         localReset = localResetRequired,
     )
 }
@@ -718,7 +718,7 @@ private fun AccountSignedInHero(
     onAccountSettings: () -> Unit,
 ) {
     val profile = state.profile ?: return
-    val displayName = profile.nickname.ifBlank { "红果用户" }
+    val displayName = profile.nickname.ifBlank { "${BrandText.user}" }
     val stats = state.stats?.takeIf { it.follows != null || it.fans != null || it.likes != null }
 
     Box(
@@ -804,7 +804,7 @@ private fun AccountSignedInHero(
                             color = Color.Black.copy(alpha = 0.22f),
                         ) {
                             Text(
-                                text = "红果号 ${profile.id}",
+                                text = "${BrandText.idLabel} ${profile.id}",
                                 color = COUITheme.colorScheme.labelOnColor.copy(alpha = 0.9f),
                                 style = COUITheme.textStyles.description,
                                 maxLines = 1,

@@ -637,7 +637,7 @@ class MainActivity : ComponentActivity() {
                                                                 onSearch = { model.selectTab(AppTab.SEARCH) },
                                                                 modifier = Modifier.onSizeChanged {
                                                                     capsuleHeight = with(density) { it.height.toDp() }
-                                                                }, visible = capsuleShown, searchVisible = !feedCommentsOpen)
+                                                                }, visible = capsuleShown && !HomeSheetState.open, searchVisible = !feedCommentsOpen && !HomeSheetState.open)
                                                         }
                                                     }
                                                     }

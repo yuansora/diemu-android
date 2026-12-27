@@ -3,6 +3,11 @@ package com.hongguo.android
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -127,6 +132,8 @@ internal fun HomeSourceHost(model: HongguoViewModel, content: @Composable (HomeS
             holder.SaveableStateProvider(source.encode()) { content(source) }
         }
     }
+    androidx.compose.runtime.SideEffect { HomeSheetState.open = sheet }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { HomeSheetState.open = false } }
     HomePageManagerSheet(sheet, state, model) { sheet = false }
 }
 
@@ -167,7 +174,10 @@ internal fun HomePageManagerSheet(show: Boolean, state: HomeSourceState, model: 
     ) {
         val now = remember(show) { System.currentTimeMillis() }
         Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp).testTag("page_manager"),
+            // d12（用户截图 1000025950：行卡片和分组标题贴着面板左右边缘）：COUI 面板自己不加内边距，内容按示例
+            // BottomSheetDemo 的 SheetRowsContent 自己留左右 16dp，底部让出导航条。
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = DiemuMaterial.PageMargin)
+                .padding(bottom = 16.dp).windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)).testTag("page_manager"),
             verticalArrangement = Arrangement.spacedBy(DiemuMaterial.HeaderGap),
         ) {
             PageManagerHeader("资源", state.entries.size)
@@ -218,7 +228,7 @@ internal fun HomePageManagerSheet(show: Boolean, state: HomeSourceState, model: 
 
 @Composable
 private fun PageManagerHeader(title: String, count: Int?) {
-    Row(Modifier.padding(top = 4.dp, start = 4.dp), verticalAlignment = Alignment.Bottom) {
+    Row(Modifier.padding(top = 4.dp, start = DiemuMaterial.CardPadding), verticalAlignment = Alignment.Bottom) {
         Text(title, style = COUITheme.textStyles.bodyS.copy(fontWeight = FontWeight.SemiBold), color = COUITheme.colorScheme.labelSecondary)
         if (count != null) Text(" $count", style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary)
     }

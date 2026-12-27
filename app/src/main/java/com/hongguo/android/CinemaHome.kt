@@ -278,10 +278,11 @@ internal fun CinemaCarousel(
     // d10：自动翻页开关与间隔来自「软件设置 → 首页」。
     val auto = DiemuPrefs.carouselAuto
     val intervalMs = DiemuPrefs.carouselSeconds * 1000L
-    if (auto) LaunchedEffect(pager, slides.size, intervalMs) {
+    // d12：面板开着时不翻（面板关上后重新计时）。
+    if (auto) LaunchedEffect(pager, slides.size, intervalMs, HomeSheetState.open) {
         snapshotFlow { pager.settledPage }.collectLatest { page ->
             delay(intervalMs)
-            if (slides.size > 1 && list.firstVisibleItemIndex == 0 && !pager.isScrollInProgress) {
+            if (slides.size > 1 && list.firstVisibleItemIndex == 0 && !pager.isScrollInProgress && !HomeSheetState.open) {
                 pager.animateScrollToPage((page + 1) % slides.size)
             }
         }

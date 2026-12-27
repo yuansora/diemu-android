@@ -42,6 +42,7 @@ import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Recent
 import io.github.suqi8.coui.kmp.icon.extended.Back
 import io.github.suqi8.coui.kmp.icon.extended.Layers
 import io.github.suqi8.coui.kmp.icon.extended.Refresh
@@ -135,11 +136,11 @@ internal fun AnimeCinemaHome(model: HongguoViewModel, kind: PluginPageKind) {
         overImage = slides.isNotEmpty(),
         modifier = Modifier.testTag("anime_screen"),
         actions = { tint ->
-            // d10：分区首页不放返回键（系统返回照常），只留搜索与源管理。
-            IconButton(onClick = { model.selectTab(AppTab.SEARCH) }, modifier = Modifier.testTag("anime_search_entry")) {
-                Icon(COUIIcons.Search, "搜索", tint = tint)
+            // d12（用户截图 1000025948 圈右上两颗钮）：搜索与右下角全局搜索钮重复、源管理已在「页面管理 → 添加资源」。
+            // 顶栏与短剧首页同一组：源胶囊 + 「观看历史」一颗 COUI 顶栏钮。
+            IconButton(onClick = { model.openPlayHistory() }, modifier = Modifier.testTag("anime_history")) {
+                Icon(COUIIcons.Recent, "观看历史", tint = tint)
             }
-            IconButton(onClick = openSources) { Icon(COUIIcons.Layers, "源管理", tint = tint) }
         },
     ) {
         if (slides.isNotEmpty()) item(key = "carousel") {

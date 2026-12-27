@@ -174,7 +174,7 @@ internal object EpisodeCommentProtocol {
         if (!validIdentifier(id) || text.isEmpty()) return null
         val user = common.optJSONObject("user_info")
         val base = user?.optJSONObject("base_info")
-        val author = base?.str("user_name").orEmpty().ifEmpty { user?.str("user_name").orEmpty().ifEmpty { "红果用户" } }
+        val author = base?.str("user_name").orEmpty().ifEmpty { user?.str("user_name").orEmpty().ifEmpty { "${com.hongguo.android.BrandText.user}" } }
         val timestamp = common.str("create_timestamp").toLongOrNull()?.takeIf { it in 1..Long.MAX_VALUE / 1000 }
         val likes = row.optJSONObject("stat")?.str("digg_count")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
         return EpisodeComment(id, author.takeScalars(120), avatar(base, user), text.takeScalars(2000), timestamp?.times(1000), likes)

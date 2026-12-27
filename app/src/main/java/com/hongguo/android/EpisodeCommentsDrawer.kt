@@ -446,7 +446,7 @@ private fun DrawerFailure(message: String, onRetry: () -> Unit) {
 
 @Composable
 private fun EpisodeCommentRow(comment: EpisodeComment, emojiReady: Boolean) {
-    val name = comment.author.ifBlank { "红果用户" }
+    val name = comment.author.ifBlank { "${BrandText.user}" }
     val initial = name.substring(0, name.offsetByCodePoints(0, 1))
     Row(Modifier.fillMaxWidth().testTag("episodeComments.row.${comment.id}"), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.size(34.dp).clip(CircleShape).background(COUITheme.colorScheme.container8).clearAndSetSemantics {},

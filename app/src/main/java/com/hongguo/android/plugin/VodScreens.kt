@@ -98,6 +98,7 @@ import io.github.suqi8.coui.kmp.basic.rememberTopAppBarSearchState
 import io.github.suqi8.coui.kmp.basic.topAppBarSearchContent
 import io.github.suqi8.coui.kmp.basic.topAppBarSearchResults
 import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Recent
 import io.github.suqi8.coui.kmp.icon.extended.Image
 import io.github.suqi8.coui.kmp.icon.extended.Back
 import io.github.suqi8.coui.kmp.icon.extended.Forward
@@ -158,8 +159,10 @@ private fun VodHomePage(model: HongguoViewModel, kind: PluginPageKind) {
         modifier = Modifier.testTag("vod_home"),
         actions = { tint ->
             // d10：分区首页不放返回键（系统返回照常）。
-            IconButton(onClick = { model.selectTab(AppTab.SEARCH) }) { Icon(COUIIcons.Search, "搜索", tint = tint) }
-            IconButton(onClick = openSources, modifier = Modifier.testTag("vod_sources")) { Icon(COUIIcons.Layers, "源管理", tint = tint) }
+            // d12：同动漫首页——去掉与全局搜索重复的搜索钮，源管理在「页面管理」里；只留与短剧首页相同的「观看历史」。
+            IconButton(onClick = { model.openPlayHistory() }, modifier = Modifier.testTag("vod_history")) {
+                Icon(COUIIcons.Recent, "观看历史", tint = tint)
+            }
         },
     ) {
         if (loaded && sites.isEmpty()) {
@@ -228,7 +231,7 @@ private fun VodHomePage(model: HongguoViewModel, kind: PluginPageKind) {
 
 @Composable
 private fun LoadingRow(text: String) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+    Row(Modifier.fillMaxWidth().padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         CircularProgressIndicator(size = 18.dp, strokeWidth = 2.dp)
         Text(text, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
@@ -248,7 +251,7 @@ internal fun VodPosterRow(title: String, row: VodRowState, onMore: (() -> Unit)?
         when {
             row.loading -> LoadingRow("正在读取…")
             row.error != null -> BasicCard { BasicComponent(title = "读取失败", summary = row.error, endActions = { SmallAction("重试", onRetry) }) }
-            row.items.isEmpty() -> Text("没有内容", Modifier.padding(horizontal = 20.dp), style = COUITheme.textStyles.bodyS,
+            row.items.isEmpty() -> Text("没有内容", Modifier.padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin), style = COUITheme.textStyles.bodyS,
                 color = COUITheme.colorScheme.labelSecondary)
             else -> CinemaRow(row.items, key = { it.key }) { _, item ->
                 CinemaPosterCard(item.name, item.remarks.ifBlank { item.year }, item.pic, onClick = { onOpen(item) },
@@ -507,12 +510,9 @@ internal fun PluginCinemaDetail(
                 Column(Modifier.fillMaxWidth()) {
                     Spacer(Modifier.fillMaxWidth().statusBarsPadding())
                     Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        // d11 录屏 59/593cc4… 00:00：亮海报上白色返回钮看不见——压在大图上时垫一个半透明深色圆底（随凝光淡出）。
-                        IconButton(onClick = onBack, modifier = Modifier.testTag("plugin_back")) {
-                            Box(Modifier.requiredSize(36.dp).graphicsLayer { alpha = 1f - barAlpha }
-                                .background(Color.Black.copy(alpha = 0.32f), androidx.compose.foundation.shape.CircleShape))
-                            Icon(COUIIcons.Back, "返回", tint = androidx.compose.ui.graphics.lerp(Color.White, colors.labelPrimary, barAlpha))
-                        }
+                        // d12（用户截图 1000025945 圈左上返回钮）：d11 的半透明灰圆底 + 白箭头像贴上去的。改成与全应用顶栏同一个
+                        // COUI 17 顶栏按钮材质（CouiBackButton = 示例 BackNavigationIcon 的写法），压在大图上与滚动后同一颗钮。
+                        com.hongguo.android.ui.coui.CouiBackButton(onClick = onBack, modifier = Modifier.padding(horizontal = 8.dp).testTag("plugin_back"))
                         Text(title, color = colors.labelPrimary, style = COUITheme.textStyles.bodyL.copy(fontWeight = FontWeight.Bold), maxLines = 1,
                             modifier = Modifier.weight(1f).graphicsLayer { alpha = barAlpha })
                     }
@@ -571,7 +571,7 @@ internal fun VodDetailScreen(model: HongguoViewModel) {
         },
         extra = {
             if (item.actor.isNotBlank()) item(key = "actor") {
-                Text("主演：${item.actor}", Modifier.padding(horizontal = 20.dp), style = COUITheme.textStyles.bodyS,
+                Text("主演：${item.actor}", Modifier.padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin), style = COUITheme.textStyles.bodyS,
                     color = COUITheme.colorScheme.labelSecondary, maxLines = 3)
             }
         },
@@ -696,7 +696,7 @@ internal fun VodPlayerScreen(model: HongguoViewModel) {
             CouiLazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(top = 12.dp, bottom = 16.dp + navBottom),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item(key = "info") {
-                    Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(Modifier.padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(req.item.name, style = COUITheme.textStyles.headlineXS.copy(fontWeight = FontWeight.Bold), color = COUITheme.colorScheme.labelPrimary)
                         Text(listOf(req.roads[req.road].name, episode.name, req.item.metaLine()).filter(String::isNotBlank).joinToString(" · "),
                             style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)

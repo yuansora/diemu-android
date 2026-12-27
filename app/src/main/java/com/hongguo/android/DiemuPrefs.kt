@@ -104,6 +104,14 @@ internal object AppTintSeed {
 
 
 /** d10：页面滚回顶部时请求底栏胶囊显示（首屏胶囊不出现的问题）。 */
+/**
+ * d12（录屏 7e883a 00:12–00:20）：首页「页面管理」面板开着时，底栏胶囊和搜索圆钮叠在面板上（穿模）、
+ * 面板后面的轮播还在自动翻页。面板开关记在这里，底栏和轮播都读它。
+ */
+internal object HomeSheetState {
+    var open by androidx.compose.runtime.mutableStateOf(false)
+}
+
 internal object NavReveal {
     var tick by androidx.compose.runtime.mutableIntStateOf(0)
 }

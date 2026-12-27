@@ -461,8 +461,8 @@ internal fun UpcomingScheduleList(
                 EmptyState(
                     title = "登录后查看预约上线排期",
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 32.dp),
-                    subtitle = "连接红果账号后，将自动同步你在官方和本机预约的待上线新剧及预计上线日期。",
-                    actionText = "登录红果账号",
+                    subtitle = "连接${BrandText.account}后，将自动同步你在官方和本机预约的待上线新剧及预计上线日期。",
+                    actionText = "登录${BrandText.account}",
                     onActionClick = onOpenAccount,
                 )
             }

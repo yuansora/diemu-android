@@ -337,10 +337,10 @@ internal fun AccountSettingsScreen(
                     Spacer(Modifier.height(3.dp))
                     Text(
                         text = when {
-                            state.busy -> "正在与红果云端同步数据…"
+                            state.busy -> "正在与云端同步数据…"
                             signedIn -> "更新观看历史、收藏、点赞和预约"
                             sessionStatus == AccountSessionStatus.NEEDS_VERIFICATION -> "恢复网络后可重新验证账号并刷新数据"
-                            else -> "登录红果账号后可手动刷新"
+                            else -> "登录${BrandText.account}后可手动刷新"
                         },
                         color = COUITheme.colorScheme.labelSecondary,
                         style = COUITheme.textStyles.bodyXS,
@@ -372,7 +372,7 @@ internal fun AccountSettingsScreen(
                         title = when {
                             localResetRequired -> "清除本机保存的登录态"
                             sessionStatus == AccountSessionStatus.WEBSITE_ONLY -> "退出已保存的官网登录"
-                            else -> "退出红果账号"
+                            else -> "退出${BrandText.account}"
                         },
                         summary = "停止同步，保留未登录记录",
                         titleColor = BasicComponentDefaults.titleColor(color = COUITheme.colorScheme.primaryText),
@@ -405,7 +405,7 @@ internal fun AccountSettingsScreen(
         accountLabel = if (state.sessionStatus == AccountSessionStatus.WEBSITE_ONLY) {
             state.websiteProfile?.nickname?.let { "官网账号「$it」的本机登录会话" } ?: "本机保存的官网登录会话"
         } else {
-            state.profile?.let { "${it.nickname.ifBlank { "红果用户" }}（账号 ${it.id}）" }
+            state.profile?.let { "${it.nickname.ifBlank { "${BrandText.user}" }}（账号 ${it.id}）" }
         },
         localReset = localResetRequired,
     )
@@ -426,14 +426,14 @@ private fun AccountSettingsIdentityCard(
     val status = state.sessionStatus
     val avatarUrl = if (status == AccountSessionStatus.WEBSITE_ONLY) state.websiteProfile?.avatarUrl else state.profile?.avatarUrl
     val displayTitle = when (status) {
-        AccountSessionStatus.LOGGED_IN -> state.profile?.nickname?.ifBlank { "红果用户" } ?: "红果用户"
+        AccountSessionStatus.LOGGED_IN -> state.profile?.nickname?.ifBlank { "${BrandText.user}" } ?: "${BrandText.user}"
         AccountSessionStatus.WEBSITE_ONLY -> state.websiteProfile?.nickname ?: "官网登录已保存"
         AccountSessionStatus.NEEDS_VERIFICATION -> state.profile?.nickname?.ifBlank { "已保存账号" } ?: "已保存账号"
         AccountSessionStatus.RESTORING -> "正在确认已保存账号"
-        AccountSessionStatus.SIGNED_OUT -> "未登录红果账号"
+        AccountSessionStatus.SIGNED_OUT -> "未登录${BrandText.account}"
     }
     val statusSubtitle = when (status) {
-        AccountSessionStatus.LOGGED_IN -> "红果号 ${state.profile?.id.orEmpty()} · 账号已连接"
+        AccountSessionStatus.LOGGED_IN -> "${BrandText.idLabel} ${state.profile?.id.orEmpty()} · 账号已连接"
         AccountSessionStatus.WEBSITE_ONLY -> "官网已登录，手机云账号待连接"
         AccountSessionStatus.NEEDS_VERIFICATION -> "登录态需要重新验证后继续同步"
         AccountSessionStatus.RESTORING -> "正在读取本机加密登录态…"

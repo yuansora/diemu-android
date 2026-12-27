@@ -262,32 +262,25 @@ fun CouiPageTopBar(
             bottomContent = bottomContent,
         )
     } else {
-        // 设置主页顶栏保持默认的标题变形，收起时小标题仍固定在栏里。
+        // d12「大标题顶栏穿模」：照示例 AppPage.kt AppPageTopBar 的 Large 分支逐参数写——只有 Large 与 SettingsHome 两种，
+        // titleColor / largeTitleColor 同色，SettingsHome 的整条大标题随收起淡出（fadeLargeTitleOnCollapse）。
+        // d9 自造的 Section（88dp / 32sp）不在示例里，按 Large 处理。
         val home = style == CouiTopBarStyle.SettingsHome
-        val section = style == CouiTopBarStyle.Section
+        val titleColor = io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.labelPrimary
         TopAppBar(
             title = title,
             modifier = modifier,
             subtitle = subtitle,
             color = barColor,
+            titleColor = titleColor,
+            largeTitleColor = titleColor,
             glow = glow,
             scrollBehavior = scrollBehavior,
-            expandedHeight = when {
-                section -> if (wide) 64.dp else 88.dp
-                home -> 116.dp
-                else -> TopAppBarDefaults.ExpandedHeight
-            },
-            largeTitleFontSize = when {
-                section -> if (wide) 24.sp else 32.sp
-                home -> 40.sp
-                else -> TopAppBarDefaults.largeTitleFontSize()
-            },
-            titlePadding = when {
-                section -> 16.dp
-                home -> 24.dp
-                else -> Dp.Unspecified
-            },
-            largeTitleBottomMargin = if (section) 10.dp else if (home) 18.dp else Dp.Unspecified,
+            expandedHeight = if (home) 116.dp else TopAppBarDefaults.ExpandedHeight,
+            largeTitleFontSize = if (home) 40.sp else TopAppBarDefaults.largeTitleFontSize(),
+            titlePadding = if (home) 24.dp else Dp.Unspecified,
+            largeTitleBottomMargin = if (home) 18.dp else Dp.Unspecified,
+            fadeLargeTitleOnCollapse = home,
             navigationIcon = navigationIcon,
             actions = actions,
             searchState = searchState,

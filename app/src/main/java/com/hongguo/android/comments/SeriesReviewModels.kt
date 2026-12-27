@@ -77,7 +77,7 @@ internal object SeriesReviewPages {
             val created = row.optLong("create_timestamp", 0L).let { if (it > 10_000_000_000L) it / 1000 else it }
             items += SeriesReview(
                 id = id,
-                author = author.ifEmpty { "红果用户" },
+                author = author.ifEmpty { "${com.hongguo.android.BrandText.user}" },
                 text = text,
                 createdAt = created.coerceAtLeast(0L),
                 likes = row.optLong("digg_count", 0L).coerceAtLeast(0L),
@@ -148,7 +148,7 @@ internal object SeriesReviewFormat {
     fun displayName(author: String): String {
         val name = author.trim()
         val match = AUTO_NAME.matchEntire(name) ?: return name
-        return "红果用户 ${match.groupValues[1].takeLast(4)}"
+        return "${com.hongguo.android.BrandText.user} ${match.groupValues[1].takeLast(4)}"
     }
 
     fun score(value: Double): String =

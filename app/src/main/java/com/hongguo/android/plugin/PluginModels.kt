@@ -88,7 +88,8 @@ data class RuleRepo(
     val lastChecked: Long = 0L,
 )
 
-data class AnimeSearchItem(val ruleName: String, val name: String, val src: String)
+/** d16：[cover] = 规则搜索结果页上这一条自带的图片（规则写了 searchImg，或结果节点里有 <img>）；没有为空。 */
+data class AnimeSearchItem(val ruleName: String, val name: String, val src: String, val cover: String = "")
 
 data class AnimeRoad(val name: String, val episodes: List<AnimeEpisode>)
 

@@ -8,7 +8,9 @@ package com.hongguo.android.plugin
  */
 
 enum class HomeSourceKind(val label: String) {
-    DRAMA("短剧"), VOD("影视"), ANIME("动漫");
+    DRAMA("短剧"), VOD("影视"), ANIME("动漫"),
+    /** d16：页面管理「推荐」组（Bangumi / 豆瓣 / TVmaze），id = provider id；只推荐、不播放。 */
+    RECOMMEND("推荐");
 }
 
 data class HomeSource(val kind: HomeSourceKind, val id: String = "") {
@@ -20,6 +22,7 @@ data class HomeSource(val kind: HomeSourceKind, val id: String = "") {
             HomeSourceKind.DRAMA -> ContentMode.DRAMA
             HomeSourceKind.VOD -> ContentMode.VOD
             HomeSourceKind.ANIME -> ContentMode.ANIME
+            HomeSourceKind.RECOMMEND -> ContentMode.VOD
         }
 
     companion object {
@@ -49,7 +52,8 @@ data class HomeSource(val kind: HomeSourceKind, val id: String = "") {
 
 /** 「页面管理 → 资源」里的一行。 */
 data class HomeSourceEntry(val source: HomeSource, val name: String, val lastVisit: Long, val defaultName: String = name) {
-    val typeLabel: String get() = source.kind.label
+    val typeLabel: String get() = if (source.kind == HomeSourceKind.RECOMMEND) recommendProvider(source.id)?.typeLabel ?: source.kind.label
+        else source.kind.label
 }
 
 /** 资源列表：短剧在最前，然后用户添加的影视接口、动漫规则（各按添加顺序；关掉的不列）。 */
@@ -61,10 +65,19 @@ fun homeSourceEntries(
     fun entry(source: HomeSource, name: String) = HomeSourceEntry(source, name, visits[source.encode()] ?: 0L)
     return buildList {
         add(entry(HomeSource.Drama, "短剧"))
-        vodSites.filter { it.enabled }.forEach { add(entry(HomeSource(HomeSourceKind.VOD, it.id), it.name)) }
+        // d16：聚合资源显示为一行；它包含的接口不再单独列出。
+        val inAggregate = vodSites.filter { it.enabled && it.isAggregate }.flatMap { it.members }.toSet()
+        vodSites.filter { it.enabled && it.id !in inAggregate }.forEach { add(entry(HomeSource(HomeSourceKind.VOD, it.id), it.name)) }
         rules.filter { it.enabled }.forEach { add(entry(HomeSource(HomeSourceKind.ANIME, it.rule.name), it.rule.name)) }
     }
 }
+
+/** d16：「推荐」组（与资源分开）；被限流 / 拒绝的推荐源本次启动内隐藏。 */
+fun recommendEntries(blocked: Set<String>, visits: Map<String, Long>): List<HomeSourceEntry> =
+    RecommendProviders.filter { it.id !in blocked }.map { p ->
+        val source = HomeSource(HomeSourceKind.RECOMMEND, p.id)
+        HomeSourceEntry(source, p.name, visits[source.encode()] ?: 0L)
+    }
 
 /**
  * 当前主页源对应资源列表里的哪一行：id 精确匹配优先；老版本迁移来的空 id 或源已删除 / 关闭时，取同类型第一个；
@@ -72,6 +85,7 @@ fun homeSourceEntries(
  */
 fun resolveHomeSource(current: HomeSource, entries: List<HomeSourceEntry>, loaded: Boolean): HomeSource {
     if (current.kind == HomeSourceKind.DRAMA) return current
+    if (current.kind == HomeSourceKind.RECOMMEND) return if (recommendProvider(current.id) != null) current else HomeSource.Drama
     entries.firstOrNull { it.source == current }?.let { return it.source }
     if (!loaded) return current
     return entries.firstOrNull { it.source.kind == current.kind }?.source ?: HomeSource.Drama

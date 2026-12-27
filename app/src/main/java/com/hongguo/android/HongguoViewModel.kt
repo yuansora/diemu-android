@@ -84,12 +84,14 @@ enum class AppTab {
     SOURCE_MANAGER, ANIME_HUB, ANIME_DETAIL, ANIME_PLAYER,
     // d8：影视（苹果CMS / TVBox）。
     VOD_HUB, VOD_CATEGORY, VOD_DETAIL, VOD_PLAYER, ANIME_SEARCH,
+    // d16：推荐源（Bangumi / 豆瓣 / TVmaze）详情。
+    REC_DETAIL,
 }
 
 /** sync17-d7：插件源页面，返回目标记在 [HongguoViewModel] 的 pluginOrigins 里。 */
 fun AppTab.isPluginPage(): Boolean = when (this) {
     AppTab.SOURCE_MANAGER, AppTab.ANIME_HUB, AppTab.ANIME_DETAIL, AppTab.ANIME_PLAYER,
-    AppTab.VOD_HUB, AppTab.VOD_CATEGORY, AppTab.VOD_DETAIL, AppTab.VOD_PLAYER, AppTab.ANIME_SEARCH -> true
+    AppTab.VOD_HUB, AppTab.VOD_CATEGORY, AppTab.VOD_DETAIL, AppTab.VOD_PLAYER, AppTab.ANIME_SEARCH, AppTab.REC_DETAIL -> true
     else -> false
 }
 

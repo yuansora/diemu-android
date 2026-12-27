@@ -68,7 +68,7 @@ class SeriesReviewPagesTest {
         assertTrue(page.hasMore)
         assertEquals("观众甲", page.items[0].author)
         assertEquals(3, page.items[0].likes)
-        assertEquals("红果用户", page.items[1].author)
+        assertEquals(com.hongguo.android.BrandText.user, page.items[1].author)
         assertEquals(0.0, page.items[1].score, 0.0001)
     }
 
@@ -142,9 +142,9 @@ class SeriesReviewPagesTest {
         assertEquals("1 亿", SeriesReviewFormat.compactWan(100_000_000))
         assertEquals("9999", SeriesReviewFormat.compactWan(9_999))
         assertEquals("", SeriesReviewFormat.compactWan(0))
-        assertEquals("红果用户 5538", SeriesReviewFormat.displayName("用户24875538"))
-        assertEquals("红果用户 4230", SeriesReviewFormat.displayName("用户97844230"))
-        assertEquals("红果用户 123", SeriesReviewFormat.displayName("用户123"))
+        assertEquals("${com.hongguo.android.BrandText.user} 5538", SeriesReviewFormat.displayName("用户24875538"))
+        assertEquals("${com.hongguo.android.BrandText.user} 4230", SeriesReviewFormat.displayName("用户97844230"))
+        assertEquals("${com.hongguo.android.BrandText.user} 123", SeriesReviewFormat.displayName("用户123"))
         assertEquals("我不喜欢吃糖", SeriesReviewFormat.displayName("我不喜欢吃糖"))
         assertEquals(ReviewScoreTier.RED, SeriesReviewFormat.scoreTier(10.0))
         assertEquals(ReviewScoreTier.RED, SeriesReviewFormat.scoreTier(9.0))

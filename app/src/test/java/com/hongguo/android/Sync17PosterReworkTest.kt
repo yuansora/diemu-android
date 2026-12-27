@@ -46,8 +46,9 @@ class Sync17PosterReworkTest {
         val code = src("PosterColor.kt")
         // Animatable 按这次的海报地址新建（不沿用上一页），按 COUI 300ms COUIMoveEase 补间。
         // d10：全局取色 continuous=true 时跨种子连续补间；默认（详情页）仍按地址新建。
-        assertTrue(code.contains("val animKey: Any = if (continuous) Unit else key"))
-        assertTrue(code.contains("val page = remember(animKey) { Animatable(pageTarget) }"))
+        // d13：continuous 实例全部读同一组全局 Animatable（GlobalTint），非连续（详情页）仍按地址新建。
+        assertTrue(code.contains("page = GlobalTint.page(pageTarget)"))
+        assertTrue(code.contains("page = remember(key) { Animatable(pageTarget) }"))
         assertTrue(code.contains("val spec = AppMotion.selectColorSpec()"))
         assertTrue(code.contains("?: appColors.backgroundWithCard"))
         // 子树始终包同一个 COUITheme，不因颜色到达而重建。

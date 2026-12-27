@@ -131,9 +131,11 @@ private fun VodHomePage(model: HongguoViewModel, kind: PluginPageKind) {
     val repo = remember(context) { VodRepository.get(context) }
     val sites by repo.sites.collectAsStateWithLifecycle()
     val home by repo.home.collectAsStateWithLifecycle()
-    val history by repo.history.collectAsStateWithLifecycle()
+    val allHistory by repo.history.collectAsStateWithLifecycle()
     val loaded by repo.loaded.collectAsStateWithLifecycle()
     val site = remember(sites, home.siteId) { repo.currentSite() }
+    // d16 严格源范围：继续观看只列当前接口（聚合 = 它包含的接口）里看过的。
+    val history = remember(allHistory, site?.id, sites) { site?.let { s -> repo.scopeIds(s.id).let { ids -> allHistory.filter { it.siteId in ids } } }.orEmpty() }
     LaunchedEffect(site?.id) { repo.loadHome() }
     val latest = home.rows[""]?.items.orEmpty()
     // d11 轮播随机：最近更新里有图的前 12 部按本次启动的种子打乱取 6 部（同一次启动、同一接口顺序固定）。
@@ -278,7 +280,8 @@ internal fun VodDiscoverScreen(model: HongguoViewModel) {
     val repo = remember(context) { VodRepository.get(context) }
     val home by repo.home.collectAsStateWithLifecycle()
     val sites by repo.sites.collectAsStateWithLifecycle()
-    val history by repo.history.collectAsStateWithLifecycle()
+    val allHistory by repo.history.collectAsStateWithLifecycle()
+    val history = remember(allHistory, home.siteId, sites) { home.siteId?.let { id -> repo.scopeIds(id).let { ids -> allHistory.filter { it.siteId in ids } } }.orEmpty() }
     val undo = com.hongguo.android.LocalAppUndoNotice.current
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     LaunchedEffect(sites) { repo.loadHome() }
@@ -610,6 +613,30 @@ internal fun VodDetailScreen(model: HongguoViewModel) {
         currentEpisode = current,
         onEpisode = { play(it) },
         modifier = Modifier.testTag("vod_detail"),
+        // d16：聚合资源里同一作品命中多个接口时，「播放源」列出全部，可切换（同动漫详情的源卡）。
+        beforeEpisodes = {
+            if (ui.sources.size > 1) item(key = "vod_sources") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CinemaSectionHeader("播放源", count = ui.sources.size)
+                    CinemaRow(ui.sources, key = { "vsrc_${it.key}" }) { _, alt ->
+                        val selected = alt.key == item.key
+                        com.hongguo.android.ui.DiemuCard(
+                            onClick = { if (!selected) repo.switchSource(alt) },
+                            selected = selected,
+                            padding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                            modifier = Modifier.width(176.dp).testTag("vod_source"),
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(repo.siteOf(alt.siteId)?.name ?: "接口", style = com.hongguo.android.ui.DiemuMaterial.CardTitle,
+                                    color = if (selected) COUITheme.colorScheme.primaryText else COUITheme.colorScheme.labelPrimary, maxLines = 1)
+                                Text(listOf(alt.name, alt.remarks).filter(String::isNotBlank).joinToString(" · "), style = com.hongguo.android.ui.DiemuMaterial.CardSub,
+                                    color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+        },
         actions = {
             CinemaRoundAction(COUIIcons.Reset, "从头播放", onClick = { play(0) }, enabled = episodes.isNotEmpty())
             CinemaRoundAction(COUIIcons.Layers, if (item.roads.size > 1) "换线路" else "线路", enabled = item.roads.size > 1,

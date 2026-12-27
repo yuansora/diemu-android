@@ -108,7 +108,8 @@ class Sync16Test {
     @Test
     fun titleUsesProgressNotTarget() {
         val page = src("UpdatePage.kt")
-        assertTrue(page.contains("title = stringResource(if (titleExpandedState.value) R.string.update_expanded_title else R.string.update_title)"))
+        // d14：叠幕的「软件更新」独立页始终用展开标题；红果仍按进度切换。
+        assertTrue(page.contains("title = stringResource(if (titleExpandedState.value || (BuildConfig.DIEMU_BRAND && !state.aboutOnly)) R.string.update_expanded_title else R.string.update_title)"))
         assertFalse(page.contains("title = stringResource(if (expandedTarget)"))
     }
 

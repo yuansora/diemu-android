@@ -124,7 +124,7 @@ private fun rememberRecentPoster(source: HomeSource?, model: HongguoViewModel): 
     val meta by vod.bangumi.meta.collectAsStateWithLifecycle()
     val state by model.state.collectAsStateWithLifecycle()
     return when (source?.kind) {
-        null -> null
+        null, HomeSourceKind.RECOMMEND -> null
         HomeSourceKind.DRAMA -> state.history.firstOrNull { it.card.cover.isNotBlank() }?.card?.cover
         HomeSourceKind.VOD -> vodHistory.firstOrNull { it.siteId == source.id && it.pic.isNotBlank() }?.pic
         HomeSourceKind.ANIME -> {

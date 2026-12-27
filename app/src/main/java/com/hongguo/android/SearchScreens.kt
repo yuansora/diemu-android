@@ -40,6 +40,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -221,6 +223,10 @@ private fun SearchRecentSection(sourceKey: String, kind: HomeSourceKind, model: 
                                 HomeSourceKind.VOD -> {
                                     vod.openVod(com.hongguo.android.plugin.VodItem(recent.extra, recent.id, recent.title, recent.cover))
                                     model.openPluginShared(AppTab.VOD_DETAIL, cover.ifBlank { null })
+                                }
+                                HomeSourceKind.RECOMMEND -> {
+                                    vod.recommend.selected = com.hongguo.android.plugin.RecItem(recent.extra, recent.id, recent.title, recent.cover, summary = recent.summary)
+                                    model.openPluginShared(AppTab.REC_DETAIL, cover.ifBlank { null })
                                 }
                             }
                         }.testTag("search_recent_${recent.id}"),
@@ -417,5 +423,51 @@ internal fun EmptyPrompt(title: String, subtitle: String) {
     // 第十三轮在此统一补出现淡入，一处改、全处一致，不再条件渲染瞬现。
     AppearFade {
         EmptyState(title, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 40.dp), subtitle = subtitle)
+    }
+}
+
+/**
+ * d16（用户 16:49 截图 1000026027：mifun 搜「电锯人」结果只有一行文字，「展示封面啊你展示个文字干啥」）：插件源（动漫规则 /
+ * 影视接口）的搜索结果和短剧一样用海报结果卡（左封面 + 标题 + 副信息 + 查看选集）。封面还在查（Bangumi 按片名补图）时
+ * 封面位是呼吸骨架；查完仍没有图才用 Cover 自带的 COUI 图片占位，不退成纯文字行。
+ */
+@Composable
+internal fun PluginResultCard(
+    title: String,
+    cover: String,
+    coverLoading: Boolean,
+    lines: List<String>,
+    summary: String?,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    Card(onClick = onClick, modifier = Modifier.fillMaxWidth().testTag(tag), cornerRadius = 16.dp) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            val coverModifier = Modifier.width(76.dp).height(108.dp)
+            androidx.compose.animation.Crossfade(coverLoading && cover.isBlank(), animationSpec = AppMotion.fadeSpec(), label = "pluginCover") { loading ->
+                if (loading) {
+                    val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "coverPulse")
+                    val alpha by pulse.animateFloat(0.45f, 0.9f,
+                        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(900, easing = io.github.suqi8.coui.kmp.anim.COUIEaseEasing),
+                            androidx.compose.animation.core.RepeatMode.Reverse), label = "coverAlpha")
+                    Box(coverModifier.graphicsLayer { this.alpha = alpha }.clip(DramaPosterShape).background(COUITheme.colorScheme.container4)
+                        .testTag("${tag}_cover_loading"))
+                } else Cover(cover, coverModifier, ContentScale.Crop)
+            }
+            Column(Modifier.weight(1f).heightIn(min = 108.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(title, color = COUITheme.colorScheme.labelPrimary, style = COUITheme.textStyles.headlineXS, fontWeight = FontWeight.Bold,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                lines.filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }?.let { meta ->
+                    Text(meta.joinToString(" · "), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (!summary.isNullOrBlank()) Text(summary, color = COUITheme.colorScheme.labelSecondary, style = COUITheme.textStyles.bodyS,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("查看选集", color = COUITheme.colorScheme.primaryText, style = COUITheme.textStyles.bodyS, fontWeight = FontWeight.Medium)
+                    Icon(COUIIcons.ChevronForward, null, tint = COUITheme.colorScheme.primaryText, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
     }
 }

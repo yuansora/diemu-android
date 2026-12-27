@@ -197,6 +197,7 @@ class MainActivity : ComponentActivity() {
             // sync17-d7：内容模式（短剧 = 原样）。动漫 / 电视模式下首页、发现、搜索换成插件源页面，底栏不变。
             val pluginRepo = remember { com.hongguo.android.plugin.PluginRepository.get(this@MainActivity) }
             val contentMode by pluginRepo.contentMode.collectAsStateWithLifecycle()
+            val currentHomeSource = rememberHomeSourceState().current
             val dramaContent = contentMode.showsDrama
             // d11：去掉 d10 的「默认启动页」冷启动跳转（像重新打开一页的原因）。首页直接按主页源渲染（PluginRepository 构造时同步读出）。
             // 沉浸暗场's video feed stays dark in every mode, with its status bar and bottom bar.
@@ -503,6 +504,8 @@ class MainActivity : ComponentActivity() {
                                                         com.hongguo.android.plugin.VodBrowseScreen(model, com.hongguo.android.plugin.PluginPageKind.Home)
                                                     com.hongguo.android.plugin.HomeSourceKind.ANIME ->
                                                         com.hongguo.android.plugin.AnimeCinemaHome(model, com.hongguo.android.plugin.PluginPageKind.Home)
+                                                    com.hongguo.android.plugin.HomeSourceKind.RECOMMEND ->
+                                                        com.hongguo.android.plugin.RecommendHome(model, source.id)
                                                     com.hongguo.android.plugin.HomeSourceKind.DRAMA -> when (layout) {
                                                         AppThemeStyle.IMMERSIVE -> HongguoTheme(layout, dark = true, applyToWindow = false) {
                                                             ImmersiveHome(state, model, accountModel,
@@ -514,7 +517,9 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                 }
                                             }
-                                            AppTab.CATEGORY -> if (contentMode == com.hongguo.android.plugin.ContentMode.VOD) {
+                                            AppTab.CATEGORY -> if (currentHomeSource.kind == com.hongguo.android.plugin.HomeSourceKind.RECOMMEND) {
+                                                com.hongguo.android.plugin.RecommendDiscover(model, currentHomeSource.id)
+                                            } else if (contentMode == com.hongguo.android.plugin.ContentMode.VOD) {
                                                 com.hongguo.android.plugin.VodDiscoverScreen(model)
                                             } else if (contentMode == com.hongguo.android.plugin.ContentMode.ANIME) {
                                                 com.hongguo.android.plugin.AnimeDiscoverScreen(model)
@@ -594,6 +599,7 @@ class MainActivity : ComponentActivity() {
                                             AppTab.VOD_HUB -> com.hongguo.android.plugin.VodBrowseScreen(model, com.hongguo.android.plugin.PluginPageKind.Hub)
                                             AppTab.VOD_CATEGORY -> com.hongguo.android.plugin.VodCategoryScreen(model)
                                             AppTab.VOD_DETAIL -> com.hongguo.android.plugin.VodDetailScreen(model)
+                                            AppTab.REC_DETAIL -> com.hongguo.android.plugin.RecommendDetailScreen(model)
                                             AppTab.VOD_PLAYER -> com.hongguo.android.plugin.VodPlayerScreen(model)
                                             AppTab.ANIME_SEARCH -> com.hongguo.android.plugin.AnimeBrowseScreen(model, com.hongguo.android.plugin.PluginPageKind.Results)
                                         }

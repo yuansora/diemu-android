@@ -330,7 +330,12 @@ internal fun PosterColorMath.cinemaBackdrop(argb: Int, dark: Boolean, strength: 
         strength == TintStrength.RICH -> hsl[2].coerceIn(.85f, .90f)
         else -> hsl[2].coerceIn(.88f, .93f)
     }
-    return hslToRgb(hsl[0], sat, light)
+    if (!dark) return hslToRgb(hsl[0], sat, light)
+    // d16 补测：黄、青这类高明度色相在 HSL 0.17 时 L* 会到 21，超出 d14 定的深色带（L* < 20）；沿色相往下压到带内。
+    var l = light
+    var out = hslToRgb(hsl[0], sat, l)
+    while (l > .06f && lstar(out) >= 19.5f) { l -= .005f; out = hslToRgb(hsl[0], sat, l) }
+    return out
 }
 
 /**

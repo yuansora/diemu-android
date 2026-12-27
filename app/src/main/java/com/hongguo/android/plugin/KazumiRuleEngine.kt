@@ -131,7 +131,7 @@ object KazumiRuleEngine {
             val name = doc.nodes(rule.searchName, node).firstOrNull()?.let(::textOf)?.trim().orEmpty()
             val src = doc.nodes(rule.searchResult, node).firstOrNull()?.let(::hrefOf)?.trim().orEmpty()
             if (name.isEmpty() || src.isEmpty()) continue
-            items += AnimeSearchItem(rule.name, name, src)
+            items += AnimeSearchItem(rule.name, name, src, coverOf(doc, node, rule))
         }
         return SearchParse(items, captcha = false)
     }
@@ -190,6 +190,28 @@ object KazumiRuleEngine {
         val resolvedDefault = resolved.port == okhttp3.HttpUrl.defaultPort(resolved.scheme)
         return if (baseDefault || resolvedDefault) baseDefault && resolvedDefault else base.port == resolved.port
     }
+
+    /**
+     * d16（用户「展示封面啊你展示个文字干啥」）：结果卡的封面先用源自己的图——规则 JSON 里有 `searchImg`（XPath）就用它，
+     * 否则取结果节点里第一张 <img>（data-original / data-src / src，跳过 data: 占位）。相对地址按 baseUrl 补全。
+     */
+    internal fun coverOf(doc: HtmlXPath, node: Node, rule: KazumiRule): String {
+        val custom = runCatching { JSONObject(rule.rawJson).optString("searchImg") }.getOrNull().orEmpty().trim()
+        val raw = runCatching {
+            if (custom.isNotEmpty()) doc.nodes(custom, node).firstOrNull()?.let { n ->
+                if (n is Element) imgSrc(n) else textOf(n)
+            } else (doc.nodes("//img", node).firstOrNull() as? Element)?.let(::imgSrc)
+        }.getOrNull().orEmpty().trim()
+        if (raw.isEmpty() || raw.startsWith("data:")) return ""
+        return when {
+            raw.startsWith("//") -> "https:$raw"
+            raw.startsWith("http") -> raw
+            else -> rule.baseUrl.toHttpUrlOrNull()?.resolve(raw)?.toString().orEmpty()
+        }
+    }
+
+    private fun imgSrc(e: Element): String = listOf("data-original", "data-src", "data-lazy-src", "src")
+        .map { e.getAttribute(it).trim() }.firstOrNull { it.isNotEmpty() && !it.startsWith("data:") }.orEmpty()
 
     private fun textOf(node: Node): String = when (node) {
         is Attr -> node.value

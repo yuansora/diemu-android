@@ -48,6 +48,9 @@ import io.github.suqi8.coui.kmp.preference.PagerFooterPreference
 import io.github.suqi8.coui.kmp.preference.SwitchWithDividerPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.launch
+import androidx.compose.ui.state.ToggleableState
+import io.github.suqi8.coui.kmp.basic.Checkbox
+import io.github.suqi8.coui.kmp.preference.SwitchPreference
 
 /**
  * sync17-d7「源管理」：设置风格页（SettingsPage = CouiPageScaffold + PreferenceCategory + Card + CardListGroup，
@@ -70,12 +73,29 @@ internal fun SourceManagerScreen(onBack: () -> Unit) {
     val vodSites by vod.sites.collectAsStateWithLifecycle()
     var addVod by rememberSaveable { mutableStateOf(false) }
     var vodDialog by rememberSaveable { mutableStateOf<String?>(null) }
+    val vodConfigs by vod.configs.collectAsStateWithLifecycle()
+    // d16：多源配置的勾选面板（新导入 / 重新选择）。
+    var plan by remember { mutableStateOf<ImportPlan?>(null) }
+    val addVodInput: (String, String, () -> Unit) -> Unit = { input, name, done ->
+        scope.launch {
+            val result = vod.addSource(input, name)
+            done()
+            result.onSuccess { outcome ->
+                addVod = false; importRule = false
+                when (outcome) {
+                    is AddOutcome.Done -> notice(outcome.message)
+                    is AddOutcome.Choose -> plan = outcome.plan
+                }
+            }.onFailure { notice(it.message ?: "添加失败") }
+        }
+    }
 
     SettingsPage(title = "源管理", onBack = onBack, tag = "source_manager") {
         // d8：影视（苹果CMS JSON 接口 / TVBox 配置里的苹果CMS 站点），只解析用户自己填的地址。
         SettingsGroup(
             title = "影视接口",
-            footer = "支持苹果CMS 采集接口（JSON），或 TVBox 配置地址 / 粘贴配置（只导入其中 type 1 的苹果CMS 站点，XML 与爬虫站点暂不支持）。开关控制是否参与首页与搜索。",
+            footer = "支持苹果CMS 采集接口（JSON / XML）、TVBox 配置（单仓 / 多仓，可带注释或 base64 包装）。配置里有多个站点时可勾选启用、合成一个聚合资源。" +
+                "爬虫站点（jar / Python / JS）与加密配置暂不支持。开关控制是否参与首页与搜索。",
         ) {
             vodSites.forEach { site ->
                 item {
@@ -83,9 +103,25 @@ internal fun SourceManagerScreen(onBack: () -> Unit) {
                         checked = site.enabled,
                         onCheckedChange = { vod.setSiteEnabled(site.id, it) },
                         title = site.name,
-                        summary = (if (site.origin.isNotEmpty()) "TVBox 配置 · " else "苹果CMS 接口 · ") + site.api.substringAfter("://").substringBefore('/'),
+                        summary = when {
+                            site.isAggregate -> "聚合 ${vod.membersOf(site).size} 个接口 · 搜索与列表去重合并"
+                            else -> (if (site.origin.isNotEmpty()) "TVBox 配置 · " else "苹果CMS 接口 · ") +
+                                (if (site.format == VodFormat.XML) "XML · " else "") + site.api.substringAfter("://").substringBefore('/')
+                        },
                         onClick = { vodDialog = site.id },
                         modifier = Modifier.testTag("source_vod_${site.id}"),
+                    )
+                }
+            }
+            vodConfigs.forEach { config ->
+                item {
+                    ArrowPreference(
+                        title = "「${config.name}」的站点",
+                        summary = "共 ${config.candidates.size} 个 · 可用 ${config.candidates.count { it.supported }} 个 · 已启用 " +
+                            "${vodSites.count { it.origin == config.origin && !it.isAggregate }} 个",
+                        endActions = { SettingsValueText("重新选择") },
+                        onClick = { plan = vod.reopenPlan(config.origin) },
+                        modifier = Modifier.testTag("source_vod_config"),
                     )
                 }
             }
@@ -159,6 +195,8 @@ internal fun SourceManagerScreen(onBack: () -> Unit) {
                     val result = repo.importRules(input)
                     done()
                     result.onSuccess {
+                        // d16：内容其实是 TVBox / 苹果CMS 配置时转到影视导入（不再当 Kazumi 规则解析报「规则缺少 name」）。
+                        if (it.vodInput != null) { addVodInput(it.vodInput, "") {}; return@onSuccess }
                         importRule = false
                         notice(it.message)
                         if (it.repoUrl != null) repoSheet = it.repoUrl
@@ -169,19 +207,22 @@ internal fun SourceManagerScreen(onBack: () -> Unit) {
         VodSourceDialog(
             show = addVod,
             onDismiss = { addVod = false },
-            onAdd = { input, name, done ->
-                scope.launch {
-                    val result = vod.addSource(input, name)
-                    done()
-                    result.onSuccess { addVod = false; notice(it) }.onFailure { notice(it.message ?: "添加失败") }
-                }
-            },
+            onAdd = addVodInput,
         )
+        ImportPlanSheet(plan, onDismiss = { plan = null }) { p, selected, aggregate, aggName, done ->
+            scope.launch {
+                val message = vod.applyImport(p, selected, aggregate, aggName)
+                done(); plan = null; notice(message)
+            }
+        }
         val dialogSite = vodSites.firstOrNull { it.id == vodDialog }
         OverlayDialog(
             show = dialogSite != null,
             title = dialogSite?.name,
-            summary = dialogSite?.let { "接口：${it.api}" + (if (it.origin.isNotEmpty()) "\n来自配置：${it.origin}" else "") },
+            summary = dialogSite?.let { s ->
+                (if (s.isAggregate) "聚合：" + vod.membersOf(s).joinToString("、") { it.name } else "接口：${s.api}") +
+                    (if (s.origin.isNotEmpty()) "\n来自配置：${s.origin.take(120)}" else "")
+            },
             onDismissRequest = { vodDialog = null },
         ) {
             DialogButtonBar(
@@ -374,5 +415,85 @@ private fun VodSourceDialog(show: Boolean, onDismiss: () -> Unit, onAdd: (String
                 onAdd(input, name) { busy = false }
             },
         )
+    }
+}
+
+/**
+ * d16：多源配置的勾选面板。默认全选可用站点；不支持的灰显并写明原因（爬虫插件、非 http 地址等）；
+ * 「启用聚合」把勾选的站点合成一个资源（页面管理 / 源胶囊里只显示一个，可改名改图标），搜索与列表按作品去重。
+ */
+@Composable
+private fun ImportPlanSheet(
+    plan: ImportPlan?,
+    onDismiss: () -> Unit,
+    onApply: (ImportPlan, Set<String>, Boolean, String, () -> Unit) -> Unit,
+) {
+    var selected by remember(plan) { mutableStateOf(plan?.selected.orEmpty()) }
+    var aggregate by remember(plan) { mutableStateOf(plan?.aggregate ?: false) }
+    var aggName by remember(plan) { mutableStateOf(plan?.aggregateName.orEmpty()) }
+    var busy by remember(plan) { mutableStateOf(false) }
+    OverlayBottomSheet(show = plan != null, title = plan?.name ?: "选择站点", onDismissRequest = { if (!busy) onDismiss() }) {
+        if (plan == null) return@OverlayBottomSheet
+        val usable = plan.candidates.filter { it.supported }
+        Column(Modifier.fillMaxWidth().heightIn(max = 600.dp).verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("共 ${plan.candidates.size} 个站点，可用 ${usable.size} 个，已勾选 ${selected.size} 个",
+                style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+            plan.notes.forEach { Text(it, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary) }
+            Card {
+                CardListGroup {
+                    item {
+                        SwitchPreference(
+                            checked = aggregate,
+                            onCheckedChange = { aggregate = it },
+                            title = "启用聚合",
+                            summary = "把勾选的站点合成一个资源：搜索与列表同一作品只出一条，详情里可切换播放源",
+                            modifier = Modifier.testTag("plan_aggregate"),
+                        )
+                    }
+                    if (aggregate) item {
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            TextField(value = aggName, onValueChange = { aggName = it }, label = "聚合资源名称", singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("plan_agg_name"))
+                        }
+                    }
+                }
+            }
+            if (usable.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton("全选", onClick = { selected = usable.map { it.api }.toSet() }, minWidth = 0.dp, modifier = Modifier.testTag("plan_all"))
+                TextButton("全不选", onClick = { selected = emptySet() }, minWidth = 0.dp, modifier = Modifier.testTag("plan_none"))
+            }
+            val groups = plan.candidates.groupBy { it.repo }
+            groups.forEach { (repoName, list) ->
+                if (repoName.isNotEmpty()) Text(repoName, style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelPrimary)
+                Card {
+                    CardListGroup {
+                        list.forEach { c ->
+                            item {
+                                val checked = c.supported && c.api in selected
+                                BasicComponent(
+                                    title = c.name,
+                                    summary = c.unsupported ?: ((if (c.type == 0) "苹果CMS XML · " else "苹果CMS JSON · ") + c.api.substringAfter("://").substringBefore('/')),
+                                    enabled = c.supported,
+                                    endActions = {
+                                        Checkbox(state = if (checked) ToggleableState.On else ToggleableState.Off, onClick = null, enabled = c.supported)
+                                    },
+                                    onClick = if (c.supported) ({ selected = if (checked) selected - c.api else selected + c.api }) else null,
+                                    modifier = Modifier.testTag(if (c.supported) "plan_site" else "plan_site_unsupported"),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Button(
+                onClick = { busy = true; onApply(plan, selected, aggregate, aggName) { busy = false } },
+                enabled = !busy && (selected.isNotEmpty() || plan.existing),
+                colors = ButtonDefaults.buttonColorsPrimary(),
+                modifier = Modifier.fillMaxWidth().testTag("plan_apply"),
+            ) {
+                Text(if (plan.existing) "保存" else "启用 ${selected.size} 个站点", color = COUITheme.colorScheme.onPrimary, style = COUITheme.textStyles.buttonM)
+            }
+        }
     }
 }

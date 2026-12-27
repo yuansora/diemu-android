@@ -20,7 +20,13 @@ data class VodSite(
     val origin: String = "",
     val enabled: Boolean = true,
     val addedAt: Long = 0L,
-)
+    /** d16：接口返回格式（[VodFormat.JSON] / [VodFormat.XML]）。 */
+    val format: String = VodFormat.JSON,
+    /** d16：聚合资源包含的接口 id（非空 = 这是一个聚合资源，[api] 为空）。 */
+    val members: List<String> = emptyList(),
+) {
+    val isAggregate: Boolean get() = members.isNotEmpty()
+}
 
 data class VodCategory(val id: String, val name: String)
 

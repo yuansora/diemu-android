@@ -816,7 +816,7 @@ internal val LocalPluginSharedKey = androidx.compose.runtime.staticCompositionLo
 /** 轮播大图这类贴边、无圆角的源（同 CardsScreens 轮播的写法）。 */
 internal fun sharedContainerSourceModifier(key: String): Modifier = Modifier.sharedContainerSource(key, cornerRadius = 0.dp, squircle = false)
 
-internal val PluginSharedTabs = setOf(AppTab.ANIME_DETAIL, AppTab.VOD_DETAIL)
+internal val PluginSharedTabs = setOf(AppTab.ANIME_DETAIL, AppTab.VOD_DETAIL, AppTab.REC_DETAIL)
 
 internal fun HongguoViewModel.openPluginShared(tab: AppTab, cover: String?) {
     PlayerLaunchOrigin.disarm()

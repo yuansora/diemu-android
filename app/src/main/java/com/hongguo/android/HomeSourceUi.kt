@@ -57,6 +57,7 @@ import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Add
+import io.github.suqi8.coui.kmp.icon.extended.Favorites
 import io.github.suqi8.coui.kmp.icon.extended.Close
 import io.github.suqi8.coui.kmp.icon.extended.Edit
 import io.github.suqi8.coui.kmp.icon.extended.ExpandMore
@@ -87,11 +88,13 @@ internal fun HomeSourceKind.icon(): ImageVector = when (this) {
     // d15（截图 1000026010：影视源胶囊是「图片」占位图标）：影视默认用 COUI 播放图标。
     HomeSourceKind.VOD -> COUIIcons.Play
     HomeSourceKind.ANIME -> COUIIcons.Playlist
+    HomeSourceKind.RECOMMEND -> COUIIcons.Favorites
 }
 
 /** 主页源的当前状态（资源列表 + 解析后的当前源）。 */
-internal data class HomeSourceState(val current: HomeSource, val entries: List<HomeSourceEntry>) {
-    val currentEntry: HomeSourceEntry? get() = entries.firstOrNull { it.source == current }
+internal data class HomeSourceState(val current: HomeSource, val entries: List<HomeSourceEntry>,
+                                    val recommend: List<HomeSourceEntry> = emptyList()) {
+    val currentEntry: HomeSourceEntry? get() = entries.firstOrNull { it.source == current } ?: recommend.firstOrNull { it.source == current }
     val currentName: String get() = currentEntry?.name ?: current.kind.label
 }
 
@@ -111,10 +114,16 @@ internal fun rememberHomeSourceState(): HomeSourceState {
     val entries = remember(sites, rules, visits, looks) {
         homeSourceEntries(sites, rules, visits).map { e -> looks[e.source.encode()]?.name?.let { e.copy(name = it) } ?: e }
     }
-    val current = remember(stored, entries, pluginsLoaded, vodLoaded) {
-        resolveHomeSource(stored, entries, loaded = pluginsLoaded && vodLoaded)
+    val blocked by vod.recommend.blocked.collectAsStateWithLifecycle()
+    // d16：「推荐」组（Bangumi / 豆瓣 / TVmaze），与资源分开；被限流的本次启动内静默隐藏。
+    val recommend = remember(blocked, visits, looks) {
+        com.hongguo.android.plugin.recommendEntries(blocked, visits).map { e -> looks[e.source.encode()]?.name?.let { e.copy(name = it) } ?: e }
     }
-    return HomeSourceState(current, entries)
+    val current = remember(stored, entries, pluginsLoaded, vodLoaded, blocked) {
+        if (stored.kind == HomeSourceKind.RECOMMEND && stored.id in blocked) HomeSource.Drama
+        else resolveHomeSource(stored, entries, loaded = pluginsLoaded && vodLoaded)
+    }
+    return HomeSourceState(current, entries, recommend)
 }
 
 /** 切主页源：影视接口还要让影视仓库换站点（首页按它读）。 */
@@ -186,8 +195,7 @@ internal fun HomePageManagerSheet(show: Boolean, state: HomeSourceState, model: 
                 .padding(bottom = 16.dp).windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)).testTag("page_manager"),
             verticalArrangement = Arrangement.spacedBy(DiemuMaterial.HeaderGap),
         ) {
-            PageManagerHeader("资源", state.entries.size)
-            state.entries.forEach { entry ->
+            val sourceRow: @Composable (HomeSourceEntry) -> Unit = { entry ->
                 val selected = entry.source == state.current
                 DiemuCard(
                     onClick = {
@@ -211,7 +219,7 @@ internal fun HomePageManagerSheet(show: Boolean, state: HomeSourceState, model: 
                         IconButton(onClick = { editing = entry }, modifier = Modifier.testTag("page_manager_source_edit")) {
                             Icon(COUIIcons.Edit, "自定义名称和图标", tint = COUITheme.colorScheme.labelSecondary)
                         }
-                        if (selected) IconButton(
+                        if (selected && entry.source.kind != HomeSourceKind.RECOMMEND) IconButton(
                             onClick = {
                                 onDismiss()
                                 model.selectTab(if (entry.source.kind == HomeSourceKind.DRAMA) AppTab.THEME_STYLE else AppTab.SOURCE_MANAGER)
@@ -220,6 +228,14 @@ internal fun HomePageManagerSheet(show: Boolean, state: HomeSourceState, model: 
                         ) { Icon(COUIIcons.Settings, "设置", tint = COUITheme.colorScheme.labelSecondary) }
                     }
                 }
+            }
+            PageManagerHeader("资源", state.entries.size)
+            state.entries.forEach { entry -> sourceRow(entry) }
+            // d16：独立的「推荐」组（只推荐、不播放），与用户自己的资源分开。
+            if (state.recommend.isNotEmpty()) {
+                Spacer(Modifier.size(DiemuMaterial.HeaderGap))
+                PageManagerHeader("推荐", state.recommend.size)
+                state.recommend.forEach { entry -> sourceRow(entry) }
             }
             Spacer(Modifier.size(DiemuMaterial.HeaderGap))
             PageManagerHeader("自定义组件", null)
@@ -232,7 +248,7 @@ internal fun HomePageManagerSheet(show: Boolean, state: HomeSourceState, model: 
         }
     }
     HomeModulesSheet(showModules) { showModules = false }
-    SourceLookSheet(editing?.let { e -> state.entries.firstOrNull { it.source == e.source } ?: e }, model) { editing = null }
+    SourceLookSheet(editing?.let { e -> (state.entries + state.recommend).firstOrNull { it.source == e.source } ?: e }, model) { editing = null }
 }
 
 @Composable

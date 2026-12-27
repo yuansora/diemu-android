@@ -2,6 +2,7 @@ package com.hongguo.android.plugin
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -92,8 +93,9 @@ internal fun AnimeResultPosters(items: List<AnimeSearchItem>, onOpen: (AnimeSear
 }
 
 /**
- * 动漫首页（照 CapyPlayer 首页）：轮播 = 今天的每日放送（Bangumi 封面），继续观看，然后一周七天的放送海报行（今天在前）。
- * 点海报 → 在已启用的规则里搜这个片名。
+ * 动漫规则源首页。d16（用户「选中的源只显示它自己真有的内容」）：Kazumi 规则只有搜索能力，没有首页 / 分类数据，
+ * 所以这里不再用 Bangumi 每日放送冒充源内容（每日放送挪到「推荐 · Bangumi」）。只显示：这条规则的继续观看、
+ * 搜索入口、以及一段空状态说明。Bangumi 只给继续观看里已有的作品补封面。
  */
 @Composable
 internal fun AnimeCinemaHome(model: HongguoViewModel, kind: PluginPageKind) {
@@ -102,57 +104,53 @@ internal fun AnimeCinemaHome(model: HongguoViewModel, kind: PluginPageKind) {
     val bangumi = rememberBangumi()
     val rules by repo.rules.collectAsStateWithLifecycle()
     val loaded by repo.loaded.collectAsStateWithLifecycle()
-    val history by repo.animeHistory.collectAsStateWithLifecycle()
-    val calendar by bangumi.calendar.collectAsStateWithLifecycle()
-    val calendarError by bangumi.calendarError.collectAsStateWithLifecycle()
+    val allHistory by repo.animeHistory.collectAsStateWithLifecycle()
     val meta by bangumi.meta.collectAsStateWithLifecycle()
-    LaunchedEffect(Unit) { bangumi.loadCalendar() }
+    val homeState = com.hongguo.android.rememberHomeSourceState()
+    val ruleName = homeState.current.takeIf { it.kind == HomeSourceKind.ANIME }?.id?.ifBlank { null }
+        ?: rules.firstOrNull { it.enabled }?.rule?.name.orEmpty()
+    val shownName = homeState.currentName.takeIf { homeState.current.kind == HomeSourceKind.ANIME } ?: ruleName
+    val history = remember(allHistory, ruleName) { allHistory.filter { it.ruleName == ruleName } }
     LaunchedEffect(history) { history.take(12).forEach { bangumi.ensure(it.title) } }
-    val days = remember(calendar) { bangumiDaysFromToday(calendar.orEmpty(), bangumiToday()) }
-    // d11 轮播随机：今日放送里有封面的按本次启动的种子打乱取 6 部（同一次启动顺序固定）。
-    val todayAll = days.firstOrNull()?.items.orEmpty().filter { it.cover.isNotBlank() }
-    val todayItems = remember(todayAll) { com.hongguo.android.sessionShuffled(todayAll, "anime_today").take(6) }
-    val slides = remember(todayItems) {
-        todayItems.map { s -> CinemaSlide("bgm_${s.id}", s.title,
-            listOfNotNull("今日放送", s.airDate.take(4).ifBlank { null }, s.score.takeIf { it > 0 }?.let { "★ %.1f".format(it) }).joinToString(" · "), s.cover) }
-    }
     val list = rememberLazyListState()
-    val pager = rememberPagerState { slides.size }
-    val tone = cinemaPageTone(slides.getOrNull(pager.currentPage)?.image)
-    com.hongguo.android.CarouselTintSeed(slides, pager, enabled = kind == PluginPageKind.Home)
-    val height = rememberCinemaCarouselHeight()
+    val tone = cinemaPageTone(null)
     val openSources = { model.selectTab(AppTab.SOURCE_MANAGER) }
-    // d9：点番剧直接进详情（Bangumi 信息先出），播放源在详情下方后台逐条搜索，不再先跳搜索页。
-    val openSubject: (BangumiSubject) -> Unit = { s ->
-        bangumi.seed(s.title, s)
-        repo.openAnimeSubject(s.title, subject = s)
-        model.openPluginShared(AppTab.ANIME_DETAIL, s.cover)
-    }
-    val enabled = rules.count { it.enabled }
     androidx.compose.runtime.CompositionLocalProvider(LocalPluginSharedKey provides pluginSharedKey(AppTab.ANIME_DETAIL)) { CinemaHomePage(
         list = list,
         tone = tone,
         title = "动漫",
-        pill = if (rules.isEmpty()) null else "$enabled 条规则",
-        fadeDistance = height,
+        pill = null,
+        fadeDistance = 0.dp,
         onPill = openSources,
-        overImage = slides.isNotEmpty(),
+        overImage = false,
         modifier = Modifier.testTag("anime_screen"),
         actions = { tint ->
-            // d12（用户截图 1000025948 圈右上两颗钮）：搜索与右下角全局搜索钮重复、源管理已在「页面管理 → 添加资源」。
-            // 顶栏与短剧首页同一组：源胶囊 + 「观看历史」一颗 COUI 顶栏钮。
             IconButton(onClick = { model.openPlayHistory() }, modifier = Modifier.testTag("anime_history")) {
                 Icon(COUIIcons.Recent, "观看历史", tint = tint)
             }
         },
     ) {
-        if (slides.isNotEmpty()) item(key = "carousel") {
-            CinemaCarousel(slides, pager, list, height, tone, onClick = { i -> todayItems.getOrNull(i)?.let(openSubject) },
-                slideModifier = { com.hongguo.android.sharedContainerSourceModifier(pluginSharedKey(AppTab.ANIME_DETAIL)) })
-        } else item(key = "spacer") { Spacer(Modifier.statusBarsPadding().height(56.dp)) }
-        if (loaded && rules.isEmpty()) item(key = "empty") {
-            PluginEmptyState("还没有动漫规则", "在「源管理」里导入 Kazumi 兼容规则（粘贴 JSON、规则地址或规则仓库地址）后，点下面的番剧就能在规则里搜索和观看。",
-                onOpenSources = openSources)
+        item(key = "spacer") { Spacer(Modifier.statusBarsPadding().height(56.dp)) }
+        if (loaded && rules.isEmpty()) {
+            item(key = "empty") {
+                PluginEmptyState("还没有动漫规则", "在「源管理」里导入 Kazumi 兼容规则（粘贴 JSON、规则地址或规则仓库地址）后，就能在规则里搜索和观看。",
+                    onOpenSources = openSources)
+            }
+            return@CinemaHomePage
+        }
+        // 搜索入口（规则唯一的能力）：同搜索页的 COUI 搜索框外观，点开进全局搜索（范围 = 这条规则）。
+        item(key = "search_entry") {
+            com.hongguo.android.ui.DiemuCard(
+                onClick = { model.selectTab(AppTab.SEARCH) },
+                padding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                modifier = Modifier.padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin).fillMaxWidth().testTag("anime_rule_search"),
+            ) {
+                androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(COUIIcons.Search, null, tint = COUITheme.colorScheme.labelSecondary, modifier = Modifier.size(20.dp))
+                    Text("在「$shownName」中搜索", Modifier.padding(start = 10.dp), style = COUITheme.textStyles.bodyL,
+                        color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
+                }
+            }
         }
         if (history.isNotEmpty()) item(key = "continue") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -160,7 +158,7 @@ internal fun AnimeCinemaHome(model: HongguoViewModel, kind: PluginPageKind) {
                 CinemaRow(history.take(12), key = { it.id }) { _, entry ->
                     CinemaContinueCard(
                         title = entry.title,
-                        subtitle = "${entry.episodeName} · ${entry.ruleName}",
+                        subtitle = entry.episodeName,
                         cover = meta[entry.title.trim()]?.cover.orEmpty(),
                         progress = if (entry.durationMs > 0) entry.positionMs.toFloat() / entry.durationMs else null,
                         badge = if (entry.durationMs > 0) cinemaClock((entry.durationMs - entry.positionMs).coerceAtLeast(0)) else null,
@@ -174,33 +172,16 @@ internal fun AnimeCinemaHome(model: HongguoViewModel, kind: PluginPageKind) {
                 }
             }
         }
-        if (calendar == null && calendarError == null) item(key = "calendar_loading") {
-            // d9：每日放送加载中用海报骨架（同首页 PosterSkeletonGrid 的呼吸），不再只是一行空的「正在读取…」。
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                CinemaSectionHeader("今日放送")
-                com.hongguo.android.ui.PosterSkeletonGrid("正在读取每日放送…", Modifier.padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin), columns = 3, rows = 1)
+        item(key = "rule_note") {
+            Box(Modifier.fillMaxWidth().padding(top = if (history.isEmpty()) 40.dp else 8.dp), contentAlignment = Alignment.Center) {
+                PluginEmptyState(
+                    if (history.isEmpty()) "「$shownName」只支持搜索" else "想看别的？搜一下",
+                    "Kazumi 规则只提供搜索，没有首页和分类内容。搜索片名即可在这条规则里找到播放源；想找新番可以切到页面管理里的「推荐 · Bangumi」。",
+                    onOpenSources = { model.selectTab(AppTab.SEARCH) })
             }
         }
-        calendarError?.let { error -> item(key = "calendar_error") {
-            Column(Modifier.padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(error, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
-                SmallAction("重试") { bangumi.loadCalendar(force = true) }
-            }
-        } }
-        days.forEachIndexed { index, day ->
-            if (day.items.isEmpty()) return@forEachIndexed
-            item(key = "day_${day.weekday}") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CinemaSectionHeader(if (index == 0) "今日放送 · ${day.label}" else day.label, count = day.items.size)
-                    CinemaRow(day.items, key = { "bgm_${day.weekday}_${it.id}" }) { _, s ->
-                        CinemaPosterCard(s.title, s.score.takeIf { it > 0 }?.let { "★ %.1f".format(it) }, s.cover,
-                            onClick = { openSubject(s) }, modifier = Modifier.testTag("anime_calendar_item"))
-                    }
-                }
-            }
-        }
-        item(key = "credit") {
-            Text("番剧信息来自 Bangumi 番组计划", Modifier.padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin), style = COUITheme.textStyles.bodyXS,
+        if (history.isNotEmpty()) item(key = "credit") {
+            Text("封面与评分来自 Bangumi 番组计划", Modifier.padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin), style = COUITheme.textStyles.bodyXS,
                 color = COUITheme.colorScheme.labelTertiary)
         }
     } }

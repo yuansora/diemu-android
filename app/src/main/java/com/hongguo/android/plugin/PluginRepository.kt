@@ -192,21 +192,40 @@ class PluginRepository private constructor(private val app: Context) {
 
     // ---------------- 动漫规则 ----------------
 
-    data class ImportResult(val message: String, val repoUrl: String? = null)
+    /** d16：[vodInput] 非空 = 判别出是影视配置 / 苹果CMS 接口，界面转去影视导入（勾选面板）。 */
+    data class ImportResult(val message: String, val repoUrl: String? = null, val vodInput: String? = null)
 
     /** 导入：规则 JSON 文本、单条规则地址，或规则仓库 index.json 地址。 */
     suspend fun importRules(input: String): Result<ImportResult> = withContext(Dispatchers.IO) {
         runCatching {
             val trimmed = input.trim()
             require(trimmed.isNotEmpty()) { "请输入规则 JSON 或地址" }
-            if (trimmed.startsWith("{")) {
-                val rule = KazumiRuleEngine.parseRule(trimmed)
-                installRule(rule, repoUrl = "", sourceUrl = "")
-                return@runCatching ImportResult("已导入规则「${rule.name}」")
+            val isUrl = trimmed.lines().size == 1 && (trimmed.startsWith("http://") || trimmed.startsWith("https://"))
+            // d16（用户 17:01：把 TVBox 配置粘进来报「规则缺少 name」）：先按结构判别格式，再交给对应解析器。
+            if (!isUrl) {
+                val format = SourceImport.detect(trimmed)
+                return@runCatching when {
+                    format.isVod -> ImportResult("识别为${format.label}，转到影视接口导入", vodInput = trimmed)
+                    format == SourceFormat.KAZUMI_RULE -> {
+                        val rule = KazumiRuleEngine.parseRule(SourceImport.stripJsonComments(SourceImport.unwrap(trimmed)))
+                        installRule(rule, repoUrl = "", sourceUrl = "")
+                        ImportResult("已导入规则「${rule.name}」")
+                    }
+                    format == SourceFormat.KAZUMI_INDEX -> throw IllegalArgumentException("这是规则仓库的索引，请填写它的地址（index.json）")
+                    format == SourceFormat.ENCRYPTED -> throw IllegalArgumentException("这是加密的配置（需要密钥），暂不支持")
+                    else -> throw IllegalArgumentException("无法识别的配置格式：请粘贴 Kazumi 规则 JSON、TVBox 配置，或填写地址")
+                }
             }
-            require(trimmed.startsWith("http://") || trimmed.startsWith("https://")) { "无法识别：请粘贴规则 JSON，或填写规则 / 仓库地址" }
             val text = fetchText(trimmed, emptyMap()).trim().removePrefix("\uFEFF")
-            if (text.startsWith("[")) {
+            val format = SourceImport.detect(text)
+            if (format.isVod) return@runCatching ImportResult("识别为${format.label}，转到影视接口导入", vodInput = trimmed)
+            when (format) {
+                SourceFormat.KAZUMI_RULE, SourceFormat.KAZUMI_INDEX -> Unit
+                SourceFormat.ENCRYPTED -> throw IllegalArgumentException("这是加密的配置（需要密钥），暂不支持")
+                SourceFormat.WEB_PAGE -> throw IllegalArgumentException("地址返回的是网页，不是规则或配置")
+                else -> throw IllegalArgumentException("无法识别的配置格式")
+            }
+            if (format == SourceFormat.KAZUMI_INDEX) {
                 val entries = KazumiRuleEngine.parseIndex(text)
                 require(entries.isNotEmpty()) { "规则仓库里没有规则" }
                 val repo = RuleRepo(trimmed, entries, System.currentTimeMillis())

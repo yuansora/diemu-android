@@ -286,7 +286,12 @@ internal fun AnimeDiscoverScreen(model: HongguoViewModel) {
     val context = LocalContext.current
     val repo = remember(context) { PluginRepository.get(context) }
     val bangumi = rememberBangumi()
-    val history by repo.animeHistory.collectAsStateWithLifecycle()
+    val allHistory by repo.animeHistory.collectAsStateWithLifecycle()
+    // d16 严格源范围：只列当前这条规则的继续观看。
+    val homeSource = com.hongguo.android.rememberHomeSourceState().current
+    val history = remember(allHistory, homeSource) {
+        if (homeSource.kind == HomeSourceKind.ANIME) allHistory.filter { it.ruleName == homeSource.id } else allHistory
+    }
     val meta by bangumi.meta.collectAsStateWithLifecycle()
     LaunchedEffect(history) { history.take(40).forEach { bangumi.ensure(it.title) } }
     val undo = com.hongguo.android.LocalAppUndoNotice.current
@@ -455,6 +460,7 @@ internal fun PluginSearchSection(query: String, model: HongguoViewModel, only: H
  */
 @Composable
 private fun ScopedPluginSearch(query: String, model: HongguoViewModel, source: HomeSource, sourceName: String) {
+    if (source.kind == HomeSourceKind.RECOMMEND) { ScopedRecommendSearch(query, model, source.id, sourceName); return }
     val context = LocalContext.current
     val repo = remember(context) { PluginRepository.get(context) }
     val vod = remember(context) { VodRepository.get(context) }
@@ -467,7 +473,7 @@ private fun ScopedPluginSearch(query: String, model: HongguoViewModel, source: H
         when (source.kind) {
             HomeSourceKind.ANIME -> repo.searchAnime(keyword, onlyRule = source.id)
             HomeSourceKind.VOD -> vod.searchVod(keyword, onlySite = source.id)
-            HomeSourceKind.DRAMA -> Unit
+            HomeSourceKind.DRAMA, HomeSourceKind.RECOMMEND -> Unit
         }
     }
     var captchaRule by remember { mutableStateOf<String?>(null) }
@@ -497,35 +503,56 @@ private fun ScopedPluginSearch(query: String, model: HongguoViewModel, source: H
             if (row.error == null && !row.captcha) Text("${row.count} 部", color = COUITheme.colorScheme.labelSecondary,
                 style = COUITheme.textStyles.bodyS)
         }
-        Card(Modifier.fillMaxWidth()) {
-            CardListGroup {
-                when {
-                    row.captcha -> item { BasicComponent(title = "需要验证", endActions = { SmallAction("去验证") { captchaRule = source.id } }) }
-                    row.error != null -> item {
-                        BasicComponent(title = "搜索失败", summary = row.error, endActions = {
-                            SmallAction("重试") {
-                                if (source.kind == HomeSourceKind.ANIME) repo.retryRuleSearch(source.id) else vod.searchVod(keyword, onlySite = source.id)
-                            }
-                        })
-                    }
-                    row.count == 0 -> item { BasicComponent(title = "没有找到相关内容", summary = "试试缩短关键词，或换个名称再搜索。") }
-                    anime != null -> anime.items.forEach { result ->
-                        item {
-                            BasicComponent(title = result.name, onClick = {
-                                SearchRecents.record(SearchRecent(sourceKey, result.name, "", result.src, result.ruleName))
-                                repo.openAnimeSubject(result.name, null, result); model.openPluginShared(AppTab.ANIME_DETAIL, null)
+        val bangumi = rememberBangumi()
+        val meta by bangumi.meta.collectAsStateWithLifecycle()
+        LaunchedEffect(anime?.items) { anime?.items?.take(30)?.forEach { bangumi.ensure(it.name) } }
+        when {
+            row.captcha || row.error != null || row.count == 0 -> Card(Modifier.fillMaxWidth()) {
+                CardListGroup {
+                    when {
+                        row.captcha -> item { BasicComponent(title = "需要验证", endActions = { SmallAction("去验证") { captchaRule = source.id } }) }
+                        row.error != null -> item {
+                            BasicComponent(title = "搜索失败", summary = row.error, endActions = {
+                                SmallAction("重试") {
+                                    if (source.kind == HomeSourceKind.ANIME) repo.retryRuleSearch(source.id) else vod.searchVod(keyword, onlySite = source.id)
+                                }
                             })
                         }
-                    }
-                    vodRow != null -> vodRow.items.forEach { result ->
-                        item {
-                            BasicComponent(title = result.name, summary = result.remarks.ifBlank { null }, onClick = {
-                                SearchRecents.record(SearchRecent(sourceKey, result.name, result.pic, result.id, result.siteId))
-                                vod.openVod(result); model.openPluginShared(AppTab.VOD_DETAIL, result.pic.ifBlank { null })
-                            })
-                        }
+                        else -> item { BasicComponent(title = "没有找到相关内容", summary = "试试缩短关键词，或换个名称再搜索。") }
                     }
                 }
+            }
+            // d16：结果一律海报卡（规则结果没有图 → Bangumi 按片名补封面，查的时候封面位是骨架）。
+            anime != null -> anime.items.forEachIndexed { index, result ->
+                val key = result.name.trim()
+                val subject = meta[key]
+                com.hongguo.android.PluginResultCard(
+                    title = result.name,
+                    // 源自己的图优先；没有 → Bangumi 按片名补；还在查 → 骨架；都没有 → COUI 图片占位。
+                    cover = result.cover.ifBlank { subject?.cover.orEmpty() },
+                    coverLoading = result.cover.isBlank() && !meta.containsKey(key),
+                    lines = listOfNotNull(subject?.airDate?.take(4), subject?.score?.takeIf { it > 0 }?.let { "★ %.1f".format(it) }, sourceName),
+                    summary = subject?.summary,
+                    tag = "plugin_result_$index",
+                    onClick = {
+                        SearchRecents.record(SearchRecent(sourceKey, result.name, result.cover.ifBlank { subject?.cover.orEmpty() }, result.src, result.ruleName))
+                        repo.openAnimeSubject(result.name, subject, result); model.openPluginShared(AppTab.ANIME_DETAIL, result.cover.ifBlank { subject?.cover.orEmpty() }.ifBlank { null })
+                    },
+                )
+            }
+            vodRow != null -> vodRow.items.forEachIndexed { index, result ->
+                com.hongguo.android.PluginResultCard(
+                    title = result.name,
+                    cover = result.pic,
+                    coverLoading = false,
+                    lines = listOf(result.year, result.typeName, result.remarks),
+                    summary = result.content.ifBlank { null },
+                    tag = "plugin_result_$index",
+                    onClick = {
+                        SearchRecents.record(SearchRecent(sourceKey, result.name, result.pic, result.id, result.siteId))
+                        vod.openVod(result); model.openPluginShared(AppTab.VOD_DETAIL, result.pic.ifBlank { null })
+                    },
+                )
             }
         }
     }

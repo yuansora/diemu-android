@@ -75,7 +75,8 @@ class Sync17PosterAndSpeedTest {
         val vivid = argb(255, 20, 60)
         for (dark in listOf(true, false)) {
             val hsl = PosterColorMath.rgbToHsl(PosterColorMath.clampPageTone(vivid, dark))
-            if (dark) assertTrue(hsl[2] in .175f..0.305f) else assertTrue(hsl[2] in .875f..0.935f)
+            // d14：深色影院底色降到 HSL 0.10–0.17。
+            if (dark) assertTrue(hsl[2] in .095f..0.175f) else assertTrue(hsl[2] in .875f..0.935f)
             assertTrue(hsl[1] <= (if (dark) .25f else .35f) + .02f)
             // Hue is the poster's.
             val hue = hsl[0]

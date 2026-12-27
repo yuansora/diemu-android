@@ -121,6 +121,8 @@ class PluginRepository private constructor(private val app: Context) {
 
     /** 「发现」里点了某条规则：下一次打开动漫搜索时只在这条规则里搜。 */
     @Volatile var pendingAnimeScope: String? = null
+    /** d8：首页「每日放送」点按后要直接搜的片名（搜索页取走即清空）。 */
+    @Volatile var pendingAnimeQuery: String? = null
 
     /** 「发现」里点了某个电视分组：首页频道列表切到该分组。 */
     val tvGroupRequest = MutableStateFlow<String?>(null)

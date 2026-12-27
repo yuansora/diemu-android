@@ -1,0 +1,653 @@
+package com.hongguo.android.plugin
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hongguo.android.AppTab
+import com.hongguo.android.CinemaActionRow
+import com.hongguo.android.CinemaCarousel
+import com.hongguo.android.CinemaCategoryCard
+import com.hongguo.android.CinemaContinueCard
+import com.hongguo.android.CinemaEpisodeStrip
+import com.hongguo.android.CinemaHeroBackdrop
+import com.hongguo.android.CinemaHeroGeometry
+import com.hongguo.android.CinemaHomePage
+import com.hongguo.android.CinemaPlayPill
+import com.hongguo.android.CinemaPosterCard
+import com.hongguo.android.CinemaRoundAction
+import com.hongguo.android.CinemaRow
+import com.hongguo.android.CinemaSectionHeader
+import com.hongguo.android.CinemaSlide
+import com.hongguo.android.CinemaSummary
+import com.hongguo.android.CinemaTitleBlock
+import com.hongguo.android.HongguoViewModel
+import com.hongguo.android.PlayerSeekBar
+import com.hongguo.android.PosterTintedTheme
+import com.hongguo.android.cinemaClock
+import com.hongguo.android.cinemaPageTone
+import com.hongguo.android.cinemaTitleVisible
+import com.hongguo.android.plusNavClearance
+import com.hongguo.android.rememberCinemaCarouselHeight
+import com.hongguo.android.rememberCrossfadeRequest
+import com.hongguo.android.ui.AppMotion
+import com.hongguo.android.ui.coui.CouiLazyColumn
+import com.hongguo.android.ui.coui.CouiPageScaffold
+import com.hongguo.android.ui.coui.CouiTopBarStyle
+import com.hongguo.android.ui.coui.isWideWindow
+import com.hongguo.android.ui.coui.mergedWith
+import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.ChipTabRow
+import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
+import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.IconButton
+import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.basic.TopAppBarSearchBar
+import io.github.suqi8.coui.kmp.basic.rememberTopAppBarSearchState
+import io.github.suqi8.coui.kmp.basic.topAppBarSearchContent
+import io.github.suqi8.coui.kmp.basic.topAppBarSearchResults
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Back
+import io.github.suqi8.coui.kmp.icon.extended.Forward
+import io.github.suqi8.coui.kmp.icon.extended.Layers
+import io.github.suqi8.coui.kmp.icon.extended.Refresh
+import io.github.suqi8.coui.kmp.icon.extended.Reset
+import io.github.suqi8.coui.kmp.icon.extended.Search
+import io.github.suqi8.coui.kmp.theme.COUITheme
+import kotlinx.coroutines.delay
+
+/*
+ * d8：「影视」内容模式（用户自己添加的苹果CMS JSON 接口 / TVBox 配置里的苹果CMS 站点）。
+ * 页面照 CapyPlayer 录屏：首页 = 轮播 + 继续观看 + 分类入口 + 分类海报行；详情 = 大图渐隐 + 白色续播 + 圆形操作 + 横版选集。
+ * App 不内置、不推荐任何站点地址。
+ */
+
+private fun VodItem.metaLine(): String = listOf(year, area, typeName).filter { it.isNotBlank() }.joinToString(" · ")
+
+@Composable
+internal fun VodBrowseScreen(model: HongguoViewModel, kind: PluginPageKind) {
+    if (kind == PluginPageKind.Search) VodSearchPage(model) else VodHomePage(model, kind)
+}
+
+@Composable
+private fun VodHomePage(model: HongguoViewModel, kind: PluginPageKind) {
+    val context = LocalContext.current
+    val repo = remember(context) { VodRepository.get(context) }
+    val sites by repo.sites.collectAsStateWithLifecycle()
+    val home by repo.home.collectAsStateWithLifecycle()
+    val history by repo.history.collectAsStateWithLifecycle()
+    val loaded by repo.loaded.collectAsStateWithLifecycle()
+    val site = remember(sites, home.siteId) { repo.currentSite() }
+    LaunchedEffect(site?.id) { repo.loadHome() }
+    val latest = home.rows[""]?.items.orEmpty()
+    val slides = remember(latest) {
+        latest.filter { it.pic.isNotBlank() }.take(6).map { CinemaSlide(it.key, it.name, listOf(it.metaLine(), it.remarks).filter(String::isNotBlank).joinToString(" · "), it.pic) }
+    }
+    val slideItems = remember(latest) { latest.filter { it.pic.isNotBlank() }.take(6) }
+    val list = rememberLazyListState()
+    val pager = rememberPagerState { slides.size }
+    val tone = cinemaPageTone(slides.getOrNull(pager.currentPage)?.image)
+    val height = rememberCinemaCarouselHeight()
+    val openSources = { model.selectTab(AppTab.SOURCE_MANAGER) }
+    val open: (VodItem) -> Unit = { repo.openVod(it); model.selectTab(AppTab.VOD_DETAIL) }
+    val openCategory: (VodCategory) -> Unit = { repo.openCategory(it); model.selectTab(AppTab.VOD_CATEGORY) }
+    CinemaHomePage(
+        list = list,
+        tone = tone,
+        title = "影视",
+        pill = site?.name,
+        fadeDistance = height,
+        onPill = openSources,
+        modifier = Modifier.testTag("vod_home"),
+        actions = { tint ->
+            if (kind == PluginPageKind.Hub) IconButton(onClick = { model.closePluginPage(AppTab.VOD_HUB) }) { Icon(COUIIcons.Back, "返回", tint = tint) }
+            IconButton(onClick = { model.selectTab(AppTab.SEARCH) }) { Icon(COUIIcons.Search, "搜索", tint = tint) }
+            IconButton(onClick = openSources, modifier = Modifier.testTag("vod_sources")) { Icon(COUIIcons.Layers, "源管理", tint = tint) }
+        },
+    ) {
+        if (loaded && sites.isEmpty()) {
+            item(key = "spacer") { Spacer(Modifier.statusBarsPadding().height(52.dp)) }
+            item(key = "empty") {
+                PluginEmptyState("还没有影视接口", "在「源管理 → 影视接口」里填写你自己的苹果CMS 接口地址或 TVBox 配置地址，App 不内置任何站点。", onOpenSources = openSources)
+            }
+            return@CinemaHomePage
+        }
+        if (site == null) {
+            item(key = "spacer") { Spacer(Modifier.statusBarsPadding().height(52.dp)) }
+            item(key = "disabled") { PluginEmptyState("影视接口都已关闭", "在「源管理」里打开至少一个接口。", onOpenSources = openSources) }
+            return@CinemaHomePage
+        }
+        item(key = "carousel") {
+            CinemaCarousel(slides, pager, list, height, tone, onClick = { i -> slideItems.getOrNull(i)?.let(open) })
+        }
+        if (history.isNotEmpty()) item(key = "continue") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CinemaSectionHeader("继续观看", count = history.size)
+                CinemaRow(history.take(12), key = { it.id }) { _, entry ->
+                    CinemaContinueCard(
+                        title = entry.title,
+                        subtitle = entry.episodeName,
+                        cover = entry.pic,
+                        progress = if (entry.durationMs > 0) entry.positionMs.toFloat() / entry.durationMs else null,
+                        badge = if (entry.durationMs > 0) cinemaClock((entry.durationMs - entry.positionMs).coerceAtLeast(0)) else null,
+                        onClick = { repo.openVod(VodItem(entry.siteId, entry.vodId, entry.title, entry.pic), entry.road); model.selectTab(AppTab.VOD_DETAIL) },
+                        modifier = Modifier.testTag("vod_continue"),
+                    )
+                }
+            }
+        }
+        if (home.categories.isNotEmpty()) item(key = "categories") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CinemaSectionHeader("分类", count = home.categories.size, onMore = { model.selectTab(AppTab.CATEGORY) })
+                CinemaRow(home.categories, key = { "c_${it.id}" }) { _, category ->
+                    CinemaCategoryCard(category.name, home.rows[category.id]?.items?.firstOrNull { it.pic.isNotBlank() }?.pic,
+                        onClick = { openCategory(category) }, width = 180.dp, modifier = Modifier.testTag("vod_category_${category.id}"))
+                }
+            }
+        }
+        when {
+            home.loading -> item(key = "loading") { LoadingRow("正在读取「${site.name}」…") }
+            home.error != null -> item(key = "error") {
+                BasicCard { BasicComponent(title = "读取失败", summary = home.error, endActions = { SmallAction("重试") { repo.loadHome(force = true) } }) }
+            }
+        }
+        val shown = listOf(VodCategory("", "最近更新")) + home.categories
+        shown.forEach { category ->
+            val row = home.rows[category.id] ?: return@forEach
+            item(key = "row_${category.id}") {
+                VodPosterRow(category.name, row, onMore = if (category.id.isEmpty()) null else ({ openCategory(category) }), onOpen = open,
+                    onRetry = { repo.loadHome(force = true) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoadingRow(text: String) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        CircularProgressIndicator(size = 18.dp, strokeWidth = 2.dp)
+        Text(text, style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+    }
+}
+
+@Composable
+private fun BasicCard(content: @Composable () -> Unit) {
+    Card(Modifier.padding(horizontal = 16.dp)) { CardListGroup { item { content() } } }
+}
+
+/** 「标题 数量 ›」+ 横向 2:3 海报行（影视用源自带的海报）。 */
+@Composable
+internal fun VodPosterRow(title: String, row: VodRowState, onMore: (() -> Unit)?, onOpen: (VodItem) -> Unit, onRetry: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("vod_row")) {
+        CinemaSectionHeader(title, count = row.items.size.takeIf { !row.loading && row.error == null }, onMore = onMore)
+        when {
+            row.loading -> LoadingRow("正在读取…")
+            row.error != null -> BasicCard { BasicComponent(title = "读取失败", summary = row.error, endActions = { SmallAction("重试", onRetry) }) }
+            row.items.isEmpty() -> Text("没有内容", Modifier.padding(horizontal = 20.dp), style = COUITheme.textStyles.bodyS,
+                color = COUITheme.colorScheme.labelSecondary)
+            else -> CinemaRow(row.items, key = { it.key }) { _, item ->
+                CinemaPosterCard(item.name, item.remarks.ifBlank { item.year }, item.pic, onClick = { onOpen(item) },
+                    modifier = Modifier.testTag("vod_item"))
+            }
+        }
+    }
+}
+
+/** 发现页（影视）：全部分类的横版大卡，两列。 */
+@Composable
+internal fun VodDiscoverScreen(model: HongguoViewModel) {
+    val context = LocalContext.current
+    val repo = remember(context) { VodRepository.get(context) }
+    val home by repo.home.collectAsStateWithLifecycle()
+    val sites by repo.sites.collectAsStateWithLifecycle()
+    LaunchedEffect(sites) { repo.loadHome() }
+    CouiPageScaffold(title = "分类", modifier = Modifier.fillMaxSize().testTag("vod_discover"), topBarStyle = CouiTopBarStyle.Section,
+        wide = isWideWindow()) { scope ->
+        CouiLazyColumn(Modifier.fillMaxSize(), contentPadding = scope.contentPadding.mergedWith(PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)).plusNavClearance(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (sites.isEmpty()) item { PluginEmptyState("还没有影视接口", "先在「源管理」里添加。", onOpenSources = { model.selectTab(AppTab.SOURCE_MANAGER) }) }
+            else if (home.loading) item { LoadingRow("正在读取分类…") }
+            val pairs = home.categories.chunked(2)
+            items(pairs.size, key = { "pair_${pairs[it].first().id}" }) { i ->
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    pairs[i].forEach { category ->
+                        CinemaCategoryCard(category.name, home.rows[category.id]?.items?.firstOrNull { it.pic.isNotBlank() }?.pic,
+                            onClick = { repo.openCategory(category); model.selectTab(AppTab.VOD_CATEGORY) },
+                            width = androidx.compose.ui.unit.Dp.Unspecified, modifier = Modifier.weight(1f))
+                    }
+                    if (pairs[i].size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+/** 分类页：三列 2:3 海报，滑到底继续翻页。 */
+@Composable
+internal fun VodCategoryScreen(model: HongguoViewModel) {
+    val context = LocalContext.current
+    val repo = remember(context) { VodRepository.get(context) }
+    val ui by repo.category.collectAsStateWithLifecycle()
+    val list = rememberLazyListState()
+    val rows = ui.items.chunked(3)
+    LaunchedEffect(list) {
+        snapshotFlow { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= list.layoutInfo.totalItemsCount - 3 }
+            .collect { near -> if (near && !repo.category.value.loading && repo.category.value.items.isNotEmpty()) repo.loadMore() }
+    }
+    CouiPageScaffold(title = ui.category?.name ?: "分类", modifier = Modifier.fillMaxSize().testTag("vod_category"),
+        onBack = { model.closePluginPage(AppTab.VOD_CATEGORY) }, wide = isWideWindow()) { scope ->
+        CouiLazyColumn(Modifier.fillMaxSize(), state = list,
+            contentPadding = scope.contentPadding.mergedWith(PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)).plusNavClearance(),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            items(rows.size, key = { "r_${rows[it].first().key}" }) { i ->
+                Row(Modifier.animateItem(fadeInSpec = AppMotion.fadeSpec(), placementSpec = AppMotion.offsetSpring(), fadeOutSpec = AppMotion.fadeSpec()),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    rows[i].forEach { item ->
+                        Box(Modifier.weight(1f)) {
+                            CinemaPosterCard(item.name, item.remarks.ifBlank { item.year }, item.pic,
+                                onClick = { repo.openVod(item); model.selectTab(AppTab.VOD_DETAIL) },
+                                width = androidx.compose.ui.unit.Dp.Unspecified, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                    repeat(3 - rows[i].size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+            when {
+                ui.loading -> item(key = "loading") { LoadingRow("正在读取…") }
+                ui.error != null -> item(key = "error") {
+                    Card { CardListGroup { item { BasicComponent(title = "读取失败", summary = ui.error, endActions = { SmallAction("重试", repo::loadMore) }) } } }
+                }
+                ui.items.isNotEmpty() && ui.page >= ui.pageCount -> item(key = "end") { PromptText("已经到底了") }
+            }
+        }
+    }
+}
+
+/** 搜索（影视）：在全部已启用接口里一起搜，结果按站点分成「站点名 数量」海报行。 */
+@Composable
+private fun VodSearchPage(model: HongguoViewModel) {
+    val context = LocalContext.current
+    val repo = remember(context) { VodRepository.get(context) }
+    val sites by repo.sites.collectAsStateWithLifecycle()
+    val search by repo.search.collectAsStateWithLifecycle()
+    val history by repo.history.collectAsStateWithLifecycle()
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    var searching by rememberSaveable { mutableStateOf(true) }
+    var query by rememberSaveable { mutableStateOf(search.query) }
+    val searchState = rememberTopAppBarSearchState(active = searching)
+    val open: (VodItem) -> Unit = { keyboard?.hide(); focus.clearFocus(); repo.openVod(it); model.selectTab(AppTab.VOD_DETAIL) }
+    CouiPageScaffold(
+        title = "搜索影视",
+        modifier = Modifier.fillMaxSize().testTag("vod_search_screen"),
+        topBarStyle = CouiTopBarStyle.SettingsHome,
+        wide = isWideWindow(),
+        topBarSearchState = searchState,
+        topBarBottomContent = {
+            TopAppBarSearchBar(
+                query = query,
+                onQueryChange = { query = it },
+                expanded = searching,
+                onExpandedChange = { active -> if (!active) { repo.clearSearch(); model.closeSearch() } else searching = true },
+                cancelText = "取消",
+                modifier = Modifier.testTag("vod_search"),
+                onSearch = { text -> keyboard?.hide(); focus.clearFocus(); repo.searchVod(text) },
+                label = "搜索片名",
+            )
+        },
+    ) { scope ->
+        val padding = scope.contentPadding.mergedWith(PaddingValues(bottom = 16.dp)).plusNavClearance()
+        Box(Modifier.fillMaxSize()) {
+            if (searchState.isContentVisible) {
+                CouiLazyColumn(Modifier.fillMaxSize().topAppBarSearchContent(searchState), contentPadding = padding) {
+                    item { PromptText(if (sites.isEmpty()) "还没有影视接口，先在「源管理」里添加。" else "输入片名后按搜索。") }
+                }
+            }
+            if (searchState.isResultsVisible) {
+                CouiLazyColumn(Modifier.fillMaxSize().topAppBarSearchResults(searchState).testTag("vod_results"), contentPadding = padding,
+                    verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    when {
+                        sites.isEmpty() -> item { PluginEmptyState("还没有影视接口", "先在「源管理」里添加。", onOpenSources = { model.selectTab(AppTab.SOURCE_MANAGER) }) }
+                        search.query.isEmpty() -> {
+                            if (history.isNotEmpty()) item(key = "recent") {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    CinemaSectionHeader("最近看过", count = history.size)
+                                    CinemaRow(history.take(12), key = { it.id }) { _, entry ->
+                                        CinemaPosterCard(entry.title, entry.episodeName, entry.pic,
+                                            onClick = { open(VodItem(entry.siteId, entry.vodId, entry.title, entry.pic)) })
+                                    }
+                                }
+                            }
+                            item { PromptText("在全部已启用的接口里一起搜索。") }
+                        }
+                        else -> search.results.forEach { (siteId, row) ->
+                            item(key = "site_$siteId") {
+                                VodPosterRow(repo.siteOf(siteId)?.name ?: "接口", row, onMore = null, onOpen = open,
+                                    onRetry = { repo.searchVod(search.query) })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 插件详情的影院布局（影视 / 动漫共用，照录屏 0:10–0:49）：固定大图渐隐进海报取色底色、片名 + 元信息、
+ * 白色续播胶囊、圆形操作行、简介两行折叠、线路 ChipTab + 横版选集；上滑后顶栏出现小标题。
+ */
+@Composable
+internal fun PluginCinemaDetail(
+    title: String,
+    image: String,
+    meta: List<String>,
+    secondary: String?,
+    playLabel: String,
+    playEnabled: Boolean,
+    playLoading: Boolean,
+    onPlay: () -> Unit,
+    onBack: () -> Unit,
+    summary: String?,
+    roads: List<String>,
+    selectedRoad: Int,
+    onRoad: (Int) -> Unit,
+    episodes: List<String>,
+    currentEpisode: Int?,
+    onEpisode: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    posterRatio: Float = 2f / 3f,
+    actions: @Composable () -> Unit = {},
+    extra: LazyListScope.() -> Unit = {},
+) {
+    PosterTintedTheme(coverUrl = image) {
+        val colors = COUITheme.colorScheme
+        val config = LocalConfiguration.current
+        val width = config.screenWidthDp.dp
+        val slot = CinemaHeroGeometry.slotHeight(width, config.screenHeightDp.dp, posterRatio)
+        val frame = CinemaHeroGeometry.frameHeight(width, posterRatio)
+        val slotPx = with(LocalDensity.current) { slot.toPx() }
+        val list = rememberLazyListState()
+        val heroTop = remember { mutableFloatStateOf(0f) }
+        val pageTop = remember { floatArrayOf(0f) }
+        val titleShown by remember(list, slotPx) {
+            derivedStateOf { cinemaTitleVisible(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset, slotPx * 0.72f) }
+        }
+        var summaryExpanded by rememberSaveable(title) { mutableStateOf(false) }
+        Box(modifier.fillMaxSize().background(colors.backgroundWithCard).onGloballyPositioned { pageTop[0] = it.positionInWindow().y }) {
+            val request = rememberCrossfadeRequest(image)
+            CinemaHeroBackdrop(request, slot, frame, heroTopPx = { heroTop.floatValue }, visible = { list.firstVisibleItemIndex == 0 },
+                contentDescription = title)
+            CouiLazyColumn(
+                Modifier.fillMaxSize().testTag("plugin_detail"),
+                state = list,
+                contentPadding = PaddingValues(bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                item(key = "hero") {
+                    Box(Modifier.fillMaxWidth().height(slot).onGloballyPositioned { heroTop.floatValue = it.positionInWindow().y - pageTop[0] }) {
+                        CinemaTitleBlock(title, meta, secondary)
+                    }
+                }
+                item(key = "actions") {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                        CinemaPlayPill(playLabel, onPlay, enabled = playEnabled, loading = playLoading, modifier = Modifier.testTag("plugin_play"))
+                        CinemaActionRow { actions() }
+                    }
+                }
+                if (!summary.isNullOrBlank()) item(key = "summary") { CinemaSummary(summary, summaryExpanded, { summaryExpanded = !summaryExpanded }) }
+                if (episodes.isNotEmpty()) item(key = "episodes") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CinemaSectionHeader("选集", count = episodes.size)
+                        if (roads.size > 1) ChipTabRow(tabs = roads, selectedTabIndex = selectedRoad, onTabSelected = onRoad,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("plugin_roads"), horizontalPadding = 0.dp)
+                        androidx.compose.runtime.key(selectedRoad) {
+                            CinemaEpisodeStrip(episodes, episodes.map { null }, currentEpisode, onEpisode, tagPrefix = "plugin_episode")
+                        }
+                    }
+                }
+                extra()
+            }
+            // 顶栏：返回钮常驻（压在大图上是白色），上滑过 hero 后淡入底色与小标题。
+            val barAlpha by androidx.compose.animation.core.animateFloatAsState(if (titleShown) 1f else 0f, AppMotion.fadeSpec(), label = "pluginBar")
+            Column(Modifier.fillMaxWidth()) {
+                Box(Modifier.fillMaxWidth().graphicsLayer { alpha = barAlpha }.background(colors.backgroundWithCard).statusBarsPadding())
+                Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("plugin_back")) {
+                        Icon(COUIIcons.Back, "返回", tint = androidx.compose.ui.graphics.lerp(Color.White, colors.labelPrimary, barAlpha))
+                    }
+                    Text(title, color = colors.labelPrimary, style = COUITheme.textStyles.bodyL.copy(fontWeight = FontWeight.Bold), maxLines = 1,
+                        modifier = Modifier.weight(1f).graphicsLayer { alpha = barAlpha })
+                }
+            }
+        }
+    }
+}
+
+private fun Modifier.background(color: Color): Modifier = this.then(androidx.compose.ui.Modifier.background(color))
+private fun Modifier.matchParentSizeSafe(): Modifier = this
+
+@Composable
+internal fun VodDetailScreen(model: HongguoViewModel) {
+    val context = LocalContext.current
+    val repo = remember(context) { VodRepository.get(context) }
+    val ui by repo.detail.collectAsStateWithLifecycle()
+    val history by repo.history.collectAsStateWithLifecycle()
+    val item = ui.item
+    if (item == null) { Box(Modifier.fillMaxSize()) { PromptText("没有打开的影片") }; return }
+    val entry = history.firstOrNull { it.id == item.key }
+    val road = ui.road.coerceIn(0, (item.roads.size - 1).coerceAtLeast(0))
+    val episodes = item.roads.getOrNull(road)?.episodes.orEmpty()
+    val current = entry?.takeIf { it.road == road }?.episode
+    val play = { ep: Int -> repo.playVod(item, road, ep); model.selectTab(AppTab.VOD_PLAYER) }
+    PluginCinemaDetail(
+        title = item.name,
+        image = item.pic,
+        meta = listOf(item.year, item.area, item.typeName, item.score.takeIf { it.isNotBlank() }?.let { "评分 $it" }.orEmpty()),
+        secondary = listOf(item.remarks, item.director.takeIf { it.isNotBlank() }?.let { "导演 $it" }.orEmpty()).filter(String::isNotBlank).joinToString(" · "),
+        playLabel = when {
+            ui.loading -> "正在读取选集…"
+            ui.error != null -> ui.error!!
+            entry != null && episodes.isNotEmpty() -> "续播 ${entry.episodeName}" + (if (entry.positionMs > 0) " · ${cinemaClock(entry.positionMs)}" else "")
+            episodes.isNotEmpty() -> "播放 ${episodes.first().name}"
+            else -> "暂无可播放剧集"
+        },
+        playEnabled = episodes.isNotEmpty(),
+        playLoading = ui.loading,
+        onPlay = { play((entry?.takeIf { it.road == road }?.episode ?: 0).coerceIn(0, (episodes.size - 1).coerceAtLeast(0))) },
+        onBack = { model.closePluginPage(AppTab.VOD_DETAIL) },
+        summary = item.content.ifBlank { null },
+        roads = item.roads.map { it.name },
+        selectedRoad = road,
+        onRoad = repo::selectRoad,
+        episodes = episodes.map { it.name },
+        currentEpisode = current,
+        onEpisode = { play(it) },
+        modifier = Modifier.testTag("vod_detail"),
+        actions = {
+            CinemaRoundAction(COUIIcons.Reset, "从头播放", onClick = { play(0) }, enabled = episodes.isNotEmpty())
+            CinemaRoundAction(COUIIcons.Layers, if (item.roads.size > 1) "换线路" else "线路", enabled = item.roads.size > 1,
+                onClick = { repo.selectRoad((road + 1) % item.roads.size.coerceAtLeast(1)) })
+            CinemaRoundAction(COUIIcons.Refresh, "刷新", onClick = { repo.openVod(item, road) })
+        },
+        extra = {
+            if (item.actor.isNotBlank()) item(key = "actor") {
+                Text("主演：${item.actor}", Modifier.padding(horizontal = 20.dp), style = COUITheme.textStyles.bodyS,
+                    color = COUITheme.colorScheme.labelSecondary, maxLines = 3)
+            }
+        },
+    )
+}
+
+/** 播放：直链（m3u8 / mp4 等）直接播；网页地址用 WebView 嗅探（同动漫，伪规则只带 UA / Referer）。 */
+@Composable
+internal fun VodPlayerScreen(model: HongguoViewModel) {
+    val context = LocalContext.current
+    val repo = remember(context) { VodRepository.get(context) }
+    val request by repo.play.collectAsStateWithLifecycle()
+    val (player, playback) = rememberPluginPlayer()
+    val fullScreen = rememberFullScreenController()
+    val close = { model.closePluginPage(AppTab.VOD_PLAYER) }
+    val req = request
+    val episode = req?.roads?.getOrNull(req.road)?.episodes?.getOrNull(req.episode)
+    if (req == null || episode == null) { Box(Modifier.fillMaxSize()) { PromptText("没有正在播放的影片") }; return }
+    val site = repo.siteOf(req.item.siteId)
+    val direct = VodParser.looksLikeMediaUrl(episode.url)
+    val episodeKey = "${req.item.key}#${req.road}#${req.episode}"
+    var attempt by remember { mutableIntStateOf(0) }
+    var sniffing by remember(episodeKey, attempt) { mutableStateOf(!direct) }
+    var resolved by remember(episodeKey, attempt) { mutableStateOf<String?>(null) }
+    var sniffError by remember(episodeKey, attempt) { mutableStateOf<String?>(null) }
+    LaunchedEffect(episodeKey, attempt) {
+        playback.error = null
+        player.stop()
+        player.clearMediaItems()
+        if (direct) { resolved = episode.url; player.playUrl(context, episode.url, "", "", req.resumeMs) }
+    }
+    val currentReq by rememberUpdatedState(req)
+    LaunchedEffect(episodeKey) {
+        while (true) {
+            delay(5_000)
+            if (player.isPlaying) repo.recordProgress(currentReq, player.currentPosition, player.duration.coerceAtLeast(0))
+        }
+    }
+    DisposableEffect(episodeKey) {
+        onDispose {
+            if (player.currentMediaItem != null && player.currentPosition > 0) repo.recordProgress(req, player.currentPosition, player.duration.coerceAtLeast(0))
+        }
+    }
+    val roadEpisodes = req.roads[req.road].episodes
+    LaunchedEffect(playback.ended) { if (playback.ended && req.episode + 1 < roadEpisodes.size) repo.switchEpisode(req.episode + 1) }
+    var position by remember { mutableLongStateOf(0L) }
+    var duration by remember { mutableLongStateOf(0L) }
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    LaunchedEffect(player) {
+        while (true) { position = player.currentPosition; duration = player.duration.takeIf { it > 0 } ?: 0L; delay(500) }
+    }
+    var buffered by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(position) { buffered = if (duration > 0) player.bufferedPosition.toFloat() / duration else 0f }
+    val sniffRule = remember(site?.api) { vodSniffRule(site?.api.orEmpty()) }
+    PluginPlayerFrame(
+        title = req.item.name,
+        subtitle = "${episode.name} · ${site?.name ?: "影视"}",
+        player = player,
+        playback = playback,
+        fullScreen = fullScreen,
+        onBack = close,
+        modifier = Modifier.testTag("vod_player"),
+        hidden = {
+            if (sniffing) androidx.compose.runtime.key(episodeKey, attempt) {
+                VideoSourceSniffer(
+                    pageUrl = episode.url,
+                    rule = sniffRule,
+                    onFound = { url -> if (sniffing) { sniffing = false; resolved = url; player.playUrl(context, url, "", "", req.resumeMs) } },
+                    onTimeout = { if (sniffing) { sniffing = false; sniffError = "没有解析到视频地址（可换线路再试）" } },
+                )
+            }
+        },
+        centerOverlay = {
+            when {
+                sniffing -> PlayerCenterMessage("正在解析视频地址…")
+                sniffError != null -> PlayerCenterMessage(sniffError!!) { OverlayButton("重试") { attempt++ } }
+                playback.error != null -> PlayerCenterMessage(playback.error!!) { OverlayButton("重试") { attempt++ } }
+                playback.buffering -> Box(Modifier.align(Alignment.Center)) { BufferingSpinner() }
+            }
+        },
+        topActions = {
+            if (req.episode + 1 < roadEpisodes.size) IconButton(onClick = { repo.switchEpisode(req.episode + 1) }, material = false) {
+                Icon(COUIIcons.Forward, "下一集", tint = Color.White)
+            }
+        },
+        bottomBar = {
+            val shown = dragging?.let { (it * duration).toLong() } ?: position
+            PlayerSeekBar(
+                value = { dragging ?: if (duration > 0) position.toFloat() / duration else 0f },
+                onValueChange = { dragging = it },
+                onValueChangeFinished = { dragging?.let { player.seekTo((it * duration).toLong()) }; dragging = null },
+                enabled = resolved != null && duration > 0,
+                bufferedFraction = { buffered },
+            )
+            Text("${formatDuration(shown)} / ${formatDuration(duration)}", color = Color.White.copy(alpha = .85f), style = COUITheme.textStyles.bodyXS)
+        },
+        below = {
+            val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            CouiLazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(top = 12.dp, bottom = 16.dp + navBottom),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                item(key = "info") {
+                    Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(req.item.name, style = COUITheme.textStyles.headlineXS.copy(fontWeight = FontWeight.Bold), color = COUITheme.colorScheme.labelPrimary)
+                        Text(listOf(req.roads[req.road].name, episode.name, req.item.metaLine()).filter(String::isNotBlank).joinToString(" · "),
+                            style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
+                    }
+                }
+                item(key = "episodes") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CinemaSectionHeader("选集", count = roadEpisodes.size)
+                        if (req.roads.size > 1) ChipTabRow(tabs = req.roads.map { it.name }, selectedTabIndex = req.road, onTabSelected = repo::switchRoad,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalPadding = 0.dp)
+                        androidx.compose.runtime.key(req.road) {
+                            CinemaEpisodeStrip(roadEpisodes.map { it.name }, roadEpisodes.map { null }, req.episode, { repo.switchEpisode(it) },
+                                tagPrefix = "vod_player_episode")
+                        }
+                    }
+                }
+            }
+        },
+    )
+}
+
+/** 网页播放地址嗅探用的「伪规则」：只用到 UA / Referer / 解析方式，其余留空；不含任何站点地址以外的内容。 */
+internal fun vodSniffRule(api: String): KazumiRule = KazumiRule(
+    api = "", type = "vod", name = "影视", version = "", muliSources = false, useWebview = true, useNativePlayer = true,
+    usePost = false, useLegacyParser = false, adBlocker = false, userAgent = "", baseUrl = api, searchUrl = "", searchList = "",
+    searchName = "", searchResult = "", chapterRoads = "", chapterResult = "", referer = "", searchMode = "xpath", chapterMode = "xpath",
+    antiCrawler = AntiCrawlerConfig(), rawJson = "{}",
+)

@@ -69,6 +69,10 @@ internal fun SourceManagerScreen(onBack: () -> Unit) {
     var playlistDialog by rememberSaveable { mutableStateOf<String?>(null) }
     var ruleDialog by rememberSaveable { mutableStateOf<String?>(null) }
     var repoSheet by rememberSaveable { mutableStateOf<String?>(null) }
+    val vod = remember(context) { VodRepository.get(context) }
+    val vodSites by vod.sites.collectAsStateWithLifecycle()
+    var addVod by rememberSaveable { mutableStateOf(false) }
+    var vodDialog by rememberSaveable { mutableStateOf<String?>(null) }
 
     SettingsPage(title = "源管理", onBack = onBack, tag = "source_manager") {
         SettingsGroup(
@@ -96,6 +100,33 @@ internal fun SourceManagerScreen(onBack: () -> Unit) {
                     startAction = { Icon(COUIIcons.Add, null, tint = COUITheme.colorScheme.primary, modifier = Modifier.size(24.dp)) },
                     onClick = { addPlaylist = true },
                     modifier = Modifier.testTag("source_add_playlist"),
+                )
+            }
+        }
+        // d8：影视（苹果CMS JSON 接口 / TVBox 配置里的苹果CMS 站点），只解析用户自己填的地址。
+        SettingsGroup(
+            title = "影视接口",
+            footer = "支持苹果CMS 采集接口（JSON），或 TVBox 配置地址 / 粘贴配置（只导入其中 type 1 的苹果CMS 站点，XML 与爬虫站点暂不支持）。开关控制是否参与首页与搜索。",
+        ) {
+            vodSites.forEach { site ->
+                item {
+                    SwitchWithDividerPreference(
+                        checked = site.enabled,
+                        onCheckedChange = { vod.setSiteEnabled(site.id, it) },
+                        title = site.name,
+                        summary = (if (site.origin.isNotEmpty()) "TVBox 配置 · " else "苹果CMS 接口 · ") + site.api.substringAfter("://").substringBefore('/'),
+                        onClick = { vodDialog = site.id },
+                        modifier = Modifier.testTag("source_vod_${site.id}"),
+                    )
+                }
+            }
+            item {
+                BasicComponent(
+                    title = "添加影视接口",
+                    titleColor = io.github.suqi8.coui.kmp.basic.BasicComponentDefaults.titleColor(color = COUITheme.colorScheme.primaryText),
+                    startAction = { Icon(COUIIcons.Add, null, tint = COUITheme.colorScheme.primary, modifier = Modifier.size(24.dp)) },
+                    onClick = { addVod = true },
+                    modifier = Modifier.testTag("source_add_vod"),
                 )
             }
         }
@@ -178,6 +209,33 @@ internal fun SourceManagerScreen(onBack: () -> Unit) {
                 }
             },
         )
+        VodSourceDialog(
+            show = addVod,
+            onDismiss = { addVod = false },
+            onAdd = { input, name, done ->
+                scope.launch {
+                    val result = vod.addSource(input, name)
+                    done()
+                    result.onSuccess { addVod = false; notice(it) }.onFailure { notice(it.message ?: "添加失败") }
+                }
+            },
+        )
+        val dialogSite = vodSites.firstOrNull { it.id == vodDialog }
+        OverlayDialog(
+            show = dialogSite != null,
+            title = dialogSite?.name,
+            summary = dialogSite?.let { "接口：${it.api}" + (if (it.origin.isNotEmpty()) "\n来自配置：${it.origin}" else "") },
+            onDismissRequest = { vodDialog = null },
+        ) {
+            DialogButtonBar(
+                negative = DialogButtonBarAction("关闭") { vodDialog = null },
+                positive = DialogButtonBarAction("设为首页") { dialogSite?.let { vod.selectSite(it.id); notice("首页改为「${it.name}」") }; vodDialog = null },
+                neutral = DialogButtonBarAction("删除") {
+                    dialogSite?.let { vod.deleteSite(it.id); notice("已删除「${it.name}」") }
+                    vodDialog = null
+                },
+            )
+        }
         val dialogPlaylist = playlists.firstOrNull { it.id == playlistDialog }
         PlaylistDialog(
             playlist = dialogPlaylist,
@@ -412,5 +470,39 @@ private fun RepoSheet(
                 colors = ButtonDefaults.textButtonColorsBorderless(textColor = COUITheme.colorScheme.error), materialBackdrop = false)
             PagerFooterPreference(summary = "每天首次打开 App 时会在后台检查一次已导入规则的更新。", withExtraMarginBottom = false)
         }
+    }
+}
+
+
+@Composable
+private fun VodSourceDialog(show: Boolean, onDismiss: () -> Unit, onAdd: (String, String, () -> Unit) -> Unit) {
+    var name by rememberSaveable(show) { mutableStateOf("") }
+    var input by rememberSaveable(show) { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    OverlayDialog(
+        show = show,
+        title = "添加影视接口",
+        summary = "填写苹果CMS 接口地址或 TVBox 配置地址，也可直接粘贴 TVBox 配置 JSON",
+        onDismissRequest = { if (!busy) onDismiss() },
+        customContent = {
+            Column(Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextField(value = name, onValueChange = { name = it }, label = "名称（可不填）", singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("vod_name"))
+                TextField(value = input, onValueChange = { input = it }, label = "接口 / 配置地址，或粘贴配置",
+                    maxLines = 6, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("vod_input"))
+                if (busy) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CircularProgressIndicator(size = 16.dp, strokeWidth = 2.dp)
+                    Text("正在读取…", style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                }
+            }
+        },
+    ) {
+        DialogButtonBar(
+            negative = DialogButtonBarAction("取消", enabled = !busy) { onDismiss() },
+            positive = DialogButtonBarAction("添加", enabled = !busy && input.isNotBlank(), recommended = true) {
+                busy = true
+                onAdd(input, name) { busy = false }
+            },
+        )
     }
 }

@@ -61,7 +61,7 @@ import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
 /** 动漫页用在哪：内容模式为动漫时的首页 / 搜索页，或混合模式下推入的「动漫」页。 */
-internal enum class PluginPageKind { Home, Hub, Search }
+internal enum class PluginPageKind { Home, Hub, Search, Results }
 
 private val CardPadding = Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)
 
@@ -84,7 +84,9 @@ internal fun AnimeBrowseScreen(model: HongguoViewModel, kind: PluginPageKind) {
     var scopeRule by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         repo.pendingAnimeScope?.let { scopeRule = it; repo.pendingAnimeScope = null; searching = true }
-        if (kind == PluginPageKind.Search) searching = true
+        if (kind == PluginPageKind.Search || kind == PluginPageKind.Results) searching = true
+        // d8：首页「每日放送」点进来时带着片名直接搜。
+        repo.pendingAnimeQuery?.let { query = it; repo.pendingAnimeQuery = null; searching = true; repo.searchAnime(it) }
     }
     val searchState = rememberTopAppBarSearchState(active = searching)
     val contentList = rememberLazyListState()
@@ -104,7 +106,11 @@ internal fun AnimeBrowseScreen(model: HongguoViewModel, kind: PluginPageKind) {
     CouiPageScaffold(
         title = "动漫",
         modifier = Modifier.fillMaxSize().testTag("anime_screen"),
-        onBack = if (kind == PluginPageKind.Hub) ({ model.closePluginPage(AppTab.ANIME_HUB) }) else null,
+        onBack = when (kind) {
+            PluginPageKind.Hub -> ({ model.closePluginPage(AppTab.ANIME_HUB) })
+            PluginPageKind.Results -> ({ repo.clearAnimeSearch(); model.closePluginPage(AppTab.ANIME_SEARCH) })
+            else -> null
+        },
         topBarStyle = CouiTopBarStyle.SettingsHome,
         wide = isWideWindow(),
         topBarSearchState = searchState,
@@ -115,6 +121,7 @@ internal fun AnimeBrowseScreen(model: HongguoViewModel, kind: PluginPageKind) {
                 expanded = searching,
                 onExpandedChange = { active ->
                     if (!active && kind == PluginPageKind.Search) { model.closeSearch(); return@TopAppBarSearchBar }
+                    if (!active && kind == PluginPageKind.Results) { repo.clearAnimeSearch(); model.closePluginPage(AppTab.ANIME_SEARCH); return@TopAppBarSearchBar }
                     searching = active
                     if (!active) { query = ""; scopeRule = null; repo.clearAnimeSearch() }
                 },
@@ -225,6 +232,16 @@ internal fun LazyListScope.animeResultGroups(
         return
     }
     search.results.forEach { (ruleName, state) ->
+        // d8：有结果时改为「规则名 数量」+ 横向海报行（Bangumi 补封面），加载 / 失败 / 验证仍在 COUI 卡片里。
+        if (!state.loading && !state.captcha && state.error == null && state.items.isNotEmpty()) {
+            item(key = "rule_$ruleName") {
+                Column(Modifier.padding(bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    com.hongguo.android.CinemaSectionHeader(ruleName, count = state.items.size)
+                    AnimeResultPosters(state.items, onOpen)
+                }
+            }
+            return@forEach
+        }
         item(key = "rule_$ruleName") {
             PreferenceCategory(title = if (state.loading || state.error != null || state.captcha) ruleName else "$ruleName（${state.items.size}）")
             Card(CardPadding) {
@@ -241,12 +258,6 @@ internal fun LazyListScope.animeResultGroups(
                             BasicComponent(title = "搜索失败", summary = state.error, endActions = { SmallAction("重试") { onRetry(ruleName) } })
                         }
                         state.items.isEmpty() -> item { BasicComponent(title = "没有结果", summary = "换个关键词试试") }
-                        else -> state.items.forEach { result ->
-                            item {
-                                BasicComponent(title = result.name, summary = result.src.substringAfter("://").take(60),
-                                    onClick = { onOpen(result) }, modifier = Modifier.testTag("anime_result"))
-                            }
-                        }
                     }
                 }
             }
@@ -310,64 +321,6 @@ internal fun AnimeDiscoverScreen(model: HongguoViewModel) {
 }
 
 /** 动漫详情：线路（ChipTabRow，同红果选集范围）+ 选集网格（同红果详情页的圆角选集按钮）。 */
-@Composable
-internal fun AnimeDetailScreen(model: HongguoViewModel) {
-    val context = LocalContext.current
-    val repo = remember(context) { PluginRepository.get(context) }
-    val detail by repo.animeDetail.collectAsStateWithLifecycle()
-    val history by repo.animeHistory.collectAsStateWithLifecycle()
-    val item = detail.item
-    val watched = item?.let { i -> history.firstOrNull { it.id == animeHistoryId(i.ruleName, i.src) } }
-    CouiPageScaffold(
-        title = item?.name ?: "动漫",
-        subtitle = item?.ruleName.orEmpty(),
-        modifier = Modifier.fillMaxSize().testTag("anime_detail"),
-        onBack = { model.closePluginPage(AppTab.ANIME_DETAIL) },
-        wide = isWideWindow(),
-    ) { scope ->
-        CouiLazyColumn(Modifier.fillMaxSize(), contentPadding = scope.contentPadding.mergedWith(PaddingValues(bottom = 24.dp))) {
-            if (item == null) {
-                item { PromptText("没有选中的动漫") }
-                return@CouiLazyColumn
-            }
-            item(key = "info") {
-                Card(CardPadding) {
-                    CardListGroup {
-                        item { BasicComponent(title = item.name, summary = "来源：${item.ruleName}") }
-                        if (watched != null && detail.roads.isNotEmpty()) item {
-                            ArrowPreference(title = "继续观看", summary = "${watched.episodeName} · 看到 ${formatDuration(watched.positionMs)}",
-                                onClick = {
-                                    val road = watched.road.coerceIn(0, detail.roads.size - 1)
-                                    val episode = watched.episode.coerceIn(0, detail.roads[road].episodes.size - 1)
-                                    repo.playAnime(item, detail.roads, road, episode)
-                                    model.selectTab(AppTab.ANIME_PLAYER)
-                                })
-                        }
-                    }
-                }
-            }
-            when {
-                detail.loading -> item(key = "loading") {
-                    Row(Modifier.fillMaxWidth().padding(24.dp), horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(size = 20.dp, strokeWidth = 2.dp)
-                        Text("正在读取剧集…", Modifier.padding(start = 12.dp), style = COUITheme.textStyles.bodyM,
-                            color = COUITheme.colorScheme.labelSecondary)
-                    }
-                }
-                detail.error != null -> item(key = "error") {
-                    Box(Modifier.padding(horizontal = 16.dp)) { FailurePanel(detail.error!!, onRetry = { repo.openAnime(item, detail.road) }, tag = "anime_detail_retry") }
-                }
-                else -> animeEpisodeItems(detail.roads, detail.road, highlight = watched?.takeIf { it.road == detail.road }?.episode,
-                    onRoad = repo::selectRoad) { episode ->
-                    repo.playAnime(item, detail.roads, detail.road, episode)
-                    model.selectTab(AppTab.ANIME_PLAYER)
-                }
-            }
-        }
-    }
-}
-
 /** 线路 + 4 列选集（集名可能较长，所以比红果的 6 列少）。 */
 internal fun LazyListScope.animeEpisodeItems(
     roads: List<AnimeRoad>,

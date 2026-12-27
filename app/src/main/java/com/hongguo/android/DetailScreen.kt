@@ -3,6 +3,11 @@ package com.hongguo.android
 import com.hongguo.android.ui.couiClickable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.foundation.lazy.LazyListState
+import io.github.suqi8.coui.kmp.icon.extended.Reset
+import io.github.suqi8.coui.kmp.icon.extended.Messages
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -388,7 +393,38 @@ private fun CinemaDetailContent(
             )
         }
     }
-    val infoPane: @Composable () -> Unit = {
+    // d8（照 CapyPlayer 录屏）：竖屏是全宽大海报 + 大字片名 + 白色续播胶囊 + 圆形操作行 + 两行简介 + 横向选集；
+    // 宽屏仍是左右两栏的旧版。
+    val screenSize = LocalWindowInfo.current.containerDpSize
+    val heroSlot = CinemaHeroGeometry.slotHeight(screenSize.width, screenSize.height, DramaPosterRatio)
+    val heroSlotPx = with(androidx.compose.ui.platform.LocalDensity.current) { heroSlot.toPx() }
+    val titleShown by remember(portraitList, heroSlotPx) {
+        androidx.compose.runtime.derivedStateOf {
+            cinemaTitleVisible(portraitList.firstVisibleItemIndex, portraitList.firstVisibleItemScrollOffset, heroSlotPx * 0.72f)
+        }
+    }
+    val historyEntry = state.history.firstOrNull { it.card.id == card.id }
+    val infoPane: @Composable () -> Unit = if (!wide) ({
+        CinemaDramaPortrait(
+            state = state, model = model, accountModel = accountModel, card = card, detail = detail, title = title,
+            totalEpisodes = totalEpisodes, episodeLabel = episodeLabel, favorite = favorite, historyEntry = historyEntry,
+            coverUrl = coverUrl, coverRequest = coverRequest, list = portraitList, rootTag = rootTag,
+            heroSlot = heroSlot, frameHeight = CinemaHeroGeometry.frameHeight(screenSize.width, DramaPosterRatio),
+            reverseOrder = reverseOrder, summaryExpanded = summaryExpanded,
+            downloadedEpisodeIds = downloadedEpisodeIds, activeDownloadCount = activeDownloadCount,
+            onToggleSummary = { summaryExpanded = !summaryExpanded },
+            onToggleSort = { reverseOrder = !reverseOrder },
+            onPosterLoaded = {
+                posterLoaded = true
+                if (PosterColors.palette(coverUrl) == null) PosterColors.ensureUrgent(coverContext, coverUrl)
+            },
+            onPosterFailed = { failedCoverUrls = failedCoverUrls + coverUrl },
+            onReviews = { reviewsOpen = true },
+            onDownload = { downloadPickerOpen = true },
+            onPoster = { if (posterLoaded) posterPreviewOpen = true },
+            scrollBehavior = scrollBehavior,
+        )
+    }) else ({
         // No private backdrop here: the surrounding CouiScreenHost records the page and
         // publishes it through LocalPageBackdrop, so the top bar's glow and in-page panel
         // blurs sample the host's layer. Recording this scrolling column into a backdrop
@@ -664,7 +700,7 @@ private fun CinemaDetailContent(
             // Keep light status-bar icons while the blurred backdrop or landscape poster lightbox is behind the bar.
             DetailStatusBar(infoList, backdropHeight - 48.dp, forceUnderBar = wide && posterPreviewOpen)
         }
-    }
+    })
 
     // The page lives in CouiScreenHost like the other full pages: the host records the
     // content into the page backdrop (consumed by the top bar glow below and by panel
@@ -678,8 +714,12 @@ private fun CinemaDetailContent(
         modifier = Modifier.fillMaxSize(),
         topBar = {
             if (!wide) {
+                // d8：上滑过大海报后顶栏出现小标题（录屏 0:15–0:17），淡入淡出同 COUI 淡化档。
+                val titleAlpha by androidx.compose.animation.core.animateFloatAsState(
+                    if (titleShown) 1f else 0f, AppMotion.fadeSpec(), label = "detailTitle")
                 SmallTopAppBar(
-                    title = "",
+                    title = title,
+                    titleColor = COUITheme.colorScheme.labelPrimary.copy(alpha = titleAlpha),
                     color = topBarColor(),
                     // sync17-d2「顶部重影」：COUI 凝光（TopAppBarGlow）在顶栏区域画一份页面背景层的模糊副本，它的采样与
                     // 实时内容（含 COUI 回弹位移）不同步，于是顶栏下出现第二份模糊的标题 / 封面。详情页顶栏不再采样任何
@@ -690,7 +730,7 @@ private fun CinemaDetailContent(
                         CouiBackButton(
                             onClick = model::closeDetail,
                             modifier = Modifier.testTag("detail_back"),
-                            tint = COUITheme.colorScheme.labelOnColor,
+                            tint = if (titleShown) COUITheme.colorScheme.labelPrimary else COUITheme.colorScheme.labelOnColor,
                         )
                     },
                     scrollBehavior = scrollBehavior,
@@ -1296,3 +1336,252 @@ private fun detailTopFade(scrollPx: () -> Float): @Composable BoxScope.() -> Uni
 
 /** sync17-d6：相关作品淡入前等下面各段让位的时长。 */
 private const val RelatedFadeDelayMillis = 260
+
+/**
+ * d8 竖屏详情（照 CapyPlayer 录屏 0:10–0:49）：
+ *  - 全宽大海报（清晰原图）固定在列表背后，底部渐隐进海报取色的整页底色；下拉时海报不动、内容下移露出更多海报；
+ *  - hero 槽位底部压大号片名 + 元信息；下面白色续播胶囊、圆形操作行（收藏 / 从头播放 / 下载 / 评价 / 海报）；
+ *  - 简介两行居中折叠，评分统计在简介下；相关作品、演员沿用原来的分段与入场动效；选集改为横向滑动。
+ * 一镜到底：页面底色每次打开都写给 SharedContainerOrigin.containerBase；大海报挂 sharedPosterTarget，
+ * 3:4（7:10）全宽海报按容器比例缩小后正落在卡片的海报区。
+ */
+@Composable
+private fun CinemaDramaPortrait(
+    state: HongguoUiState,
+    model: HongguoViewModel,
+    accountModel: AccountViewModel,
+    card: DramaCard,
+    detail: DramaDetail?,
+    title: String,
+    totalEpisodes: Int,
+    episodeLabel: Int?,
+    favorite: Boolean,
+    historyEntry: LibraryEntry?,
+    coverUrl: String,
+    coverRequest: ImageRequest?,
+    list: LazyListState,
+    rootTag: String,
+    heroSlot: Dp,
+    frameHeight: Dp,
+    reverseOrder: Boolean,
+    summaryExpanded: Boolean,
+    downloadedEpisodeIds: Set<String>,
+    activeDownloadCount: Int,
+    onToggleSummary: () -> Unit,
+    onToggleSort: () -> Unit,
+    onPosterLoaded: () -> Unit,
+    onPosterFailed: () -> Unit,
+    onReviews: () -> Unit,
+    onDownload: () -> Unit,
+    onPoster: () -> Unit,
+    scrollBehavior: io.github.suqi8.coui.kmp.basic.ScrollBehavior,
+) {
+    val page = COUITheme.colorScheme.backgroundWithCard
+    SetContainerBase(page)
+    // hero 顶边相对页面的位置（px）：正常上滚为负、COUI 回弹下拉为正；只在绘制阶段读。
+    val heroTop = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val pageTop = remember { floatArrayOf(0f) }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(page)
+            .onGloballyPositioned { pageTop[0] = it.positionInWindow().y },
+    ) {
+        CinemaHeroBackdrop(
+            request = coverRequest,
+            slotHeight = heroSlot,
+            frameHeight = frameHeight,
+            heroTopPx = { heroTop.floatValue },
+            visible = { list.firstVisibleItemIndex == 0 },
+            modifier = Modifier.sharedPosterTarget(dramaSharedKey(card.id)).testTag("detail_poster"),
+            contentDescription = "$title 海报",
+            onSuccess = onPosterLoaded,
+            onError = onPosterFailed,
+        )
+        CouiLazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                .testTag(rootTag),
+            state = list,
+            contentPadding = PaddingValues(bottom = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            item(key = "hero") {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(heroSlot)
+                        .onGloballyPositioned { heroTop.floatValue = it.positionInWindow().y - pageTop[0] }
+                        .testTag("detail_hero"),
+                ) {
+                    CinemaTitleBlock(
+                        title = title,
+                        meta = listOfNotNull(
+                            when {
+                                totalEpisodes > 0 -> "全 $totalEpisodes 集"
+                                state.loadingDetail -> "正在读取剧集"
+                                else -> "短剧"
+                            },
+                            episodeLabel?.takeIf { historyEntry != null }?.let { "看至第 $it 集" },
+                            detail?.heatText?.takeIf { it.isNotBlank() },
+                        ),
+                    )
+                }
+            }
+            item(key = "title_and_actions") {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    val resumeMs = historyEntry?.positionMs?.takeIf { it > 0 && historyEntry.completedCaption == null }
+                    CinemaPlayPill(
+                        label = when {
+                            detail == null && state.loadingDetail -> "正在读取选集…"
+                            detail == null || detail.episodes.isEmpty() -> if (detail == null) "暂时无法播放" else "暂无可播放剧集"
+                            resumeMs != null && episodeLabel != null -> "续播 第 $episodeLabel 集 · ${cinemaClock(resumeMs)}"
+                            episodeLabel != null -> "播放 第 $episodeLabel 集"
+                            else -> "播放"
+                        },
+                        onClick = model::openPlayer,
+                        enabled = detail != null && detail.episodes.isNotEmpty(),
+                        loading = detail == null && state.loadingDetail,
+                        modifier = Modifier.testTag("open_player"),
+                    )
+                    CinemaActionRow {
+                        DetailFavoriteRound(card, favorite, model, accountModel)
+                        CinemaRoundAction(COUIIcons.Reset, "从头播放", onClick = { model.playEpisode(0) },
+                            enabled = detail != null && detail.episodes.isNotEmpty(), modifier = Modifier.testTag("detail_play_first"))
+                        val downloadLabel = when {
+                            activeDownloadCount > 0 -> "缓存中"
+                            downloadedEpisodeIds.isNotEmpty() -> "已下${downloadedEpisodeIds.size}"
+                            else -> "下载"
+                        }
+                        CinemaRoundAction(COUIIcons.Download, downloadLabel, onClick = onDownload,
+                            enabled = detail != null && detail.episodes.isNotEmpty(), active = activeDownloadCount > 0,
+                            modifier = Modifier.testTag("detail_download"))
+                        CinemaRoundAction(COUIIcons.Messages, "评价", onClick = onReviews, enabled = detail != null,
+                            modifier = Modifier.testTag("detail_reviews"))
+                        CinemaRoundAction(COUIIcons.Image, "海报", onClick = onPoster, modifier = Modifier.testTag("detail_poster_preview"))
+                    }
+                }
+            }
+
+            val firstLoad = detail == null && state.loadingDetail
+            if (!firstLoad) detailLoadState(state, model)
+            val summaryText = detail?.summary?.takeIf { it.isNotBlank() }
+            if (firstLoad || summaryText != null) {
+                item(key = "summary") {
+                    Crossfade(
+                        targetState = summaryText,
+                        animationSpec = AppMotion.fadeSpec(),
+                        label = "detail summary",
+                        modifier = Modifier.animateItem(fadeInSpec = AppMotion.fadeSpec(), placementSpec = detailGlideSpec(),
+                            fadeOutSpec = AppMotion.fadeSpec()),
+                    ) { text ->
+                        if (text != null) CinemaSummary(text, summaryExpanded, onToggleSummary)
+                        else Box(Modifier.padding(horizontal = 16.dp)) { DetailSummarySkeleton() }
+                    }
+                }
+            }
+            if (detail != null && detail.id == card.id) {
+                item(key = "stats") {
+                    Box(Modifier.animateItem(fadeInSpec = AppMotion.fadeSpec(), placementSpec = detailGlideSpec(),
+                        fadeOutSpec = AppMotion.fadeSpec()).padding(horizontal = 16.dp)) {
+                        SeriesReviewStats(detail = detail, reviewCount = state.reviewCount, onReviews = onReviews)
+                    }
+                }
+            }
+            if (detail != null && detail.episodes.isNotEmpty()) {
+                item(key = "episodes") {
+                    val ordered: List<Int> = if (reverseOrder) detail.episodes.indices.reversed().toList() else detail.episodes.indices.toList()
+                    Column(
+                        Modifier.animateItem(fadeInSpec = AppMotion.fadeSpec(), placementSpec = detailGlideSpec(), fadeOutSpec = null),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CinemaSectionHeader("选集", count = detail.episodes.size) {
+                            if (detail.episodes.size > 1) {
+                                Button(
+                                    onClick = onToggleSort,
+                                    modifier = Modifier.testTag("detail_episode_sort"),
+                                    minWidth = 0.dp,
+                                    minHeight = 0.dp,
+                                    colors = ButtonDefaults.buttonColors(color = Color.Transparent, disabledColor = Color.Transparent,
+                                        contentColor = COUITheme.colorScheme.labelSecondary),
+                                    insideMargin = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    materialBackdrop = false,
+                                ) {
+                                    Icon(COUIIcons.Sort, null, Modifier.size(14.dp), tint = COUITheme.colorScheme.labelSecondary)
+                                    Spacer(Modifier.width(3.dp))
+                                    Text(if (reverseOrder) "倒序" else "正序", style = COUITheme.textStyles.bodyXS,
+                                        color = COUITheme.colorScheme.labelSecondary)
+                                }
+                            }
+                        }
+                        androidx.compose.runtime.key(reverseOrder) {
+                            CinemaEpisodeStrip(
+                                labels = ordered.map { "第 ${detail.episodes[it].index} 集" },
+                                titles = ordered.map { i -> detail.episodes[i].title.takeIf { t -> t.isNotBlank() && !t.contains("第 ${detail.episodes[i].index} 集") } },
+                                current = ordered.indexOf(state.episodePosition).takeIf { it >= 0 },
+                                onClick = { model.playEpisode(ordered[it]) },
+                                tagPrefix = "episode",
+                                downloaded = { detail.episodes[ordered[it]].id in downloadedEpisodeIds },
+                            )
+                        }
+                    }
+                }
+            }
+            if (detail != null && state.related.isNotEmpty()) {
+                item(key = "related") {
+                    Box(
+                        Modifier.animateItem(
+                            fadeInSpec = androidx.compose.animation.core.tween(
+                                durationMillis = AppMotion.FadeMillis, delayMillis = RelatedFadeDelayMillis, easing = AppMotion.FadeEasing),
+                            placementSpec = detailGlideSpec(),
+                            fadeOutSpec = AppMotion.fadeSpec(),
+                        ),
+                    ) { RelatedWorksSection(state, model, accountModel, horizontalPadding = 16) }
+                }
+            }
+            if (detail != null && detail.cast.isNotEmpty()) {
+                item(key = "cast") {
+                    Box(Modifier.animateItem(fadeInSpec = AppMotion.fadeSpec(), placementSpec = detailGlideSpec(),
+                        fadeOutSpec = AppMotion.fadeSpec()).padding(horizontal = 16.dp)) { CastSection(detail.cast) }
+                }
+            }
+        }
+        DetailStatusBar(list, heroSlot - 48.dp)
+    }
+}
+
+/** 圆形「收藏」：保留原来的忙碌 / 核对 / 已收藏三态（StateSwap 共享规格）。 */
+@Composable
+private fun DetailFavoriteRound(card: DramaCard, favorite: Boolean, model: HongguoViewModel, accountModel: AccountViewModel) {
+    val accountState by accountModel.state.collectAsStateWithLifecycle()
+    val busy = card.id in accountState.favoriteBusyIds
+    val uncertain = card.id in accountState.favoriteUncertainIds
+    val haptics = rememberAppHaptics()
+    val tint = if (favorite) COUITheme.colorScheme.primaryText else COUITheme.colorScheme.labelPrimary
+    CinemaRoundAction(
+        icon = COUIIcons.Favorites,
+        label = when { busy -> "同步中"; uncertain -> "核对"; favorite -> "已收藏"; else -> "收藏" },
+        onClick = { haptics(AppHaptic.Tap); model.toggleFavorite(card) },
+        enabled = !busy,
+        active = favorite,
+        modifier = Modifier.testTag("favorite_toggle"),
+        iconContent = {
+            AnimatedLoadingSwap(
+                loading = busy,
+                spinner = {
+                    CircularProgressIndicator(
+                        colors = ProgressIndicatorDefaults.loadingViewColors(foregroundColor = tint, backgroundColor = Color.Transparent),
+                        strokeWidth = 2.dp, size = 18.dp)
+                },
+                content = {
+                    AnimatedIconSwap(favorite) { fav ->
+                        Icon(if (fav) COUIIcons.FavoritesFill else COUIIcons.Favorites, if (fav) "取消收藏" else "加入收藏",
+                            modifier = Modifier.size(22.dp), tint = if (fav) COUITheme.colorScheme.primaryText else COUITheme.colorScheme.labelPrimary)
+                    }
+                },
+            )
+        },
+    )
+}

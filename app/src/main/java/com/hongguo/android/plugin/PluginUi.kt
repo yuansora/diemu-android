@@ -29,6 +29,7 @@ import io.github.suqi8.coui.kmp.basic.EmptyState
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Image
 import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
 import io.github.suqi8.coui.kmp.icon.extended.Playlist
 import io.github.suqi8.coui.kmp.icon.extended.ScreenMirroring
@@ -59,12 +60,15 @@ internal fun PluginEmptyState(title: String, subtitle: String, modifier: Modifie
 
 /** 混合模式首页的两张入口卡片（COUI Card，图标 + 标题 + 数量）。 */
 @Composable
-internal fun PluginEntriesRow(onAnime: () -> Unit, onTv: () -> Unit, modifier: Modifier = Modifier) {
+internal fun PluginEntriesRow(onVod: () -> Unit, onAnime: () -> Unit, onTv: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val repo = remember(context) { PluginRepository.get(context) }
     val rules by repo.rules.collectAsStateWithLifecycle()
     val playlists by repo.playlists.collectAsStateWithLifecycle()
+    val vodSites by remember(context) { VodRepository.get(context) }.sites.collectAsStateWithLifecycle()
     Row(modifier.fillMaxWidth().testTag("plugin_entries"), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        PluginEntryCard("影视", if (vodSites.isEmpty()) "未添加接口" else "${vodSites.count { it.enabled }} 个接口",
+            COUIIcons.Image, onVod, Modifier.weight(1f).testTag("plugin_entry_vod"))
         PluginEntryCard("动漫", if (rules.isEmpty()) "未添加规则" else "${rules.count { it.enabled }} 条规则",
             COUIIcons.Playlist, onAnime, Modifier.weight(1f).testTag("plugin_entry_anime"))
         PluginEntryCard("电视", if (playlists.isEmpty()) "未添加直播源" else "${playlists.sumOf { it.channelCount }} 个频道",
@@ -95,7 +99,7 @@ internal fun ChannelLogo(url: String, modifier: Modifier = Modifier) {
         Icon(COUIIcons.ScreenMirroring, null, tint = COUITheme.colorScheme.labelTertiary, modifier = Modifier.size(22.dp))
         if (url.isNotBlank()) {
             val context = LocalContext.current
-            val request = remember(context, url) { ImageRequest.Builder(context).data(url).crossfade(120).build() }
+            val request = remember(context, url) { ImageRequest.Builder(context).data(url).crossfade(com.hongguo.android.ui.AppMotion.ImageCrossfadeMillis).build() }
             AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         }
     }

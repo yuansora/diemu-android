@@ -79,6 +79,7 @@ class Sync14Test {
         ContainerGesture.reset()
         ContainerGesture.inProgress = { false }
         ContainerGesture.rootTotalNanos = { 0L }
+        ContainerGesture.gestureProgress = { 0f }
     }
 
     private fun <T> withHarness(lag: () -> FirstFrameLag = { FirstFrameLag() }, block: suspend CoroutineScope.(Harness) -> T): T = runBlocking {
@@ -113,16 +114,23 @@ class Sync14Test {
         return (lo + hi) / 2
     }
 
-    @Test fun standardBack_visualFollowsFinger1to1() = withHarness { h ->
+    /**
+     * d8 重写（按 sync17-d4/d6 现行设计）：标准返回手势进行中容器保持整页（进度 1），只做跟手的预测性返回缩小
+     * （backScale = 1 − 0.1 × 手势进度，照 CapyPlayer / 系统预测性返回），不朝卡片走。
+     */
+    @Test fun standardBack_holdsPageAndScalesWithFinger() = withHarness { h ->
         openFully(h)
         assertEquals(1f, h.p, 1e-3f)
         gesture = true
-        // 第一个手势事件 progress≈0：抓住那一帧不能动
+        var g = 0.01f
+        ContainerGesture.gestureProgress = { g }
         seek(h, 0.01f, false)
         assertTrue("抓住瞬间不跳（${h.p}）", abs(h.p - 1f) < 0.02f)
         for (p in listOf(0.1f, 0.25f, 0.5f, 0.75f)) {
+            g = p
             seek(h, p, false)
-            assertEquals("拖 $p 时可见进度应缩 $p 的路程", 1f - p, h.p, 0.05f)
+            assertEquals("拖 $p 时容器仍是整页", 1f, h.p, 1e-3f)
+            assertEquals("拖 $p 时缩放跟手", 1f - ContainerGesture.BackScaleDepth * p, ContainerGesture.backScale(), 1e-3f)
         }
     }
 
@@ -135,20 +143,26 @@ class Sync14Test {
         }
     }
 
+    /** d8 重写：松手提交后从整页（锚点 v₀ = 1）随提交弹簧的 fraction 单调、无跳变地收向卡片；缩放保持松手时的值。 */
     @Test fun releaseAfterGesture_continuesSmoothlyToCardAndToPageOnCancel() = withHarness { h ->
         openFully(h)
         gesture = true
+        ContainerGesture.gestureProgress = { 0.4f }
         seek(h, 0.01f, false)
         seek(h, 0.4f, false)
         val atRelease = h.p
+        assertEquals(1f, atRelease, 1e-3f)
+        val heldScale = ContainerGesture.backScale()
         gesture = false // 松手：分发器回到 Idle，但锚点保持到转场落定
-        // NavDisplay 提交：fraction 由 400 弹簧推到 1（这里用单调步进模拟）
         var last = atRelease
-        for (f in listOf(0.45f, 0.55f, 0.7f, 0.85f, 0.95f, 1f)) {
-            seek(h, f, false)
+        var f = 0.45f
+        while (f <= 1.0001f) {
+            seek(h, f.coerceAtMost(1f), false)
             assertTrue("提交收尾应单调朝卡片：$last -> ${h.p}", h.p <= last + 1e-4f)
-            assertTrue("收尾不跳：$last -> ${h.p}", last - h.p < 0.2f)
+            assertTrue("收尾不跳：$last -> ${h.p}", last - h.p < 0.12f)
+            assertEquals("提交时保持松手时的缩放", heldScale, ContainerGesture.backScale(), 1e-3f)
             last = h.p
+            f += 0.05f
         }
         assertEquals(0f, h.p, 1e-3f)
     }

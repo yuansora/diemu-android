@@ -6,50 +6,55 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/** sync17-b 下拉露出海报：图层固定不缩放，COUI 回弹只推内容层（含过渡带）。 */
+/**
+ * 下拉露出海报（sync17-b 起；d8 重写：竖屏详情改为照 CapyPlayer 录屏的 CinemaHeroBackdrop）：
+ * 清晰大海报固定在列表背后、只画一次；正常上滚跟随，COUI 回弹下拉时图层不动、不缩放，渐隐带随内容下移露出更多海报。
+ */
 class Sync17PullRevealTest {
-    private val code = listOf(File("src/main/java/com/hongguo/android/DetailScreen.kt"),
-        File("app/src/main/java/com/hongguo/android/DetailScreen.kt")).first { it.exists() }.readText()
+    private fun src(name: String) = listOf(File("src/main/java/com/hongguo/android/$name"),
+        File("app/src/main/java/com/hongguo/android/$name")).first { it.exists() }.readText()
+    private val detail = src("DetailScreen.kt")
+    private val cinema = src("CinemaComponents.kt")
 
-    private fun body(name: String): String {
-        val a = code.indexOf("private fun $name(")
+    private fun body(code: String, name: String): String {
+        val a = code.indexOf("fun $name(")
         val b = code.indexOf("\n}\n", a)
         return code.substring(a, b)
     }
 
     @Test
-    fun blurredCoverIsDrawnOnceInPinnedLayerOutsideTheList() {
-        assertEquals(1, Regex("\\n            DetailPinnedBackdrop\\(\\n").findAll(code).count())
-        assertFalse(code.contains("DetailAmbientBackdrop"))
-        val pinnedAt = code.indexOf("            DetailPinnedBackdrop(")
-        val listAt = code.indexOf("            CouiLazyColumn(", pinnedAt)
-        assertTrue(pinnedAt in 0 until listAt)
-        // hero item 里只有过渡带，不再画封面、也没有 round 16 的向上渐变条。
-        assertTrue(code.contains("DetailHeroFade(slotHeight = backdropHeight, revealHeight = pullRevealHeight)"))
-        assertFalse(code.contains(".offset(y = (-240).dp)"))
-        assertFalse(body("DetailHeroFade").contains("AsyncImage"))
+    fun posterIsDrawnOnceInPinnedLayerOutsideTheList() {
+        val portrait = body(detail, "CinemaDramaPortrait")
+        assertEquals(1, Regex("CinemaHeroBackdrop\\(").findAll(portrait).count())
+        val backdropAt = portrait.indexOf("CinemaHeroBackdrop(")
+        val listAt = portrait.indexOf("CouiLazyColumn(")
+        assertTrue(backdropAt in 0 until listAt)
+        // hero 条目里只有片名块，不再画图。
+        val hero = portrait.substring(portrait.indexOf("item(key = \"hero\")"), portrait.indexOf("item(key = \"title_and_actions\")"))
+        assertFalse(hero.contains("AsyncImage"))
+        assertTrue(hero.contains("CinemaTitleBlock("))
     }
 
     @Test
     fun pinnedLayerFollowsOnlyRealScrollNeverScalesWithPull() {
-        val pinned = body("DetailPinnedBackdrop")
-        // 偏移只在 graphicsLayer 里读，读的是列表真实滚动量（不含 overscroll）。
-        assertTrue(pinned.contains("translationY = -(y ?: 0f)"))
-        assertTrue(code.contains("scrollPx = { if (infoList.firstVisibleItemIndex == 0) infoList.firstVisibleItemScrollOffset.toFloat() else null }"))
-        // 没有随下拉变的缩放：缩放只有模糊余量的固定常数，top 对齐。
-        assertFalse(pinned.contains("scaleX = 1f +"))
-        assertTrue(pinned.contains("alignment = Alignment.TopCenter"))
-        assertTrue(pinned.contains(".height(slotHeight + revealHeight)"))
+        val backdrop = body(cinema, "CinemaHeroBackdrop")
+        // 偏移只在 graphicsLayer 里读（绘制阶段），下拉为正时 layerTranslation 恒为 0。
+        assertTrue(backdrop.contains("translationY = CinemaHeroGeometry.layerTranslation(heroTopPx())"))
+        assertFalse(backdrop.contains("scaleX"))
+        assertTrue(backdrop.contains("alignment = Alignment.TopCenter"))
+        for (pull in listOf(1f, 40f, 300f)) assertEquals(0f, CinemaHeroGeometry.layerTranslation(pull), 0f)
         // 不自己读 overscroll、不自调回弹参数：回弹全是 CouiLazyColumn 里 COUI 自带的。
-        assertFalse(code.contains("COUIOverscrollEffect"))
-        assertFalse(code.contains("overScrollDragFactor"))
+        assertFalse(detail.contains("COUIOverscrollEffect"))
+        assertFalse(detail.contains("overScrollDragFactor"))
     }
 
     @Test
-    fun fadeBandMovesWithContentAndCoversOverdraw() {
-        val fade = body("DetailHeroFade")
-        assertTrue(fade.contains(".offset(y = slotHeight)"))
-        assertTrue(fade.contains(".height(revealHeight)"))
-        assertTrue(fade.contains("1.0f to page"))
+    fun fadeBandMovesWithContentAndStaysInsideFrame() {
+        val backdrop = body(cinema, "CinemaHeroBackdrop")
+        assertTrue(backdrop.contains("CinemaHeroGeometry.fadeBand(slotPx, size.height, heroTopPx())"))
+        assertTrue(backdrop.contains("BlendMode.DstIn"))
+        val (_, end) = CinemaHeroGeometry.fadeBand(1000f, 1300f, 120f)
+        assertEquals(1120f, end, 0f)
+        assertEquals(1300f, CinemaHeroGeometry.fadeBand(1000f, 1300f, 1000f).second, 0f)
     }
 }

@@ -25,11 +25,15 @@ class Sync17cContainerTest {
         }
     }
 
+    /**
+     * d8 重写（按 sync17-d4/d6 现行设计）：起飞那一帧容器整体透明（containerAlpha 0）——画面就是列表里原样的卡片；
+     * 海报层在卡片一端是满的（与卡片海报像素重合，角标不会一帧消失），容器 0 → 0.15 淡入。落定时海报层已交还详情海报。
+     */
     @Test fun firstFrameDrawsNothingOverTheCard() {
-        // 起飞那一帧：页面透明度 0、海报层透明度 0——画面就是列表里原样的卡片，没有黑块。
+        assertEquals(0f, SharedContainerMotion.containerAlpha(0f), 0f)
         assertEquals(0f, SharedContainerMotion.pageAlpha(0f), 0f)
-        assertEquals(0f, SharedContainerMotion.faceAlpha(0f), 0f)
-        // 落定那一帧：海报层已经完全交还给详情页自己的海报。
+        assertEquals(1f, SharedContainerMotion.containerAlpha(SharedContainerMotion.ContainerFadeEnd), 0f)
+        assertEquals(1f, SharedContainerMotion.faceAlpha(0f), 0f)
         assertEquals(0f, SharedContainerMotion.faceAlpha(1f), 0f)
         assertEquals(1f, SharedContainerMotion.anchorAlpha(1f), 0f)
     }
@@ -43,17 +47,27 @@ class Sync17cContainerTest {
         assertEquals(1f, SharedContainerMotion.faceTravel(SharedContainerMotion.FaceTravelEnd), 0f)
     }
 
+    /** d8 重写：海报层与详情海报从不同时可见——海报层在 0.4 前淡尽，详情海报 0.8 后才接回，中间由容器内容交叉淡变。 */
     @Test fun endCrossfadeIsComplementary() {
-        // 0.8 → 1：海报层与详情海报在同一位置交叉淡化，合计始终 1（不透出底下、不叠成更亮）。
-        for (i in 0..20) {
-            val p = .8f + i * .01f
-            assertEquals(1f, SharedContainerMotion.faceAlpha(p) + SharedContainerMotion.anchorAlpha(p), 1e-4f)
+        for (i in 0..1000) {
+            val p = i / 1000f
+            val face = SharedContainerMotion.faceAlpha(p)
+            val anchor = SharedContainerMotion.anchorAlpha(p)
+            assertTrue("p=$p 两份海报同时可见", face == 0f || anchor == 0f)
         }
+        assertEquals(0f, SharedContainerMotion.faceAlpha(.4f), 0f)
+        assertEquals(0f, SharedContainerMotion.anchorAlpha(.8f), 0f)
     }
 
+    /** d8 重写：海报层只在卡片一端（0.12 以下满），之后单调淡出、无回弹。 */
     @Test fun faceIsFullyOpaqueWhileTravelling() {
-        assertEquals(1f, SharedContainerMotion.faceAlpha(.3f), 0f)
-        assertEquals(1f, SharedContainerMotion.faceAlpha(.6f), 0f)
+        assertEquals(1f, SharedContainerMotion.faceAlpha(.12f), 0f)
+        var last = 1f
+        for (i in 0..100) {
+            val a = SharedContainerMotion.faceAlpha(i / 100f)
+            assertTrue(a <= last + 1e-6f)
+            last = a
+        }
     }
 
     @Test fun fitRectMatchesContentScaleFit() {

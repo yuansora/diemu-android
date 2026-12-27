@@ -18,6 +18,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -196,8 +198,22 @@ internal fun LazyListScope.channelCards(
     onPlay: (Int) -> Unit,
 ) {
     val chunks = channels.indices.chunked(RowsPerCard)
-    itemsIndexed(chunks, key = { index, _ -> "${keyPrefix}_$index" }) { _, indices ->
-        Card(Modifier.padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+    // d8：以前每 30 行一张独立卡片、卡间 16dp 空隙，长列表看起来一截一截断开。现在各段首尾相接拼成一张连续卡片：
+    // 首段上圆角、末段下圆角、中间直角，同一 COUI 卡片底色，仍按段懒加载。
+    itemsIndexed(chunks, key = { index, _ -> "${keyPrefix}_$index" }) { chunkIndex, indices ->
+        val first = chunkIndex == 0
+        val last = chunkIndex == chunks.lastIndex
+        val r = io.github.suqi8.coui.kmp.basic.CardDefaults.CornerRadius
+        val shape = when {
+            first && last -> io.github.suqi8.coui.kmp.squircle.SquircleShape(r)
+            first -> androidx.compose.foundation.shape.RoundedCornerShape(topStart = r, topEnd = r)
+            last -> androidx.compose.foundation.shape.RoundedCornerShape(bottomStart = r, bottomEnd = r)
+            else -> androidx.compose.ui.graphics.RectangleShape
+        }
+        androidx.compose.foundation.layout.Box(
+            Modifier.padding(horizontal = 16.dp).padding(bottom = if (last) 16.dp else 0.dp)
+                .clip(shape).background(COUITheme.colorScheme.cardBackground).testTag("tv_channel_segment"),
+        ) {
             CardListGroup {
                 indices.forEach { index ->
                     val ref = channels[index]

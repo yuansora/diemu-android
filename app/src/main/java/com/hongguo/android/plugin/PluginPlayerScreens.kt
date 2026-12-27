@@ -58,12 +58,12 @@ import kotlin.math.abs
 private val White = Color.White
 
 @Composable
-private fun OverlayButton(text: String, onClick: () -> Unit) {
+internal fun OverlayButton(text: String, onClick: () -> Unit) {
     TextButton(text, onClick = onClick, colors = ButtonDefaults.textButtonColorsTransparent(), minWidth = 0.dp)
 }
 
 @Composable
-private fun BufferingSpinner() {
+internal fun BufferingSpinner() {
     CircularProgressIndicator(size = 28.dp, strokeWidth = 2.dp,
         colors = ProgressIndicatorDefaults.loadingViewColors(foregroundColor = White, backgroundColor = Color.Transparent))
 }

@@ -82,11 +82,14 @@ enum class AppTab {
     NEW_DRAMA_CALENDAR, DOWNLOADS, DOWNLOAD_SETTINGS, WATCH_STATS,
     // sync17-d7：插件源页面（源管理、混合模式的动漫 / 电视入口页、动漫详情、两个插件播放页）。
     SOURCE_MANAGER, ANIME_HUB, ANIME_DETAIL, ANIME_PLAYER, TV_HUB, TV_PLAYER,
+    // d8：影视（苹果CMS / TVBox）。
+    VOD_HUB, VOD_CATEGORY, VOD_DETAIL, VOD_PLAYER, ANIME_SEARCH,
 }
 
 /** sync17-d7：插件源页面，返回目标记在 [HongguoViewModel] 的 pluginOrigins 里。 */
 fun AppTab.isPluginPage(): Boolean = when (this) {
-    AppTab.SOURCE_MANAGER, AppTab.ANIME_HUB, AppTab.ANIME_DETAIL, AppTab.ANIME_PLAYER, AppTab.TV_HUB, AppTab.TV_PLAYER -> true
+    AppTab.SOURCE_MANAGER, AppTab.ANIME_HUB, AppTab.ANIME_DETAIL, AppTab.ANIME_PLAYER, AppTab.TV_HUB, AppTab.TV_PLAYER,
+    AppTab.VOD_HUB, AppTab.VOD_CATEGORY, AppTab.VOD_DETAIL, AppTab.VOD_PLAYER, AppTab.ANIME_SEARCH -> true
     else -> false
 }
 

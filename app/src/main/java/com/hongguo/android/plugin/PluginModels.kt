@@ -9,6 +9,8 @@ package com.hongguo.android.plugin
 /** 内容模式：决定首页 / 发现 / 搜索显示什么。短剧 = 原样（默认）。 */
 enum class ContentMode(val label: String) {
     DRAMA("短剧"),
+    /** d8：影视（用户自己添加的苹果CMS / TVBox 站点）。持久化按 name，调整顺序不影响已存设置。 */
+    VOD("影视"),
     ANIME("动漫"),
     TV("电视"),
     MIXED("混合");

@@ -220,7 +220,7 @@ class MainActivity : ComponentActivity() {
                     LocalAppNotice provides appNotice,
                     // sync17-d7：混合模式才提供首页入口与搜索追加结果；其余模式为 null，短剧页面不变。
                     com.hongguo.android.plugin.LocalPluginHomeEntries provides if (contentMode == com.hongguo.android.plugin.ContentMode.MIXED) ({
-                        com.hongguo.android.plugin.PluginEntriesRow(onAnime = { model.selectTab(AppTab.ANIME_HUB) }, onTv = { model.selectTab(AppTab.TV_HUB) })
+                        com.hongguo.android.plugin.PluginEntriesRow(onVod = { model.selectTab(AppTab.VOD_HUB) }, onAnime = { model.selectTab(AppTab.ANIME_HUB) }, onTv = { model.selectTab(AppTab.TV_HUB) })
                     }) else null,
                     com.hongguo.android.plugin.LocalPluginSearchSection provides if (contentMode == com.hongguo.android.plugin.ContentMode.MIXED) ({ query ->
                         com.hongguo.android.plugin.PluginSearchSection(query, model)
@@ -480,8 +480,10 @@ class MainActivity : ComponentActivity() {
                                         val tabState = if (state.tab == resolvedTab) state else state.copy(tab = resolvedTab)
                                         when (keyTab) {
                                             // sync17-d7：动漫 / 电视内容模式下，首页、发现、搜索换成插件源页面。
-                                            AppTab.HOME -> if (contentMode == com.hongguo.android.plugin.ContentMode.ANIME) {
-                                                com.hongguo.android.plugin.AnimeBrowseScreen(model, com.hongguo.android.plugin.PluginPageKind.Home)
+                                            AppTab.HOME -> if (contentMode == com.hongguo.android.plugin.ContentMode.VOD) {
+                                                com.hongguo.android.plugin.VodBrowseScreen(model, com.hongguo.android.plugin.PluginPageKind.Home)
+                                            } else if (contentMode == com.hongguo.android.plugin.ContentMode.ANIME) {
+                                                com.hongguo.android.plugin.AnimeCinemaHome(model, com.hongguo.android.plugin.PluginPageKind.Home)
                                             } else if (contentMode == com.hongguo.android.plugin.ContentMode.TV) {
                                                 com.hongguo.android.plugin.TvBrowseScreen(model, com.hongguo.android.plugin.PluginPageKind.Home)
                                             } else when (layout) {
@@ -497,7 +499,9 @@ class MainActivity : ComponentActivity() {
                                                     HomeScreen(state, model)
                                                 }
                                             }
-                                            AppTab.CATEGORY -> if (contentMode == com.hongguo.android.plugin.ContentMode.ANIME) {
+                                            AppTab.CATEGORY -> if (contentMode == com.hongguo.android.plugin.ContentMode.VOD) {
+                                                com.hongguo.android.plugin.VodDiscoverScreen(model)
+                                            } else if (contentMode == com.hongguo.android.plugin.ContentMode.ANIME) {
                                                 com.hongguo.android.plugin.AnimeDiscoverScreen(model)
                                             } else if (contentMode == com.hongguo.android.plugin.ContentMode.TV) {
                                                 com.hongguo.android.plugin.TvDiscoverScreen(model)
@@ -508,7 +512,9 @@ class MainActivity : ComponentActivity() {
                                             }
                                             AppTab.RANK -> RankScreen(state, model)
                                             AppTab.NEW_DRAMA_CALENDAR -> NewDramaCalendarScreen(model, accountModel)
-                                            AppTab.SEARCH -> if (contentMode == com.hongguo.android.plugin.ContentMode.ANIME) {
+                                            AppTab.SEARCH -> if (contentMode == com.hongguo.android.plugin.ContentMode.VOD) {
+                                                com.hongguo.android.plugin.VodBrowseScreen(model, com.hongguo.android.plugin.PluginPageKind.Search)
+                                            } else if (contentMode == com.hongguo.android.plugin.ContentMode.ANIME) {
                                                 com.hongguo.android.plugin.AnimeBrowseScreen(model, com.hongguo.android.plugin.PluginPageKind.Search)
                                             } else if (contentMode == com.hongguo.android.plugin.ContentMode.TV) {
                                                 com.hongguo.android.plugin.TvBrowseScreen(model, com.hongguo.android.plugin.PluginPageKind.Search)
@@ -573,11 +579,16 @@ class MainActivity : ComponentActivity() {
                                             AppTab.LOCAL_FAVORITES -> LocalFavoritesScreen(tabState, model)
                                             // sync17-d7：插件源页面。
                                             AppTab.SOURCE_MANAGER -> com.hongguo.android.plugin.SourceManagerScreen { model.closePluginPage(AppTab.SOURCE_MANAGER) }
-                                            AppTab.ANIME_HUB -> com.hongguo.android.plugin.AnimeBrowseScreen(model, com.hongguo.android.plugin.PluginPageKind.Hub)
+                                            AppTab.ANIME_HUB -> com.hongguo.android.plugin.AnimeCinemaHome(model, com.hongguo.android.plugin.PluginPageKind.Hub)
                                             AppTab.TV_HUB -> com.hongguo.android.plugin.TvBrowseScreen(model, com.hongguo.android.plugin.PluginPageKind.Hub)
                                             AppTab.ANIME_DETAIL -> com.hongguo.android.plugin.AnimeDetailScreen(model)
                                             AppTab.ANIME_PLAYER -> com.hongguo.android.plugin.AnimePlayerScreen(model)
                                             AppTab.TV_PLAYER -> com.hongguo.android.plugin.TvPlayerScreen(model)
+                                            AppTab.VOD_HUB -> com.hongguo.android.plugin.VodBrowseScreen(model, com.hongguo.android.plugin.PluginPageKind.Hub)
+                                            AppTab.VOD_CATEGORY -> com.hongguo.android.plugin.VodCategoryScreen(model)
+                                            AppTab.VOD_DETAIL -> com.hongguo.android.plugin.VodDetailScreen(model)
+                                            AppTab.VOD_PLAYER -> com.hongguo.android.plugin.VodPlayerScreen(model)
+                                            AppTab.ANIME_SEARCH -> com.hongguo.android.plugin.AnimeBrowseScreen(model, com.hongguo.android.plugin.PluginPageKind.Results)
                                         }
                                         }
                                     }

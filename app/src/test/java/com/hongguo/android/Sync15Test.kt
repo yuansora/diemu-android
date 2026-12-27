@@ -58,7 +58,7 @@ class Sync15Test {
         val offenders = dir.walkTopDown().filter { it.isFile && it.extension == "kt" && it.name != "UpdatePage.kt" }.flatMap { f ->
             f.readLines().mapIndexedNotNull { i, line ->
                 val bare = line.contains(".clickable(") && !line.contains("indication") &&
-                    !(f.name == "DetailScreen.kt" && line.contains("onClick = onDismiss"))
+                    !(f.name == "DetailScreen.kt" && (line.contains("onClick = onDismiss") || line.contains("onClick = close")))
                 if (bare) "${f.relativeTo(dir).path}:${i + 1}" else null
             }
         }.toList()

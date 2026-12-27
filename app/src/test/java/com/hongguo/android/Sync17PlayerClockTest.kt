@@ -49,7 +49,7 @@ class Sync17PlayerClockTest {
     fun rollingClockUsesCouiRollingNumberPerFieldNoHandRolledAnimation() {
         val code = listOf(File("src/main/java/com/hongguo/android/EpisodePlayerScreen.kt"),
             File("app/src/main/java/com/hongguo/android/EpisodePlayerScreen.kt")).first { it.exists() }.readText()
-        val a = code.indexOf("private fun PlayerRollingClock(")
+        val a = code.indexOf("fun PlayerRollingClock(")
         val body = code.substring(a, code.indexOf("\n}\n", a))
         assertEquals(3, Regex("RollingNumber\\(").findAll(body).count())
         assertTrue(body.contains("RollingNumber(parts.minutes, rollOnesDigit = true, minDigits = 2"))

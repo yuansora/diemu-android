@@ -636,7 +636,7 @@ private fun UpdatePageContent(
                     }
                 },
                 actions = {
-                    Box {
+                    if (!BuildConfig.DIEMU_BRAND) Box {
                         // Open-only, like the COUI demo's popup anchors and this
                         // app's account menu: closing is the popup's own job (its
                         // full-screen outside-tap catcher, item selection, back).
@@ -733,6 +733,11 @@ private fun UpdatePageContent(
                     // 两块内容原地交叉淡变，没有位移飞入（需求 4），也不用等对方结束（需求 1/3）。
                     // 绘制顺序即层级：资料区在卡片之下（卡片放大时盖住正在淡出的资料区——sync8 问题 5 的底层重影不会回来），
                     // 面板在卡片之上（它本来就压住卡片底边 16dp）。
+                    // d13（用户截图「关于软件 布局有点不太合理」）：叠幕没有更新渠道——不画 d 轮次 hero 卡、孤立的「软件版本」行与
+                    // 底部重复的 logo 区；整页就是 COUI 关于页结构：顶部 AppInfoPreference（logo + 名称 + 版本一处）+ 分组列表。
+                    if (BuildConfig.DIEMU_BRAND) {
+                        AboutSoftwareSection(Modifier.widthIn(max = UpdateWidth).fillMaxWidth())
+                    } else
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                         // sync10：两块内容都常驻组合（sync9 用 AnimatedVisibility，每次翻转都要现组合 / 销毁整块面板，
                         // 翻转那一帧主线程卡 100–150ms，就是快速连点时的停帧）。淡入淡出仍是 fadeIn()/fadeOut() 的库默认

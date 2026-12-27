@@ -1254,9 +1254,10 @@ internal fun AboutSoftwareSection(modifier: Modifier = Modifier) {
         // 图标是叠幕胶片 launcher 图。红果 flavor 保持原来的无图标标题块。
         if (BuildConfig.DIEMU_BRAND) io.github.suqi8.coui.kmp.preference.AppInfoPreference(
             appName = stringResource(R.string.settings_about_app_name),
-            appVersion = stringResource(R.string.settings_about_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
+            // d13：版本只在这里出现一处（0.01 beta N），Build 号放进下面「软件版本」行。
+            appVersion = BuildConfig.VERSION_NAME,
             icon = { androidx.compose.foundation.Image(painterResource(R.drawable.ic_logo), null, Modifier.fillMaxSize()) },
-            modifier = Modifier.padding(top = 24.dp).testTag("about_app_info"),
+            modifier = Modifier.padding(top = 8.dp).testTag("about_app_info"),
         ) else Column(
             modifier = Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 20.dp).testTag("about_app_info"),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1279,6 +1280,24 @@ internal fun AboutSoftwareSection(modifier: Modifier = Modifier) {
         // 引导关闭动画没走完就再点时，旧的 onDismissFinished 不能把刚重新打开的对话框拆掉（之前「点不开」的原因）。
         var showGuide by remember { mutableStateOf(false) }
         var guideComposed by remember { mutableStateOf(false) }
+        // d13（用户「关于软件 布局有点不太合理」）：版本信息进 COUI 卡片列表，按 ColorOS「关于本机」排在最前。
+        if (BuildConfig.DIEMU_BRAND) SettingsGroup(title = "软件信息") {
+            item {
+                BasicComponent(
+                    title = "软件版本",
+                    endActions = { SettingsValueText("${BuildConfig.VERSION_NAME} · Build ${BuildConfig.VERSION_CODE}") },
+                    modifier = Modifier.testTag("about_version_row"),
+                )
+            }
+            item {
+                BasicComponent(
+                    title = "检查更新",
+                    summary = "测试版暂无更新渠道",
+                    enabled = false,
+                    modifier = Modifier.testTag("about_check_update"),
+                )
+            }
+        }
         SettingsGroup(title = "使用帮助") {
             item {
                 ArrowPreference(

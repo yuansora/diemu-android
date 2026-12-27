@@ -803,6 +803,31 @@ internal fun HongguoViewModel.openDramaShared(card: DramaCard) {
     openDrama(card)
 }
 
+/**
+ * d13（用户「为什么动漫源的地方没有一镜到底动画」）：动漫 / 影视详情是一个 tab 页（ANIME_DETAIL / VOD_DETAIL），
+ * 同一页每次换内容，所以共享键按页算（[pluginSharedKey]）；页面里所有可点的海报 / 继续观看卡都用这个键登记
+ * （[LocalPluginSharedKey]），点中哪张由 [ContainerSourceNode] 记下的「最近被按下的那张」决定，返回落回同一张。
+ * 其余（容器变换、海报层、预测性返回）与短剧 openDramaShared 完全同一套。
+ */
+internal fun pluginSharedKey(tab: AppTab): String = "plugin_${tab.name}"
+
+internal val LocalPluginSharedKey = androidx.compose.runtime.staticCompositionLocalOf<String?> { null }
+
+/** 轮播大图这类贴边、无圆角的源（同 CardsScreens 轮播的写法）。 */
+internal fun sharedContainerSourceModifier(key: String): Modifier = Modifier.sharedContainerSource(key, cornerRadius = 0.dp, squircle = false)
+
+internal val PluginSharedTabs = setOf(AppTab.ANIME_DETAIL, AppTab.VOD_DETAIL)
+
+internal fun HongguoViewModel.openPluginShared(tab: AppTab, cover: String?) {
+    PlayerLaunchOrigin.disarm()
+    ++SharedContainerOrigin.openToken
+    val app = getApplication<android.app.Application>()
+    SharedContainerOrigin.armFrom(pluginSharedKey(tab)) {
+        cover?.takeIf { it.isNotBlank() }?.let { PosterColors.memoryBitmap(app, it)?.asImageBitmap() }
+    }
+    selectTab(tab)
+}
+
 /** 收藏 / 观看历史 / 片单条目：没有续播点时进详情（一镜到底）；有续播点时照旧直接进播放器。 */
 internal fun HongguoViewModel.openLibraryShared(entry: LibraryEntry) {
     // 没有续播点：进详情页（卡片 → 详情的一镜到底）。有续播点：直接进播放器——sync9（方案 a）起走黑容器带海报的

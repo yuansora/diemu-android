@@ -311,6 +311,12 @@ class VodRepository private constructor(private val app: Context) {
         scope.launch { persistHistory() }
     }
 
+    /** d13：继续观看删除后的「撤销」。 */
+    fun restoreHistory(entry: VodHistoryEntry) {
+        _history.update { list -> (list.filterNot { it.id == entry.id } + entry).sortedByDescending { it.updatedAt }.take(MaxHistory) }
+        scope.launch { persistHistory() }
+    }
+
     // ---------------- 持久化 ----------------
 
     private fun idOf(api: String): String = MessageDigest.getInstance("SHA-1").digest(api.trim().toByteArray())

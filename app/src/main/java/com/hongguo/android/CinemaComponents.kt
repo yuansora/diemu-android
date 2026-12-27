@@ -332,9 +332,11 @@ internal fun CinemaPosterCard(
     cardModifier: Modifier = Modifier,
 ) {
     val colors = COUITheme.colorScheme
+    // d13：动漫 / 影视页里的海报卡是一镜到底的源（键由所在页面提供，见 LocalPluginSharedKey）。
+    val shareKey = LocalPluginSharedKey.current
     Column(modifier.width(width), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        DiemuImageCard(onClick = onClick, modifier = cardModifier) {
-            Box(posterModifier.fillMaxWidth().aspectRatio(ratio)) {
+        DiemuImageCard(onClick = onClick, modifier = (if (shareKey != null) Modifier.sharedContainerSource(shareKey, DiemuMaterial.CardRadius) else Modifier).then(cardModifier)) {
+            Box((if (shareKey != null) Modifier.sharedPosterSource(shareKey, 0.dp) else Modifier).then(posterModifier).fillMaxWidth().aspectRatio(ratio)) {
                 val request = rememberCrossfadeRequest(cover)
                 if (request != null) AsyncImage(request, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 if (!badge.isNullOrBlank()) CinemaBadge(badge, Modifier.align(Alignment.TopEnd).padding(6.dp))
@@ -375,13 +377,16 @@ internal fun CinemaContinueCard(
     width: Dp = 220.dp,
     cardModifier: Modifier = Modifier,
     posterModifier: Modifier = Modifier,
+    onLongPress: (() -> Unit)? = null,
 ) {
     val colors = COUITheme.colorScheme
+    val shareKey = LocalPluginSharedKey.current
     Column(modifier.width(width), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        DiemuImageCard(onClick = onClick, modifier = cardModifier) {
+        DiemuImageCard(onClick = onClick, modifier = (if (shareKey != null) Modifier.sharedContainerSource(shareKey, DiemuMaterial.CardRadius) else Modifier).then(cardModifier),
+            onLongPress = onLongPress) {
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
                 val request = rememberCrossfadeRequest(cover)
-                if (request != null) AsyncImage(request, title, posterModifier.fillMaxSize(), contentScale = ContentScale.Crop,
+                if (request != null) AsyncImage(request, title, (if (shareKey != null) Modifier.sharedPosterSource(shareKey, 0.dp) else Modifier).then(posterModifier).fillMaxSize(), contentScale = ContentScale.Crop,
                     alignment = Alignment.TopCenter)
                 DiemuImageScrim()
                 if (!badge.isNullOrBlank()) CinemaBadge(badge, Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 10.dp), leadingPlay = true)
@@ -440,8 +445,17 @@ internal fun CinemaEpisodeStrip(
     modifier: Modifier = Modifier,
     tagPrefix: String = "cinema_episode",
     downloaded: (Int) -> Boolean = { false },
+    /**
+     * d13（用户截图 1000025973「我想要选集那展示那集的图片」）：每集的图。源 / 规则没有单集图时调用方传作品海报（裁成 16:9）兜底；
+     * 为空时退回旧的纯文字卡。
+     */
+    image: (Int) -> String? = { null },
 ) {
     val colors = COUITheme.colorScheme
+    if (labels.indices.any { !image(it).isNullOrBlank() }) {
+        CinemaEpisodeImageStrip(labels, titles, current, onClick, modifier, tagPrefix, downloaded, image)
+        return
+    }
     val state = rememberLazyListState(initialFirstVisibleItemIndex = ((current ?: 0) - 1).coerceAtLeast(0))
     LaunchedEffect(labels.size) {
         if (current != null && current in labels.indices) state.scrollToItem((current - 1).coerceAtLeast(0))
@@ -480,6 +494,53 @@ internal fun CinemaEpisodeStrip(
                             style = COUITheme.textStyles.bodyXS, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+/** d13：图片选集卡（16:9 图 + 集名，正在看 = 图上「▶ 正在看」角标 + 选中描边；同继续观看卡材质）。 */
+@Composable
+private fun CinemaEpisodeImageStrip(
+    labels: List<String>,
+    titles: List<String?>,
+    current: Int?,
+    onClick: (Int) -> Unit,
+    modifier: Modifier,
+    tagPrefix: String,
+    downloaded: (Int) -> Boolean,
+    image: (Int) -> String?,
+) {
+    val colors = COUITheme.colorScheme
+    val state = rememberLazyListState(initialFirstVisibleItemIndex = ((current ?: 0) - 1).coerceAtLeast(0))
+    LaunchedEffect(labels.size) {
+        if (current != null && current in labels.indices) state.scrollToItem((current - 1).coerceAtLeast(0))
+    }
+    LazyRow(
+        modifier = modifier.fillMaxWidth().testTag("${tagPrefix}_strip"),
+        state = state,
+        contentPadding = PaddingValues(horizontal = DiemuMaterial.PageMargin),
+        horizontalArrangement = Arrangement.spacedBy(DiemuMaterial.ItemGap),
+    ) {
+        itemsIndexed(labels, key = { index, _ -> index }) { index, label ->
+            val selected = index == current
+            Column(Modifier.width(168.dp).testTag("${tagPrefix}_$index"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                DiemuImageCard(onClick = { onClick(index) }, selected = selected) {
+                    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(colors.cardBackground)) {
+                        val request = image(index)?.takeIf { it.isNotBlank() }?.let { rememberCrossfadeRequest(it) }
+                        if (request != null) AsyncImage(request, label, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        DiemuImageScrim()
+                        if (selected) CinemaBadge("正在看", Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 8.dp), leadingPlay = true)
+                        else if (downloaded(index)) CinemaBadge("已下载", Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 8.dp))
+                    }
+                }
+                Column(Modifier.padding(horizontal = 2.dp)) {
+                    Text(label, color = if (selected) colors.primaryText else colors.labelPrimary, style = DiemuMaterial.CardTitle,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val sub = titles.getOrNull(index)
+                    if (!sub.isNullOrBlank()) Text(sub, color = colors.labelSecondary, style = DiemuMaterial.CardSub,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

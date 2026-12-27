@@ -138,7 +138,10 @@ internal fun cinemaPageTone(url: String?): Color {
         Color(if (dark) PosterColorMath.liftAboveLstar(tone, PosterColorMath.lstar(colors.backgroundWithCard.toArgb())) else tone)
     } ?: colors.backgroundWithCard
     // 轮播翻页时底色平滑过渡（COUI 选择色 300ms），不跳色。
+    // d13：首页当前那张就是全局种子（AppTintSeed）时，直接用全局取色的同一条补间（GlobalTint），与发现 / 片单 / 我的 /
+    // 底栏同一帧变化；否则（取色关闭等）才自己补间。
     val tone by animateColorAsState(target, AppMotion.selectColorSpec(), label = "cinemaHomeTone")
+    if (enabled && url == AppTintSeed.url) GlobalTint.pageNow?.let { return it }
     return tone
 }
 
@@ -200,7 +203,12 @@ internal fun CinemaHomePage(
             Column(Modifier.fillMaxWidth()) {
                 Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars))
                 Row(
-                    Modifier.fillMaxWidth().height(52.dp).padding(start = if (LocalHomeSourceChip.current != null) 12.dp else 20.dp, end = 8.dp),
+                    // d13（用户截图 1000025971「那个按钮位置不太对要和别的页面对齐」）：照 COUI TopAppBar 的槽位——
+                    // 收起高 52dp（TopAppBarDefaults.CollapsedHeight）、左右 16dp（HorizontalPaddingCompact，源胶囊图标圆与
+                    // 返回钮同一条竖线：胶囊自带 2dp 起始内距，所以这里 14dp）、action 之间 ActionItemSpacing。
+                    Modifier.fillMaxWidth().height(io.github.suqi8.coui.kmp.basic.TopAppBarDefaults.CollapsedHeight)
+                        .padding(start = if (LocalHomeSourceChip.current != null) 14.dp else 20.dp,
+                            end = io.github.suqi8.coui.kmp.basic.TopAppBarDefaults.HorizontalPaddingCompact),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // 操作图标：压在轮播大图上是白色，顶栏凝光出来后换成主文字色。
@@ -208,7 +216,10 @@ internal fun CinemaHomePage(
                     val sourceChip = LocalHomeSourceChip.current
                     if (sourceChip != null) {
                         // d11 统一首页：左上角源胶囊常驻（CapyPlayer 同位），取代「首页 / 动漫 / 影视」标题与来源小胶囊。
-                        Box(Modifier.weight(1f, fill = false)) { sourceChip(lerp(Color.White, colors.labelPrimary, p)) }
+                        // d13：根因——以前胶囊 weight(1f, fill = false) 再加一个 Spacer.weight(1f)，两者平分剩余宽度、胶囊又不占满，
+                        // 多出来的半份空白被留在行尾，右上「观看历史」钮因此被推离右边缘约 40dp（与其他页面的顶栏 action 不对齐）。
+                        // 现在胶囊这一格占满剩余宽度（内容靠左），action 贴在 COUI 的 16dp 右边距上。
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { sourceChip(lerp(Color.White, colors.labelPrimary, p)) }
                     } else {
                         Text(title, color = colors.labelPrimary, style = COUITheme.textStyles.headlineXS.copy(fontWeight = FontWeight.Bold),
                             maxLines = 1, modifier = Modifier.graphicsLayer { alpha = progress() })
@@ -217,8 +228,11 @@ internal fun CinemaHomePage(
                             CinemaSourcePill(pill, onPill, Modifier.graphicsLayer { alpha = progress() })
                         }
                     }
-                    Spacer(Modifier.weight(1f))
-                    actions(lerp(Color.White, colors.labelPrimary, p))
+                    if (sourceChip == null) Spacer(Modifier.weight(1f))
+                    Row(horizontalArrangement = Arrangement.spacedBy(io.github.suqi8.coui.kmp.basic.TopAppBarDefaults.ActionItemSpacing),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        actions(lerp(Color.White, colors.labelPrimary, p))
+                    }
                 }
                 // COUI 凝光的延伸带（TopAppBarGlowDefaults.ExtraHeight）：内容在这里渐进变清晰，不再硬切。
                 Spacer(Modifier.height(TopAppBarGlowDefaults.ExtraHeight))
@@ -314,8 +328,9 @@ internal fun CinemaCarousel(
                 // 顶部压暗（状态栏 / 白色图标可读），底部渐隐进整页底色。
                 Box(Modifier.fillMaxWidth().height(height * 0.28f).background(
                     Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.36f), 1f to Color.Transparent)))
-                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(height * 0.5f).background(
-                    Brush.verticalGradient(0f to tone.copy(alpha = 0f), 0.62f to tone.copy(alpha = 0.86f), 1f to tone)))
+                // d13（用户截图 1000025975「轮番图和下面这里过渡自然一点」）：更长、更缓的渐隐（缓入曲线多段色标），
+                // 海报溶进取色底，不再在 62% 处陡然变实。
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(height * 0.62f).background(CinemaFadeBrush(tone)))
                 Column(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 28.dp).padding(bottom = 34.dp)
                         .graphicsLayer { alpha = cinemaCarouselTextAlpha(scrolled(), heightPx) },
@@ -330,6 +345,12 @@ internal fun CinemaCarousel(
                 }
             }
         }
+        // d13：截图 1000025975 的硬边根因——列表上滚时视差把整张图（连同它底部的渐隐）往下推出了槽位，槽位下沿露出的是
+        // 图中段、被 clipToBounds 直接截断。槽位底部再叠一层不随视差移动的渐隐，透明度随上滚出现（静止时为 0，不压片名）。
+        val fadeHeightPx = heightPx * 0.62f
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(height * 0.62f)
+            .graphicsLayer { alpha = (scrolled() / (fadeHeightPx * 0.25f)).coerceIn(0f, 1f) }
+            .background(CinemaFadeBrush(tone)))
         if (slides.size > 1) PageIndicator(
             pagerState = pager,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)
@@ -380,6 +401,17 @@ internal fun CinemaCategoryCard(
 internal object FeedCovers {
     val covers = androidx.compose.runtime.mutableStateMapOf<String, String>()
 }
+
+/** d13：轮播底部溶进整页底色的渐隐（近似缓入曲线的多段色标，CapyPlayer 式长渐隐）。 */
+internal fun CinemaFadeBrush(tone: Color): Brush = Brush.verticalGradient(
+    0f to tone.copy(alpha = 0f),
+    0.25f to tone.copy(alpha = 0.10f),
+    0.45f to tone.copy(alpha = 0.32f),
+    0.62f to tone.copy(alpha = 0.58f),
+    0.78f to tone.copy(alpha = 0.82f),
+    0.9f to tone.copy(alpha = 0.95f),
+    1f to tone,
+)
 
 /** 首页轮播尺寸（BoxWithConstraints 外的屏幕量）。 */
 @Composable

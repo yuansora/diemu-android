@@ -26,6 +26,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hongguo.android.AppTab
+import com.hongguo.android.openPluginShared
+import com.hongguo.android.LocalPluginSharedKey
+import com.hongguo.android.pluginSharedKey
 import com.hongguo.android.CinemaCarousel
 import com.hongguo.android.CinemaContinueCard
 import com.hongguo.android.CinemaHomePage
@@ -65,7 +68,7 @@ internal fun bangumiDaysFromToday(days: List<BangumiDay>, today: Int): List<Bang
     days.sortedBy { (it.weekday - today + 7) % 7 }
 
 @Composable
-private fun rememberBangumi(): BangumiClient {
+internal fun rememberBangumi(): BangumiClient {
     val context = LocalContext.current
     return remember(context) { VodRepository.get(context).bangumi }
 }
@@ -123,10 +126,10 @@ internal fun AnimeCinemaHome(model: HongguoViewModel, kind: PluginPageKind) {
     val openSubject: (BangumiSubject) -> Unit = { s ->
         bangumi.seed(s.title, s)
         repo.openAnimeSubject(s.title, subject = s)
-        model.selectTab(AppTab.ANIME_DETAIL)
+        model.openPluginShared(AppTab.ANIME_DETAIL, s.cover)
     }
     val enabled = rules.count { it.enabled }
-    CinemaHomePage(
+    androidx.compose.runtime.CompositionLocalProvider(LocalPluginSharedKey provides pluginSharedKey(AppTab.ANIME_DETAIL)) { CinemaHomePage(
         list = list,
         tone = tone,
         title = "动漫",
@@ -144,7 +147,8 @@ internal fun AnimeCinemaHome(model: HongguoViewModel, kind: PluginPageKind) {
         },
     ) {
         if (slides.isNotEmpty()) item(key = "carousel") {
-            CinemaCarousel(slides, pager, list, height, tone, onClick = { i -> todayItems.getOrNull(i)?.let(openSubject) })
+            CinemaCarousel(slides, pager, list, height, tone, onClick = { i -> todayItems.getOrNull(i)?.let(openSubject) },
+                slideModifier = { com.hongguo.android.sharedContainerSourceModifier(pluginSharedKey(AppTab.ANIME_DETAIL)) })
         } else item(key = "spacer") { Spacer(Modifier.statusBarsPadding().height(56.dp)) }
         if (loaded && rules.isEmpty()) item(key = "empty") {
             PluginEmptyState("还没有动漫规则", "在「源管理」里导入 Kazumi 兼容规则（粘贴 JSON、规则地址或规则仓库地址）后，点下面的番剧就能在规则里搜索和观看。",
@@ -163,7 +167,7 @@ internal fun AnimeCinemaHome(model: HongguoViewModel, kind: PluginPageKind) {
                         onClick = {
                             repo.openAnimeSubject(entry.title, meta[entry.title.trim()],
                                 AnimeSearchItem(entry.ruleName, entry.title, entry.src), entry.road)
-                            model.selectTab(AppTab.ANIME_DETAIL)
+                            model.openPluginShared(AppTab.ANIME_DETAIL, meta[entry.title.trim()]?.cover)
                         },
                         modifier = Modifier.testTag("anime_continue"),
                     )
@@ -199,7 +203,7 @@ internal fun AnimeCinemaHome(model: HongguoViewModel, kind: PluginPageKind) {
             Text("番剧信息来自 Bangumi 番组计划", Modifier.padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin), style = COUITheme.textStyles.bodyXS,
                 color = COUITheme.colorScheme.labelTertiary)
         }
-    }
+    } }
 }
 
 /**

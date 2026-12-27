@@ -489,6 +489,12 @@ class PluginRepository private constructor(private val app: Context) {
         scope.launch { persistAnimeHistory() }
     }
 
+    /** d13：继续观看删除后的「撤销」——按原来的时间放回去。 */
+    fun restoreAnimeHistory(entry: AnimeHistoryEntry) {
+        _animeHistory.update { list -> (list.filterNot { it.id == entry.id } + entry).sortedByDescending { it.updatedAt }.take(MAX_HISTORY) }
+        scope.launch { persistAnimeHistory() }
+    }
+
     fun clearAnimeHistory() {
         _animeHistory.value = emptyList()
         scope.launch { persistAnimeHistory() }

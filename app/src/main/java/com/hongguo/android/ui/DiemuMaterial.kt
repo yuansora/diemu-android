@@ -110,10 +110,13 @@ internal fun DiemuImageCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     selected: Boolean = false,
+    /** d13：长按（继续观看删除）。COUI Card 自带的长按回调与按压反馈。 */
+    onLongPress: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Card(
         onClick = onClick,
+        onLongPress = onLongPress,
         cornerRadius = DiemuMaterial.CardRadius,
         insideMargin = PaddingValues(0.dp),
         colors = CardDefaults.defaultColors(),

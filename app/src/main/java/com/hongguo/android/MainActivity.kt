@@ -184,6 +184,11 @@ class MainActivity : ComponentActivity() {
             // 上游新功能里的短提示（如离线缓存加入队列）同样走 COUI Snackbar；播放器内再覆盖为播放器宿主。
             val appNoticeScope = rememberCoroutineScope()
             val appNotice: (String) -> Unit = remember { { msg -> appNoticeScope.launch { snackbar.showSnackbar(msg) } } }
+            // d13：可撤销的提示（继续观看删除后「撤销」）。新提示会顶掉旧的，COUI Snackbar 原样。
+            val appUndoNotice: (String, () -> Unit) -> Unit = remember { { msg, undo -> appNoticeScope.launch {
+                snackbar.newestSnackbarData()?.dismiss()
+                if (snackbar.showSnackbar(msg, actionLabel = "撤销", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) undo()
+            } } }
             // The style picks each page's layout; the mode picks light or dark colors for it.
             val layout = state.themeStyle
             val dark = resolveDark(state.themeMode, layout, isSystemInDarkTheme())
@@ -218,12 +223,13 @@ class MainActivity : ComponentActivity() {
                 // d10 取色全局化：首页当前频道首图取色带到发现、片单、我的、设置和影视 / 动漫 / 电视页（底栏 / 顶栏凝光随之变）。
                 // 「软件设置 → 外观 → 界面跟随海报取色」关掉时回到主题色。详情页仍套自己的 PosterTintedTheme（按自身海报）。
                 // continuous：种子换了颜色连续补间，不跳色。播放器开着时不参与（播放器自有深色）。
-                PosterTintedTheme(AppTintSeed.url.orEmpty(), enabled = DiemuPrefs.appTint && !feedDark, continuous = true) {
+                PosterTintedTheme(AppTintSeed.url.orEmpty(), enabled = DiemuPrefs.appTint && !feedDark, continuous = true, drive = true) {
                 CompositionLocalProvider(
                     LocalDetailPictureUnderBar provides { detailPictureUnderBar = it },
                     LocalDetailPictureLight provides { detailPictureLight = it },
                     LocalAccountHeroUnderBar provides { accountHeroUnderBar = it },
                     LocalAppNotice provides appNotice,
+                    LocalAppUndoNotice provides appUndoNotice,
                     // d11：首页入口卡去掉（LocalPluginHomeEntries 恒为 null）；搜索只有一个入口，短剧结果后按源分组接影视 / 动漫结果。
                     com.hongguo.android.plugin.LocalPluginSearchSection provides { query ->
                         com.hongguo.android.plugin.PluginSearchSection(query, model)
@@ -461,7 +467,9 @@ class MainActivity : ComponentActivity() {
                                     val fullBleed = keyTab == null || keyTab == AppTab.ACCOUNT ||
                                         (layout == AppThemeStyle.IMMERSIVE && keyTab == AppTab.HOME && dramaContent)
                                     Box(Modifier.fillMaxSize()
-                                        .then(if (keyTab == null) Modifier.sharedContainerTarget(dramaSharedKey(key.removePrefix("detail_"))) else Modifier)
+                                        .then(if (keyTab == null) Modifier.sharedContainerTarget(dramaSharedKey(key.removePrefix("detail_")))
+                                            // d13：动漫 / 影视详情页同样是一镜到底的落点（按页的共享键）。
+                                            else if (keyTab in PluginSharedTabs) Modifier.sharedContainerTarget(pluginSharedKey(keyTab!!)) else Modifier)
                                         .then(if (fullBleed && !pageHasFloatingNav) {
                                         Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Bottom))
                                     } else Modifier)) {
@@ -659,8 +667,9 @@ class MainActivity : ComponentActivity() {
                                         backStack = navStack,
                                         entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
                                         entryProvider = { key ->
-                                            val shared = key.startsWith("detail_") &&
-                                                SharedContainerOrigin.armedKey == dramaSharedKey(key.removePrefix("detail_"))
+                                            val shared = (key.startsWith("detail_") &&
+                                                SharedContainerOrigin.armedKey == dramaSharedKey(key.removePrefix("detail_"))) ||
+                                                PluginSharedTabs.any { key == "tab_${it.name}" && SharedContainerOrigin.armedKey == pluginSharedKey(it) }
                                             NavEntry(key, metadata = if (shared) containerTransformMetadata(key) else emptyMap()) { currentNavPage(key) }
                                         },
                                     )
@@ -855,6 +864,7 @@ internal val LocalPageActive = compositionLocalOf { true }
  * App 根部提供主页宿主，播放器内覆盖为播放器自己的宿主。值是 remember 过的稳定 lambda。
  */
 internal val LocalAppNotice = staticCompositionLocalOf<(String) -> Unit> { {} }
+internal val LocalAppUndoNotice = staticCompositionLocalOf<(String, () -> Unit) -> Unit> { { _, _ -> } }
 
 /** Holds the last successfully composed state of a single detail destination during its exit. */
 private class DetailSnapshot {

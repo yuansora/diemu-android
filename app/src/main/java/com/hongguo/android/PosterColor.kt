@@ -436,6 +436,8 @@ internal fun PosterTintedTheme(
     enabled: Boolean = LocalPosterTintEnabled.current,
     /** d10 全局取色：颜色在种子之间连续补间（不按地址新建 Animatable），换频道时整页平滑过渡。 */
     continuous: Boolean = false,
+    /** d13：continuous 时由哪个实例推进全局补间（只有 MainActivity 顶层那个为 true）。 */
+    drive: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val override = LocalPosterSeedOverride.current
@@ -476,13 +478,30 @@ internal fun PosterTintedTheme(
     val cardTarget = if (seed != null) PosterCardOverlay(dark).compositeOver(pageTarget) else appColors.cardBackground
     val primaryTarget = base.primary
     val spec = AppMotion.selectColorSpec()
-    val animKey: Any = if (continuous) Unit else key
-    val page = remember(animKey) { Animatable(pageTarget) }
-    val card = remember(animKey) { Animatable(cardTarget) }
-    val primary = remember(animKey) { Animatable(primaryTarget) }
-    LaunchedEffect(page, pageTarget) { page.animateTo(pageTarget, spec) }
-    LaunchedEffect(card, cardTarget) { card.animateTo(cardTarget, spec) }
-    LaunchedEffect(primary, primaryTarget) { primary.animateTo(primaryTarget, spec) }
+    // d13（用户「背景色还是没做到实时取色 只有首页会实时取色 其他页面会慢一会」）：以前全局取色有三份各自的 Animatable
+    // （MainActivity 顶层、底栏、首页自己的 animateColorAsState），各自起步、各自补间，首页翻页后别的页面晚一拍。
+    // 现在 continuous 实例全部读同一组全局 Animatable（GlobalTint），只由 [drive] 的那个实例（MainActivity 顶层）推进；
+    // 首页底色也直接读它（cinemaPageTone），翻页时所有页面同一帧同一条补间；新进来的页面直接拿当前值，不再从旧值补间。
+    val page: androidx.compose.animation.core.Animatable<Color, androidx.compose.animation.core.AnimationVector4D>
+    val card: androidx.compose.animation.core.Animatable<Color, androidx.compose.animation.core.AnimationVector4D>
+    val primary: androidx.compose.animation.core.Animatable<Color, androidx.compose.animation.core.AnimationVector4D>
+    if (continuous && enabled) {
+        page = GlobalTint.page(pageTarget)
+        card = GlobalTint.card(cardTarget)
+        primary = GlobalTint.primary(primaryTarget)
+        if (drive) {
+            LaunchedEffect(pageTarget) { if (page.targetValue != pageTarget) page.animateTo(pageTarget, spec) }
+            LaunchedEffect(cardTarget) { if (card.targetValue != cardTarget) card.animateTo(cardTarget, spec) }
+            LaunchedEffect(primaryTarget) { if (primary.targetValue != primaryTarget) primary.animateTo(primaryTarget, spec) }
+        }
+    } else {
+        page = remember(key) { Animatable(pageTarget) }
+        card = remember(key) { Animatable(cardTarget) }
+        primary = remember(key) { Animatable(primaryTarget) }
+        LaunchedEffect(page, pageTarget) { page.animateTo(pageTarget, spec) }
+        LaunchedEffect(card, cardTarget) { card.animateTo(cardTarget, spec) }
+        LaunchedEffect(primary, primaryTarget) { primary.animateTo(primaryTarget, spec) }
+    }
     val colors = base.copy(
         backgroundWithCard = page.value,
         background = page.value,
@@ -497,6 +516,18 @@ internal fun PosterTintedTheme(
             MaterialTheme(colorScheme = bridged, content = content)
         }
     }
+}
+
+/** d13：全局取色的唯一一组补间（见 [PosterTintedTheme] continuous）。第一次读时用当时的目标色建，之后只补间。 */
+internal object GlobalTint {
+    private var pageAnim: androidx.compose.animation.core.Animatable<Color, androidx.compose.animation.core.AnimationVector4D>? = null
+    private var cardAnim: androidx.compose.animation.core.Animatable<Color, androidx.compose.animation.core.AnimationVector4D>? = null
+    private var primaryAnim: androidx.compose.animation.core.Animatable<Color, androidx.compose.animation.core.AnimationVector4D>? = null
+    fun page(initial: Color) = pageAnim ?: Animatable(initial).also { pageAnim = it }
+    fun card(initial: Color) = cardAnim ?: Animatable(initial).also { cardAnim = it }
+    fun primary(initial: Color) = primaryAnim ?: Animatable(initial).also { primaryAnim = it }
+    /** 首页底色：同一条补间的当前值（没建起来时为 null）。 */
+    val pageNow: Color? get() = pageAnim?.value
 }
 
 /** 影院底色上的卡片：半透明浅色叠加（深色白 8%，浅色白 55%），跟着底色变。 */

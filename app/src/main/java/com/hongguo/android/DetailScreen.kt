@@ -1539,6 +1539,8 @@ private fun CinemaDramaPortrait(
                                 onClick = { model.playEpisode(ordered[it]) },
                                 tagPrefix = "episode",
                                 downloaded = { detail.episodes[ordered[it]].id in downloadedEpisodeIds },
+                                // d13：红果接口没有单集封面，用剧的封面（16:9 裁切）。
+                                image = { detail.cover.ifBlank { state.selectedCard?.cover.orEmpty() } },
                             )
                         }
                     }

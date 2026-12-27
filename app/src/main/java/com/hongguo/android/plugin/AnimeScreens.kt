@@ -35,6 +35,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hongguo.android.AppTab
+import com.hongguo.android.openPluginShared
+import com.hongguo.android.LocalPluginSharedKey
+import com.hongguo.android.pluginSharedKey
 import com.hongguo.android.FailurePanel
 import com.hongguo.android.HongguoViewModel
 import com.hongguo.android.plusNavClearance
@@ -100,7 +103,7 @@ internal fun AnimeBrowseScreen(model: HongguoViewModel, kind: PluginPageKind) {
     val openItem: (AnimeSearchItem, Int) -> Unit = { item, road ->
         keyboard?.hide(); focus.clearFocus()
         repo.openAnimeSubject(item.name, null, item, road)
-        model.selectTab(AppTab.ANIME_DETAIL)
+        model.openPluginShared(AppTab.ANIME_DETAIL, null)
     }
     var captchaRule by remember { mutableStateOf<String?>(null) }
     CouiPageScaffold(
@@ -271,53 +274,66 @@ internal fun SmallAction(text: String, onClick: () -> Unit) {
         colors = ButtonDefaults.textButtonColorsBorderless(textColor = COUITheme.colorScheme.primaryText))
 }
 
-/** 内容模式为动漫时的「发现」：已启用的规则（点开只在该规则里搜）与全部观看记录。 */
+/**
+ * 内容模式为动漫时的「发现」。d13（用户截图 1000025969「这里改成继续观看页 然后改成显示图片的而不是显示文字
+ * 然后继续观看可删去」）：整页是「继续观看」——16:9 封面卡两列网格（与首页继续观看同一张 CinemaContinueCard：
+ * 进度条、剩余时间、集名 · 规则），长按删除并给「撤销」。规则 / 源管理入口已在首页「页面管理」里，这里不再重复。
+ */
 @Composable
 internal fun AnimeDiscoverScreen(model: HongguoViewModel) {
     val context = LocalContext.current
     val repo = remember(context) { PluginRepository.get(context) }
-    val rules by repo.rules.collectAsStateWithLifecycle()
+    val bangumi = rememberBangumi()
     val history by repo.animeHistory.collectAsStateWithLifecycle()
-    val loaded by repo.loaded.collectAsStateWithLifecycle()
-    CouiPageScaffold(title = "发现", modifier = Modifier.fillMaxSize().testTag("anime_discover"),
+    val meta by bangumi.meta.collectAsStateWithLifecycle()
+    LaunchedEffect(history) { history.take(40).forEach { bangumi.ensure(it.title) } }
+    val undo = com.hongguo.android.LocalAppUndoNotice.current
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    androidx.compose.runtime.CompositionLocalProvider(LocalPluginSharedKey provides pluginSharedKey(AppTab.ANIME_DETAIL)) { CouiPageScaffold(title = "继续观看", modifier = Modifier.fillMaxSize().testTag("anime_discover"),
         topBarStyle = CouiTopBarStyle.Section, wide = isWideWindow()) { scope ->
-        CouiLazyColumn(Modifier.fillMaxSize(), contentPadding = scope.contentPadding.mergedWith(PaddingValues(bottom = 16.dp)).plusNavClearance()) {
-            if (loaded && rules.isEmpty()) {
-                item { PluginEmptyState("还没有动漫规则", "在「源管理」里导入 Kazumi 兼容规则后，这里会列出可以搜索的站点。") { model.selectTab(AppTab.SOURCE_MANAGER) } }
+        CouiLazyColumn(Modifier.fillMaxSize(),
+            contentPadding = scope.contentPadding.mergedWith(PaddingValues(start = com.hongguo.android.ui.DiemuMaterial.PageMargin,
+                end = com.hongguo.android.ui.DiemuMaterial.PageMargin, bottom = 16.dp)).plusNavClearance(),
+            verticalArrangement = Arrangement.spacedBy(com.hongguo.android.ui.DiemuMaterial.ItemGap)) {
+            if (history.isEmpty()) {
+                item(key = "empty") { PluginEmptyState("还没有观看记录", "在首页点开一部番剧播放后，会出现在这里。", onOpenSources = { model.selectTab(AppTab.SOURCE_MANAGER) }) }
                 return@CouiLazyColumn
             }
-            item(key = "rules") {
-                PreferenceCategory(title = "规则")
-                Card(CardPadding) {
-                    CardListGroup {
-                        rules.forEach { installed ->
-                            item {
-                                ArrowPreference(
-                                    title = installed.rule.name,
-                                    summary = when {
-                                        !installed.enabled -> "已关闭"
-                                        !installed.rule.supported -> "暂不支持 API 模式"
-                                        else -> "在此规则中搜索"
-                                    },
-                                    onClick = {
-                                        if (installed.enabled) {
-                                            repo.pendingAnimeScope = installed.rule.name
-                                            model.selectTab(AppTab.SEARCH)
-                                        } else model.selectTab(AppTab.SOURCE_MANAGER)
-                                    },
-                                )
-                            }
-                        }
-                        item { ArrowPreference(title = "源管理", summary = "导入、更新或关闭规则", onClick = { model.selectTab(AppTab.SOURCE_MANAGER) }) }
+            val rows = history.chunked(2)
+            items(rows.size, key = { "row_" + rows[it].first().id }) { i ->
+                Row(Modifier.animateItem(fadeInSpec = com.hongguo.android.ui.AppMotion.fadeSpec(),
+                    placementSpec = com.hongguo.android.ui.AppMotion.offsetSpring(), fadeOutSpec = com.hongguo.android.ui.AppMotion.fadeSpec()),
+                    horizontalArrangement = Arrangement.spacedBy(com.hongguo.android.ui.DiemuMaterial.ItemGap)) {
+                    rows[i].forEach { entry ->
+                        com.hongguo.android.CinemaContinueCard(
+                            title = entry.title,
+                            subtitle = "${entry.episodeName} · ${entry.ruleName}",
+                            cover = meta[entry.title.trim()]?.cover.orEmpty(),
+                            progress = if (entry.durationMs > 0) entry.positionMs.toFloat() / entry.durationMs else null,
+                            badge = if (entry.durationMs > 0) com.hongguo.android.cinemaClock((entry.durationMs - entry.positionMs).coerceAtLeast(0)) else null,
+                            onClick = {
+                                repo.openAnimeSubject(entry.title, meta[entry.title.trim()],
+                                    AnimeSearchItem(entry.ruleName, entry.title, entry.src), entry.road)
+                                model.openPluginShared(AppTab.ANIME_DETAIL, meta[entry.title.trim()]?.cover)
+                            },
+                            onLongPress = {
+                                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                repo.removeAnimeHistory(entry.id)
+                                undo("已删除「${entry.title}」") { repo.restoreAnimeHistory(entry) }
+                            },
+                            width = androidx.compose.ui.unit.Dp.Unspecified,
+                            modifier = Modifier.weight(1f).testTag("anime_discover_continue"),
+                        )
                     }
+                    if (rows[i].size == 1) Spacer(Modifier.weight(1f))
                 }
             }
-            animeHistoryItems(history, repo) { entry ->
-                repo.openAnimeSubject(entry.title, null, AnimeSearchItem(entry.ruleName, entry.title, entry.src), entry.road)
-                model.selectTab(AppTab.ANIME_DETAIL)
+            item(key = "hint") {
+                Text("长按卡片可删除记录", Modifier.fillMaxWidth().padding(top = 4.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary)
             }
         }
-    }
+    } }
 }
 
 /** 动漫详情：线路（ChipTabRow，同红果选集范围）+ 选集网格（同红果详情页的圆角选集按钮）。 */
@@ -394,7 +410,7 @@ internal fun PluginSearchSection(query: String, model: HongguoViewModel) {
                             else -> state.items.take(10).forEach { result ->
                                 item {
                                     BasicComponent(title = result.name, summary = result.ruleName, onClick = {
-                                        repo.openAnimeSubject(result.name, null, result); model.selectTab(AppTab.ANIME_DETAIL)
+                                        repo.openAnimeSubject(result.name, null, result); model.openPluginShared(AppTab.ANIME_DETAIL, null)
                                     })
                                 }
                             }
@@ -415,7 +431,7 @@ internal fun PluginSearchSection(query: String, model: HongguoViewModel) {
                             else -> state.items.take(10).forEach { result ->
                                 item {
                                     BasicComponent(title = result.name, summary = result.remarks.ifBlank { null }, onClick = {
-                                        vod.openVod(result); model.selectTab(AppTab.VOD_DETAIL)
+                                        vod.openVod(result); model.openPluginShared(AppTab.VOD_DETAIL, null)
                                     })
                                 }
                             }

@@ -54,6 +54,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hongguo.android.AppTab
+import com.hongguo.android.openPluginShared
+import com.hongguo.android.LocalPluginSharedKey
+import com.hongguo.android.pluginSharedKey
 import com.hongguo.android.CinemaActionRow
 import com.hongguo.android.CinemaCarousel
 import com.hongguo.android.CinemaCategoryCard
@@ -146,9 +149,9 @@ private fun VodHomePage(model: HongguoViewModel, kind: PluginPageKind) {
     com.hongguo.android.CarouselTintSeed(slides, pager, enabled = kind == PluginPageKind.Home)
     val height = rememberCinemaCarouselHeight()
     val openSources = { model.selectTab(AppTab.SOURCE_MANAGER) }
-    val open: (VodItem) -> Unit = { repo.openVod(it); model.selectTab(AppTab.VOD_DETAIL) }
+    val open: (VodItem) -> Unit = { repo.openVod(it); model.openPluginShared(AppTab.VOD_DETAIL, it.pic) }
     val openCategory: (VodCategory) -> Unit = { repo.openCategory(it); model.selectTab(AppTab.VOD_CATEGORY) }
-    CinemaHomePage(
+    androidx.compose.runtime.CompositionLocalProvider(LocalPluginSharedKey provides pluginSharedKey(AppTab.VOD_DETAIL)) { CinemaHomePage(
         list = list,
         tone = tone,
         title = "影视",
@@ -185,7 +188,8 @@ private fun VodHomePage(model: HongguoViewModel, kind: PluginPageKind) {
             return@CinemaHomePage
         }
         item(key = "carousel") {
-            CinemaCarousel(slides, pager, list, height, tone, onClick = { i -> slideItems.getOrNull(i)?.let(open) })
+            CinemaCarousel(slides, pager, list, height, tone, onClick = { i -> slideItems.getOrNull(i)?.let(open) },
+                slideModifier = { com.hongguo.android.sharedContainerSourceModifier(pluginSharedKey(AppTab.VOD_DETAIL)) })
         }
         if (history.isNotEmpty()) item(key = "continue") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -197,7 +201,7 @@ private fun VodHomePage(model: HongguoViewModel, kind: PluginPageKind) {
                         cover = entry.pic,
                         progress = if (entry.durationMs > 0) entry.positionMs.toFloat() / entry.durationMs else null,
                         badge = if (entry.durationMs > 0) cinemaClock((entry.durationMs - entry.positionMs).coerceAtLeast(0)) else null,
-                        onClick = { repo.openVod(VodItem(entry.siteId, entry.vodId, entry.title, entry.pic), entry.road); model.selectTab(AppTab.VOD_DETAIL) },
+                        onClick = { repo.openVod(VodItem(entry.siteId, entry.vodId, entry.title, entry.pic), entry.road); model.openPluginShared(AppTab.VOD_DETAIL, entry.pic) },
                         modifier = Modifier.testTag("vod_continue"),
                     )
                 }
@@ -226,7 +230,7 @@ private fun VodHomePage(model: HongguoViewModel, kind: PluginPageKind) {
                     onRetry = { repo.loadHome(force = true) })
             }
         }
-    }
+    } }
 }
 
 @Composable
@@ -268,13 +272,48 @@ internal fun VodDiscoverScreen(model: HongguoViewModel) {
     val repo = remember(context) { VodRepository.get(context) }
     val home by repo.home.collectAsStateWithLifecycle()
     val sites by repo.sites.collectAsStateWithLifecycle()
+    val history by repo.history.collectAsStateWithLifecycle()
+    val undo = com.hongguo.android.LocalAppUndoNotice.current
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     LaunchedEffect(sites) { repo.loadHome() }
-    CouiPageScaffold(title = "分类", modifier = Modifier.fillMaxSize().testTag("vod_discover"), topBarStyle = CouiTopBarStyle.Section,
+    androidx.compose.runtime.CompositionLocalProvider(LocalPluginSharedKey provides pluginSharedKey(AppTab.VOD_DETAIL)) { CouiPageScaffold(title = "发现", modifier = Modifier.fillMaxSize().testTag("vod_discover"), topBarStyle = CouiTopBarStyle.Section,
         wide = isWideWindow()) { scope ->
         CouiLazyColumn(Modifier.fillMaxSize(), contentPadding = scope.contentPadding.mergedWith(PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)).plusNavClearance(),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (sites.isEmpty()) item { PluginEmptyState("还没有影视接口", "先在「源管理」里添加。", onOpenSources = { model.selectTab(AppTab.SOURCE_MANAGER) }) }
-            else if (home.loading) item { LoadingRow("正在读取分类…") }
+            // d13：发现页同动漫源一样接「继续观看」（16:9 封面卡两列，长按删除可撤销），分类在下面。
+            if (history.isNotEmpty()) {
+                item(key = "continue_header") { Text("继续观看", style = com.hongguo.android.ui.DiemuMaterial.SectionTitle, color = COUITheme.colorScheme.labelPrimary) }
+                val continueRows = history.take(6).chunked(2)
+                items(continueRows.size, key = { "continue_" + continueRows[it].first().id }) { i ->
+                    Row(Modifier.animateItem(fadeInSpec = AppMotion.fadeSpec(), placementSpec = AppMotion.offsetSpring(), fadeOutSpec = AppMotion.fadeSpec()),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        continueRows[i].forEach { entry ->
+                            CinemaContinueCard(
+                                title = entry.title,
+                                subtitle = entry.episodeName,
+                                cover = entry.pic,
+                                progress = if (entry.durationMs > 0) entry.positionMs.toFloat() / entry.durationMs else null,
+                                badge = if (entry.durationMs > 0) cinemaClock((entry.durationMs - entry.positionMs).coerceAtLeast(0)) else null,
+                                onClick = { repo.openVod(VodItem(entry.siteId, entry.vodId, entry.title, entry.pic), entry.road); model.openPluginShared(AppTab.VOD_DETAIL, entry.pic) },
+                                onLongPress = {
+                                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                    repo.removeHistory(entry.id)
+                                    undo("已删除「${entry.title}」") { repo.restoreHistory(entry) }
+                                },
+                                width = androidx.compose.ui.unit.Dp.Unspecified,
+                                modifier = Modifier.weight(1f).testTag("vod_discover_continue"),
+                            )
+                        }
+                        if (continueRows[i].size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+                if (home.categories.isNotEmpty()) item(key = "categories_header") {
+                    Text("分类", style = com.hongguo.android.ui.DiemuMaterial.SectionTitle, color = COUITheme.colorScheme.labelPrimary,
+                        modifier = Modifier.padding(top = 10.dp))
+                }
+            }
+            if (sites.isNotEmpty() && home.loading) item { LoadingRow("正在读取分类…") }
             val pairs = home.categories.chunked(2)
             items(pairs.size, key = { "pair_${pairs[it].first().id}" }) { i ->
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -287,7 +326,7 @@ internal fun VodDiscoverScreen(model: HongguoViewModel) {
                 }
             }
         }
-    }
+    } }
 }
 
 /** 分类页：三列 2:3 海报，滑到底继续翻页。 */
@@ -302,7 +341,7 @@ internal fun VodCategoryScreen(model: HongguoViewModel) {
         snapshotFlow { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= list.layoutInfo.totalItemsCount - 3 }
             .collect { near -> if (near && !repo.category.value.loading && repo.category.value.items.isNotEmpty()) repo.loadMore() }
     }
-    CouiPageScaffold(title = ui.category?.name ?: "分类", modifier = Modifier.fillMaxSize().testTag("vod_category"),
+    androidx.compose.runtime.CompositionLocalProvider(LocalPluginSharedKey provides pluginSharedKey(AppTab.VOD_DETAIL)) { CouiPageScaffold(title = ui.category?.name ?: "分类", modifier = Modifier.fillMaxSize().testTag("vod_category"),
         onBack = { model.closePluginPage(AppTab.VOD_CATEGORY) }, wide = isWideWindow()) { scope ->
         CouiLazyColumn(Modifier.fillMaxSize(), state = list,
             contentPadding = scope.contentPadding.mergedWith(PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)).plusNavClearance(),
@@ -313,7 +352,7 @@ internal fun VodCategoryScreen(model: HongguoViewModel) {
                     rows[i].forEach { item ->
                         Box(Modifier.weight(1f)) {
                             CinemaPosterCard(item.name, item.remarks.ifBlank { item.year }, item.pic,
-                                onClick = { repo.openVod(item); model.selectTab(AppTab.VOD_DETAIL) },
+                                onClick = { repo.openVod(item); model.openPluginShared(AppTab.VOD_DETAIL, item.pic) },
                                 width = androidx.compose.ui.unit.Dp.Unspecified, modifier = Modifier.fillMaxWidth())
                         }
                     }
@@ -328,7 +367,7 @@ internal fun VodCategoryScreen(model: HongguoViewModel) {
                 ui.items.isNotEmpty() && ui.page >= ui.pageCount -> item(key = "end") { PromptText("已经到底了") }
             }
         }
-    }
+    } }
 }
 
 /** 搜索（影视）：在全部已启用接口里一起搜，结果按站点分成「站点名 数量」海报行。 */
@@ -344,7 +383,7 @@ private fun VodSearchPage(model: HongguoViewModel) {
     var searching by rememberSaveable { mutableStateOf(true) }
     var query by rememberSaveable { mutableStateOf(search.query) }
     val searchState = rememberTopAppBarSearchState(active = searching)
-    val open: (VodItem) -> Unit = { keyboard?.hide(); focus.clearFocus(); repo.openVod(it); model.selectTab(AppTab.VOD_DETAIL) }
+    val open: (VodItem) -> Unit = { keyboard?.hide(); focus.clearFocus(); repo.openVod(it); model.openPluginShared(AppTab.VOD_DETAIL, it.pic) }
     CouiPageScaffold(
         title = "搜索影视",
         modifier = Modifier.fillMaxSize().testTag("vod_search_screen"),
@@ -487,7 +526,9 @@ internal fun PluginCinemaDetail(
                         if (roads.size > 1) ChipTabRow(tabs = roads, selectedTabIndex = selectedRoad, onTabSelected = onRoad,
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("plugin_roads"), horizontalPadding = 0.dp)
                         androidx.compose.runtime.key(selectedRoad) {
-                            CinemaEpisodeStrip(episodes, episodes.map { null }, currentEpisode, onEpisode, tagPrefix = "plugin_episode")
+                            // d13：源 / 规则没有单集图——用作品海报（16:9 裁切）做每集的图。
+                            CinemaEpisodeStrip(episodes, episodes.map { null }, currentEpisode, onEpisode, tagPrefix = "plugin_episode",
+                                image = { image.takeIf { it.isNotBlank() } })
                         }
                     }
                 }

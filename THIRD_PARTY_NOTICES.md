@@ -190,3 +190,17 @@ Android 0.8.6 的分集请求格式和响应解析参考 [Amor5207/lvguo-core 1.
 ## 本集评论
 
 评论的列表请求、文字发表及回执字段从 iOS 项目同步，参考 [Amor5207/lvguo-core `faa878c3`](https://github.com/Amor5207/lvguo-core/tree/faa878c3c781b830c0781114751e5bb0f8dbbcdc/core/src)（GPL-3.0）和 [tsukiyo-zero/hongguoTV `e510388`](https://github.com/tsukiyo-zero/hongguoTV/blob/e51038899efb559a8911f4ca7354a7b8767ecdf1/kotlin-tv/core/src/main/kotlin/com/hongguotv/core/AppCommentPages.kt)（GPL-3.0-only）。Android 端沿用本应用的账号会话、本机签名和弹幕表情组件，评论抽屉使用本项目的 Compose 界面。
+
+## Plugin video sources (sync17-d7)
+
+The anime source engine (`app/src/main/java/com/hongguo/android/plugin/`) implements the rule format and parsing behaviour of **Kazumi** so that Kazumi rules can be imported:
+
+- Predidit/Kazumi, GPL-3.0. https://github.com/Predidit/Kazumi
+- Behaviour followed (re-implemented in Kotlin, no Dart code copied): rule fields and XPath search / chapter extraction (`lib/services/plugin/xpath_rule_strategy.dart`, `lib/plugins/plugins.dart`), episode URL normalisation (`lib/utils/episode_url.dart`), anti-crawler detection (`lib/plugins/anti_crawler_config.dart`), rule repository `index.json` layout, and WebView media sniffing (`lib/webview/video/impl/video_webview_android_impl.dart`).
+- The application ships **no** rules, rule repositories, IPTV playlists or EPG URLs. All sources are added by the user. Captcha pages are shown to the user and are never solved automatically.
+
+Additional runtime dependencies for this feature:
+
+- jsoup 1.18.3 (MIT), HTML parsing and W3C DOM conversion for XPath. License text: `app/src/main/assets/licenses/jsoup-MIT.txt`.
+- AndroidX Media3 ExoPlayer HLS 1.8.0 (Apache-2.0), HLS live and VOD playback.
+- XPath 1.0 evaluation uses the platform `javax.xml.xpath` implementation.

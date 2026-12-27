@@ -91,6 +91,8 @@ import java.util.Locale
 @Composable
 internal fun HomeScreen(state: HongguoUiState, model: HongguoViewModel) {
     val wide = isWideLayout()
+    // sync17-d7：混合内容模式时首页顶部的「动漫 / 电视」入口（其余模式为 null，首页不变）。
+    val pluginEntries = com.hongguo.android.plugin.LocalPluginHomeEntries.current
     CouiPageScaffold(
         title = "首页",
         modifier = Modifier.fillMaxSize().testTag("home_screen"),
@@ -112,6 +114,7 @@ internal fun HomeScreen(state: HongguoUiState, model: HongguoViewModel) {
             scope = scope,
             feedTabs = if (wide) null else ({ HomeFeedTabs(state, model) }),
             header = {
+                if (pluginEntries != null) item(key = "plugin_entries", span = { GridItemSpan(maxLineSpan) }) { pluginEntries() }
                 state.home.items.firstOrNull()?.let { featured ->
                     item(key = "home_featured", span = { GridItemSpan(maxLineSpan) }) {
                         WarmFeaturedBanner(featured, onOpen = { model.openDrama(featured) }, onPlay = { model.playDrama(featured) })

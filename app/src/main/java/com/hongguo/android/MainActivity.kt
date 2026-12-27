@@ -186,11 +186,15 @@ class MainActivity : ComponentActivity() {
             // The style picks each page's layout; the mode picks light or dark colors for it.
             val layout = state.themeStyle
             val dark = resolveDark(state.themeMode, layout, isSystemInDarkTheme())
+            // sync17-d7：内容模式（短剧 = 原样）。动漫 / 电视模式下首页、发现、搜索换成插件源页面，底栏不变。
+            val pluginRepo = remember { com.hongguo.android.plugin.PluginRepository.get(this@MainActivity) }
+            val contentMode by pluginRepo.contentMode.collectAsStateWithLifecycle()
+            val dramaContent = contentMode.showsDrama
             // 沉浸暗场's video feed stays dark in every mode, with its status bar and bottom bar.
             // Upstream direct play: tapping a card can open the player without a detail page underneath it.
             val showDetailPage = state.selectedCard != null &&
                 (state.playerReturnsToDetail || state.detailReturnsToPlayer || state.detailError != null)
-            val feedDark = showMain && layout == AppThemeStyle.IMMERSIVE && state.tab == AppTab.HOME && !showDetailPage
+            val feedDark = showMain && layout == AppThemeStyle.IMMERSIVE && state.tab == AppTab.HOME && !showDetailPage && dramaContent
             // A detail page's blurred header and the account page's cinema hero run behind the transparent status bar.
             var detailPictureUnderBar by remember(state.selectedCard?.id) { mutableStateOf(true) }
             var detailPictureLight by remember(state.selectedCard?.id) { mutableStateOf(false) }
@@ -214,6 +218,13 @@ class MainActivity : ComponentActivity() {
                     LocalDetailPictureLight provides { detailPictureLight = it },
                     LocalAccountHeroUnderBar provides { accountHeroUnderBar = it },
                     LocalAppNotice provides appNotice,
+                    // sync17-d7：混合模式才提供首页入口与搜索追加结果；其余模式为 null，短剧页面不变。
+                    com.hongguo.android.plugin.LocalPluginHomeEntries provides if (contentMode == com.hongguo.android.plugin.ContentMode.MIXED) ({
+                        com.hongguo.android.plugin.PluginEntriesRow(onAnime = { model.selectTab(AppTab.ANIME_HUB) }, onTv = { model.selectTab(AppTab.TV_HUB) })
+                    }) else null,
+                    com.hongguo.android.plugin.LocalPluginSearchSection provides if (contentMode == com.hongguo.android.plugin.ContentMode.MIXED) ({ query ->
+                        com.hongguo.android.plugin.PluginSearchSection(query, model)
+                    }) else null,
                 ) {
                 val pageStates = rememberSaveableStateHolder()
                 UpdateInstallLifecycle(updateState, updateModel, this@MainActivity, deferred = !showMain)
@@ -256,6 +267,7 @@ class MainActivity : ComponentActivity() {
                     state.tab == AppTab.WATCH_STATS -> model.closeWatchStats()
                     state.tab in setOf(AppTab.HISTORY, AppTab.FAVORITES) -> model.closeLibrary()
                     state.tab in setOf(AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES) -> model.closeMyLibrary()
+                    state.tab.isPluginPage() -> model.closePluginPage(state.tab)
                     else -> model.selectTab(AppTab.HOME)
                 }
                 }
@@ -440,13 +452,13 @@ class MainActivity : ComponentActivity() {
                                     val pageHasFloatingNav = !wide && keyTab?.isTopLevelTab() == true
                                     // COUI scaffolds own their insets. Full-bleed pages reserve only the bottom controls area here.
                                     val fullBleed = keyTab == null || keyTab == AppTab.ACCOUNT ||
-                                        (layout == AppThemeStyle.IMMERSIVE && keyTab == AppTab.HOME)
+                                        (layout == AppThemeStyle.IMMERSIVE && keyTab == AppTab.HOME && dramaContent)
                                     Box(Modifier.fillMaxSize()
                                         .then(if (keyTab == null) Modifier.sharedContainerTarget(dramaSharedKey(key.removePrefix("detail_"))) else Modifier)
                                         .then(if (fullBleed && !pageHasFloatingNav) {
                                         Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Bottom))
                                     } else Modifier)) {
-                                    val immersiveHomeKey = layout == AppThemeStyle.IMMERSIVE && keyTab == AppTab.HOME
+                                    val immersiveHomeKey = layout == AppThemeStyle.IMMERSIVE && keyTab == AppTab.HOME && dramaContent
                                     Column(Modifier.fillMaxSize().background(
                                         if (immersiveHomeKey && sharedFeedPicture) Color.Transparent else COUITheme.colorScheme.backgroundWithCard)) {
                                         // NavDisplay keeps an outgoing detail composed until its pop finishes.
@@ -467,7 +479,12 @@ class MainActivity : ComponentActivity() {
                                         } else keyTab
                                         val tabState = if (state.tab == resolvedTab) state else state.copy(tab = resolvedTab)
                                         when (keyTab) {
-                                            AppTab.HOME -> when (layout) {
+                                            // sync17-d7：动漫 / 电视内容模式下，首页、发现、搜索换成插件源页面。
+                                            AppTab.HOME -> if (contentMode == com.hongguo.android.plugin.ContentMode.ANIME) {
+                                                com.hongguo.android.plugin.AnimeBrowseScreen(model, com.hongguo.android.plugin.PluginPageKind.Home)
+                                            } else if (contentMode == com.hongguo.android.plugin.ContentMode.TV) {
+                                                com.hongguo.android.plugin.TvBrowseScreen(model, com.hongguo.android.plugin.PluginPageKind.Home)
+                                            } else when (layout) {
                                                 AppThemeStyle.IMMERSIVE -> HongguoTheme(layout, dark = true, applyToWindow = false) {
                                                     ImmersiveHome(state, model, accountModel,
                                                         onCommentsVisibilityChanged = { immersiveCommentsOpen = it },
@@ -480,14 +497,22 @@ class MainActivity : ComponentActivity() {
                                                     HomeScreen(state, model)
                                                 }
                                             }
-                                            AppTab.CATEGORY -> when (layout) {
+                                            AppTab.CATEGORY -> if (contentMode == com.hongguo.android.plugin.ContentMode.ANIME) {
+                                                com.hongguo.android.plugin.AnimeDiscoverScreen(model)
+                                            } else if (contentMode == com.hongguo.android.plugin.ContentMode.TV) {
+                                                com.hongguo.android.plugin.TvDiscoverScreen(model)
+                                            } else when (layout) {
                                                 AppThemeStyle.IMMERSIVE -> ImmersiveTheater(state, model)
                                                 AppThemeStyle.CARDS -> CardsDiscover(state, model)
                                                 AppThemeStyle.WARM -> CategoryScreen(state, model)
                                             }
                                             AppTab.RANK -> RankScreen(state, model)
                                             AppTab.NEW_DRAMA_CALENDAR -> NewDramaCalendarScreen(model, accountModel)
-                                            AppTab.SEARCH -> SearchScreen(state, model,
+                                            AppTab.SEARCH -> if (contentMode == com.hongguo.android.plugin.ContentMode.ANIME) {
+                                                com.hongguo.android.plugin.AnimeBrowseScreen(model, com.hongguo.android.plugin.PluginPageKind.Search)
+                                            } else if (contentMode == com.hongguo.android.plugin.ContentMode.TV) {
+                                                com.hongguo.android.plugin.TvBrowseScreen(model, com.hongguo.android.plugin.PluginPageKind.Search)
+                                            } else SearchScreen(state, model,
                                                 trending = if (layout == AppThemeStyle.CARDS) state.home.items.ifEmpty { state.category.items }.take(10) else emptyList())
                                             AppTab.FAVORITES, AppTab.HISTORY -> when (layout) {
                                                 AppThemeStyle.IMMERSIVE -> ImmersiveLibrary(tabState, model, accountModel)
@@ -522,6 +547,7 @@ class MainActivity : ComponentActivity() {
                                                 onAccount = { model.selectTab(AppTab.ACCOUNT_SETTINGS) },
                                                 onStorage = { model.selectTab(AppTab.STORAGE_SETTINGS) },
                                                 onDownloads = model::openDownloadSettings,
+                                                onSources = { model.selectTab(AppTab.SOURCE_MANAGER) },
                                                 onBack = model::closeSettings)
                                             AppTab.THEME_STYLE -> ThemeStyleScreen(tabState, model, model::closeThemeStyle)
                                             AppTab.PLAYBACK_SETTINGS -> PlaybackSettingsScreen(tabState, model, model::closePlaybackSettings)
@@ -545,6 +571,13 @@ class MainActivity : ComponentActivity() {
                                             AppTab.WATCH_STATS -> WatchStatsScreen(model.watchStats, model::closeWatchStats)
                                             AppTab.PLAY_HISTORY -> PlayHistoryScreen(tabState, model)
                                             AppTab.LOCAL_FAVORITES -> LocalFavoritesScreen(tabState, model)
+                                            // sync17-d7：插件源页面。
+                                            AppTab.SOURCE_MANAGER -> com.hongguo.android.plugin.SourceManagerScreen { model.closePluginPage(AppTab.SOURCE_MANAGER) }
+                                            AppTab.ANIME_HUB -> com.hongguo.android.plugin.AnimeBrowseScreen(model, com.hongguo.android.plugin.PluginPageKind.Hub)
+                                            AppTab.TV_HUB -> com.hongguo.android.plugin.TvBrowseScreen(model, com.hongguo.android.plugin.PluginPageKind.Hub)
+                                            AppTab.ANIME_DETAIL -> com.hongguo.android.plugin.AnimeDetailScreen(model)
+                                            AppTab.ANIME_PLAYER -> com.hongguo.android.plugin.AnimePlayerScreen(model)
+                                            AppTab.TV_PLAYER -> com.hongguo.android.plugin.TvPlayerScreen(model)
                                         }
                                         }
                                     }

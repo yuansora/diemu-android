@@ -998,10 +998,13 @@ private fun TheaterGrid(state: HongguoUiState, model: HongguoViewModel, grid: an
     val styles = COUITheme.textStyles
     LoadAheadEffect(feed, { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 },
         { grid.layoutInfo.totalItemsCount }, canLoadMore, model::loadMoreBrowse)
+    // sync17-d7：混合内容模式下，剧场顶部放「动漫 / 电视」入口（沉浸首页是竖向视频流，入口放这里）。
+    val pluginEntries = com.hongguo.android.plugin.LocalPluginHomeEntries.current
     CouiLazyVerticalGrid(columns = GridCells.Fixed(3), state = grid,
         modifier = Modifier.fillMaxSize().testTag("theater_results"),
         contentPadding = contentPadding,
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (pluginEntries != null) item(key = "plugin_entries", span = { GridItemSpan(maxLineSpan) }) { pluginEntries() }
         if (!headerInLeft) {
             item(span = { GridItemSpan(maxLineSpan) }) { TheaterGenres(state, model) }
             item(span = { GridItemSpan(maxLineSpan) }) { TheaterFilters(state, model, stacked = false, onMore = onShowFilters) }

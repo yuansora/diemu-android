@@ -48,3 +48,5 @@ On 2026-10-27 the upstream playback endpoint began rejecting per-request synthet
   https://github.com/sunnysky123/hongguo-web/tree/79babdfefb6a80284e371b1ba14be897f7988c96
 
 Local changes: the registered identity (device_id / iid / cdid only) is kept in process memory and is fully separate from the personal account module; no device token, cookie or raw response is stored. Successful registration is shared by playback, prefetch and retries; a failed registration is reused only for a 30-second cooldown instead of until process restart, because an Android process may first play while offline and then stay resident.
+
+Plugin video sources (sync17-d7): the anime rule engine is compatible with the rule format of Predidit/Kazumi (GPL-3.0, https://github.com/Predidit/Kazumi) and re-implements its XPath rule behaviour in Kotlin. No rules, rule repositories, IPTV playlists or EPG URLs are bundled. jsoup 1.18.3 (MIT, see jsoup-MIT.txt) and AndroidX Media3 HLS 1.8.0 (Apache-2.0) are used for this feature.

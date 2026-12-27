@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  sync17-d7：用户自己添加的电视直播源 / 动漫站点很多只有 http 地址，所以允许明文 HTTP。
+  红果自己的接口仍全部走 https（地址本身就是 https，不受此项影响）。系统 CA 照常信任，不信任用户证书。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

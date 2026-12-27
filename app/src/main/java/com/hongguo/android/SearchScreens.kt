@@ -102,6 +102,8 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, trendi
     // 进页即展开搜索（phase9 行为）。
     LaunchedEffect(Unit) { searching = true }
     val searchState = rememberTopAppBarSearchState(active = searching)
+    // sync17-d7：混合内容模式时，在短剧结果后面接着显示动漫规则与电视频道的结果（其余模式为 null）。
+    val pluginSearch = com.hongguo.android.plugin.LocalPluginSearchSection.current
     LoadAheadEffect(FeedState(items = state.results, loading = state.searching, loadingMore = state.loadingMore,
         hasMore = state.hasMore, error = state.searchError), { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 },
         { list.layoutInfo.totalItemsCount }, state.selectedCard == null, model::loadMore)
@@ -156,6 +158,9 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, trendi
                     }
                     if (state.searching || state.searchedQuery.isNotEmpty()) item { SearchStatus(state, model) }
                     searchResultItems(state, model, trending, open, contentVisible = searchState.isContentVisible)
+                    if (pluginSearch != null && state.searchedQuery.isNotBlank() && !state.searching) {
+                        item(key = "plugin_search") { pluginSearch(state.searchedQuery) }
+                    }
                 }
             }
         }

@@ -80,6 +80,14 @@ enum class AppTab {
     HOME, CATEGORY, SEARCH, FAVORITES, MINE, HISTORY, ACCOUNT, SETTINGS, THEME_STYLE,
     PLAYBACK_SETTINGS, ACCOUNT_SETTINGS, STORAGE_SETTINGS, RANK, PLAY_HISTORY, LOCAL_FAVORITES,
     NEW_DRAMA_CALENDAR, DOWNLOADS, DOWNLOAD_SETTINGS, WATCH_STATS,
+    // sync17-d7：插件源页面（源管理、混合模式的动漫 / 电视入口页、动漫详情、两个插件播放页）。
+    SOURCE_MANAGER, ANIME_HUB, ANIME_DETAIL, ANIME_PLAYER, TV_HUB, TV_PLAYER,
+}
+
+/** sync17-d7：插件源页面，返回目标记在 [HongguoViewModel] 的 pluginOrigins 里。 */
+fun AppTab.isPluginPage(): Boolean = when (this) {
+    AppTab.SOURCE_MANAGER, AppTab.ANIME_HUB, AppTab.ANIME_DETAIL, AppTab.ANIME_PLAYER, AppTab.TV_HUB, AppTab.TV_PLAYER -> true
+    else -> false
 }
 
 /** 底栏 / 侧栏上的顶层 tab（片单含收藏与历史两个子页）。 */
@@ -345,6 +353,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     private var storageSettingsOrigin = AppTab.SETTINGS
     private var downloadsOrigin = AppTab.MINE
     private var downloadSettingsOrigin = AppTab.SETTINGS
+    private val pluginOrigins = HashMap<AppTab, AppTab>()
 
     /**
      * COUI 第二十四轮：把“当前页 → 它的来源页 → … → 顶层 tab”这条返回链交给界面，界面据此拼出
@@ -384,8 +393,11 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         AppTab.DOWNLOAD_SETTINGS -> downloadSettingsOrigin
         AppTab.WATCH_STATS -> AppTab.MINE
         AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES -> myLibraryOrigin
-        else -> null
+        else -> if (tab.isPluginPage()) pluginOrigins[tab] ?: AppTab.HOME else null
     }
+
+    /** sync17-d7：关闭插件源页面，回到打开它的那一页。 */
+    fun closePluginPage(tab: AppTab) = navigate(pluginOrigins[tab] ?: AppTab.HOME, rememberOrigin = false)
 
     fun closeSearch() = navigate(searchOrigin, rememberOrigin = false)
     fun closeRank() = navigate(rankOrigin, rememberOrigin = false)
@@ -622,6 +634,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         if (rememberOrigin && tab == AppTab.STORAGE_SETTINGS && state.value.tab != AppTab.STORAGE_SETTINGS) storageSettingsOrigin = state.value.tab
         if (rememberOrigin && tab == AppTab.DOWNLOADS && state.value.tab != AppTab.DOWNLOADS) downloadsOrigin = state.value.tab
         if (rememberOrigin && tab == AppTab.DOWNLOAD_SETTINGS && state.value.tab != AppTab.DOWNLOAD_SETTINGS) downloadSettingsOrigin = state.value.tab
+        if (rememberOrigin && tab.isPluginPage() && state.value.tab != tab) pluginOrigins[tab] = state.value.tab
         if (rememberOrigin && tab in setOf(AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES) && state.value.tab !in setOf(AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES)) myLibraryOrigin = state.value.tab
         if (rememberOrigin && tab in setOf(AppTab.HISTORY, AppTab.FAVORITES) && state.value.tab !in setOf(AppTab.HISTORY, AppTab.FAVORITES, AppTab.ACCOUNT)) libraryOrigin = state.value.tab
         if (state.value.selectedCard != null) backToSearch()

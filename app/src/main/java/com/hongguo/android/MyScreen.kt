@@ -60,6 +60,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.suqi8.coui.kmp.icon.extended.Favorites
 import io.github.suqi8.coui.kmp.icon.extended.Folder
 import io.github.suqi8.coui.kmp.icon.extended.Info
+import io.github.suqi8.coui.kmp.icon.extended.Layers
 import io.github.suqi8.coui.kmp.icon.extended.Ok
 import io.github.suqi8.coui.kmp.icon.extended.Play
 import io.github.suqi8.coui.kmp.icon.extended.Recent
@@ -692,6 +693,7 @@ internal fun SystemSettingsScreen(
     onAccount: () -> Unit,
     onStorage: () -> Unit,
     onDownloads: () -> Unit = {},
+    onSources: () -> Unit = {},
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -741,6 +743,20 @@ internal fun SystemSettingsScreen(
             }
         }
         SettingsGroup {
+            // sync17-d7：插件视频源（电视 M3U、动漫 Kazumi 规则）。
+            item {
+                val pluginRepo = remember(context) { com.hongguo.android.plugin.PluginRepository.get(context) }
+                val sourceRules by pluginRepo.rules.collectAsStateWithLifecycle()
+                val sourcePlaylists by pluginRepo.playlists.collectAsStateWithLifecycle()
+                SettingsEntry(
+                    title = "源管理",
+                    summary = "电视直播源与动漫规则",
+                    value = (sourceRules.size + sourcePlaylists.size).takeIf { it > 0 }?.let { "$it 个" },
+                    icon = COUIIcons.Layers,
+                    tag = "settings_sources",
+                    onClick = onSources,
+                )
+            }
             item {
                 SettingsEntry(
                     title = "下载设置",
@@ -842,6 +858,8 @@ internal fun ThemeStyleScreen(state: HongguoUiState, model: HongguoViewModel, on
                     onCheckedChange = model::setDetailPosterTint,
                 )
             }
+            // sync17-d7：内容模式（短剧 / 动漫 / 电视 / 混合），决定首页、发现与搜索显示什么；底栏不变。
+            item { ContentModeSetting() }
             item {
                 OverlayDropdownPreference(
                     items = AppThemeStyle.entries.map { it.label },
@@ -856,6 +874,22 @@ internal fun ThemeStyleScreen(state: HongguoUiState, model: HongguoViewModel, on
             item { DisplayModeSetting() }
         }
     }
+}
+
+/** sync17-d7：内容模式，COUI OverlayDropdownPreference 单选（同「页面布局」的写法），选中即生效并持久化。 */
+@Composable
+private fun ContentModeSetting() {
+    val context = LocalContext.current
+    val repo = remember(context) { com.hongguo.android.plugin.PluginRepository.get(context) }
+    val mode by repo.contentMode.collectAsStateWithLifecycle()
+    OverlayDropdownPreference(
+        items = com.hongguo.android.plugin.ContentMode.entries.map { it.label },
+        selectedIndex = mode.ordinal,
+        title = "内容模式",
+        summary = "首页、发现与搜索显示的内容",
+        modifier = Modifier.testTag("settings_content_mode"),
+        onSelectedIndexChange = { repo.setContentMode(com.hongguo.android.plugin.ContentMode.entries[it]) },
+    )
 }
 
 @Composable
@@ -1281,6 +1315,19 @@ internal fun AboutSoftwareSection(modifier: Modifier = Modifier) {
                             context.startActivity(
                                 Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/${BuildConfig.UPDATE_REPOSITORY}")),
                             )
+                        }
+                    },
+                )
+            }
+            // sync17-d7：插件源的动漫规则兼容 Kazumi，按 GPL-3.0 署名。
+            item {
+                ArrowPreference(
+                    title = "Kazumi 规则兼容",
+                    summary = "动漫规则格式与解析方式来自 Predidit/Kazumi（GPL-3.0）",
+                    modifier = Modifier.testTag("about_credit_kazumi"),
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Predidit/Kazumi")))
                         }
                     },
                 )

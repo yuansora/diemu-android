@@ -188,6 +188,8 @@ private fun CardsHomeGrid(state: HongguoUiState, model: HongguoViewModel,
     val items = state.home.items
     val colors = COUITheme.colorScheme
     val styles = COUITheme.textStyles
+    // sync17-d7：混合内容模式时的「动漫 / 电视」入口（其余模式为 null）。
+    val pluginEntries = com.hongguo.android.plugin.LocalPluginHomeEntries.current
     // Staggered columns lay out independently, so the last visible entry is not always the highest index.
     LoadAheadEffect(state.home, { grid.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: -1 },
         { grid.layoutInfo.totalItemsCount }, onLoad = model::loadMoreHome)
@@ -196,6 +198,7 @@ private fun CardsHomeGrid(state: HongguoUiState, model: HongguoViewModel,
         contentPadding = contentPadding,
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalItemSpacing = 12.dp,
         flingBehavior = rememberCOUIFlingBehavior()) {
+        if (pluginEntries != null) item(key = "plugin_entries", span = StaggeredGridItemSpan.FullLine) { pluginEntries() }
         if (!wide) {
             item(span = StaggeredGridItemSpan.FullLine) { CardsHomeChannels(state, model) }
             state.history.firstOrNull()?.let { entry ->

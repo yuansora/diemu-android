@@ -26,7 +26,8 @@ class Sync17SettingsIconTest {
     @Test
     fun entryIconsAreTheUnifiedOutlineSet() {
         val icons = Regex("icon = COUIIcons\\.(\\w+),").findAll(my.substring(my.indexOf("title = \"观看统计\""))).map { it.groupValues[1] }.toList()
-        assertEquals(listOf("Stopwatch", "Download", "Settings", "Info", "UploadCloud", "Theme", "Tune", "Download", "Folder"), icons)
+        // sync17-d7：设置首页新增「源管理」（COUIIcons.Layers，同一套线性图标）。
+        assertEquals(listOf("Stopwatch", "Download", "Settings", "Info", "UploadCloud", "Theme", "Tune", "Layers", "Download", "Folder"), icons)
         // 实心的 Contacts / Play 和偏重的 Months 已换掉。
         listOf("Contacts", "Play", "Months").forEach { assertFalse(icons.contains(it)) }
         // 只有入口行用圆底。

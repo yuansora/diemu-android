@@ -560,6 +560,7 @@ class MainActivity : ComponentActivity() {
                                                 onStorage = { model.selectTab(AppTab.STORAGE_SETTINGS) },
                                                 onDownloads = model::openDownloadSettings,
                                                 onSources = { model.selectTab(AppTab.SOURCE_MANAGER) },
+                                                onUpdate = { updateModel.showUpdateDialog() },
                                                 onBack = model::closeSettings)
                                             AppTab.THEME_STYLE -> ThemeStyleScreen(tabState, model, model::closeThemeStyle)
                                             AppTab.PLAYBACK_SETTINGS -> PlaybackSettingsScreen(tabState, model, model::closePlaybackSettings)

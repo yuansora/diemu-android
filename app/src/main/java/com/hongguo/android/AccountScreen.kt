@@ -94,6 +94,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.asImageBitmap
@@ -217,7 +218,7 @@ internal fun AccountScreen(
                         .fillMaxWidth()
                         .height(heroTopExtension)
                         .offset(y = -heroTopExtension)
-                        .background(COUITheme.colorScheme.primary),
+                        .background(accountBrandTop(signedIn)),
                 )
                 when {
                     signedIn -> AccountSignedInHero(state = state, onAccountSettings = onAccountSettings)
@@ -605,8 +606,8 @@ private fun AccountCinemaTopBar(
     startup: Boolean = false,
     scrollBehavior: ScrollBehavior? = null,
 ) {
-    val barBg by animateColorAsState(if (overHero) COUITheme.colorScheme.primary else COUITheme.colorScheme.backgroundWithCard, AppMotion.colorSpec(), label = "account_bar_bg")
-    val titleColor by animateColorAsState(if (overHero) COUITheme.colorScheme.labelOnColor else COUITheme.colorScheme.labelPrimary, AppMotion.colorSpec(), label = "account_bar_fg")
+    val barBg by animateColorAsState(if (overHero) accountBrandTop(signedIn) else COUITheme.colorScheme.backgroundWithCard, AppMotion.colorSpec(), label = "account_bar_bg")
+    val titleColor by animateColorAsState(if (overHero) accountBrandOn(signedIn) else COUITheme.colorScheme.labelPrimary, AppMotion.colorSpec(), label = "account_bar_fg")
     var menuOpen by remember { mutableStateOf(false) }
     val menuHaptics = rememberAppHaptics()
 
@@ -883,15 +884,32 @@ private fun AccountSignedInHero(
     }
 }
 
+/**
+ * d14（用户深色截图「登录页面的问题」：顶部头图区在深色下还是一条浅蓝灰色带，和下面深色内容硬切）：未登录的头图带
+ * 在深色下用取色主色 28% 叠在深色页面底上（深色区间），标题字随之用主文字色；浅色与已登录头图不变。
+ */
+@Composable
+private fun accountBrandTop(signedIn: Boolean): Color {
+    val c = COUITheme.colorScheme
+    return if (c.isDark && !signedIn) c.primary.copy(alpha = .28f).compositeOver(c.backgroundWithCard) else c.primary
+}
+
+@Composable
+private fun accountBrandOn(signedIn: Boolean): Color {
+    val c = COUITheme.colorScheme
+    return if (c.isDark && !signedIn) c.labelPrimary else c.labelOnColor
+}
+
 @Composable
 private fun AccountBrandHero(title: String) {
+    val dark = COUITheme.colorScheme.isDark
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .background(
                 Brush.verticalGradient(
-                    0.0f to COUITheme.colorScheme.primary,
-                    0.78f to COUITheme.colorScheme.primaryText,
+                    0.0f to accountBrandTop(false),
+                    0.78f to if (dark) accountBrandTop(false) else COUITheme.colorScheme.primaryText,
                     1.0f to COUITheme.colorScheme.backgroundWithCard,
                 ),
             ),
@@ -931,7 +949,7 @@ private fun AccountBrandHero(title: String) {
             }
             Text(
                 text = title,
-                color = COUITheme.colorScheme.labelOnColor,
+                color = accountBrandOn(false),
                 style = COUITheme.textStyles.headlineM,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,

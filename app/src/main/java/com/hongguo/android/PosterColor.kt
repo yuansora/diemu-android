@@ -323,7 +323,9 @@ internal fun PosterColorMath.cinemaBackdrop(argb: Int, dark: Boolean, strength: 
     }.let { listOf(it[0], it[1], it[2], it[3]) }
     val sat = if (hsl[1] < .08f) hsl[1] else if (dark) hsl[1].coerceIn(dMin, dMax) else hsl[1].coerceIn(lMin, lMax)
     val light = when {
-        dark -> hsl[2].coerceIn(.18f, .30f)
+        // d14（用户「深色模式下颜色有问题」）：深色底以前夹在 HSL 0.18–0.30（L* 约 20–32），比 COUI 深色页面底（黑 /
+        // 系统深色风格抬到 L* 8–20）亮一大截，整页像蒙了一层灰色调的浅底。降到 0.10–0.17，只留色相和少量饱和度。
+        dark -> hsl[2].coerceIn(.10f, .17f)
         strength == TintStrength.SOFT -> hsl[2].coerceIn(.91f, .95f)
         strength == TintStrength.RICH -> hsl[2].coerceIn(.85f, .90f)
         else -> hsl[2].coerceIn(.88f, .93f)

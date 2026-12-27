@@ -60,6 +60,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.suqi8.coui.kmp.icon.extended.Favorites
 import io.github.suqi8.coui.kmp.icon.extended.Folder
 import io.github.suqi8.coui.kmp.icon.extended.Info
+import io.github.suqi8.coui.kmp.icon.extended.Update
 import io.github.suqi8.coui.kmp.icon.extended.Layers
 import io.github.suqi8.coui.kmp.icon.extended.Ok
 import io.github.suqi8.coui.kmp.icon.extended.Play
@@ -136,7 +137,7 @@ internal fun MyScreen(
     val openSettings = { model.selectTab(AppTab.SETTINGS) }
     // 关于软件 and 软件更新 are one merged page; its single entry in the menu below
     // is 关于软件, opening that page (the update flow lives on the page itself).
-    val openAbout = { updateModel.showUpdateDialog() }
+    val openAbout = { updateModel.showUpdateDialog(about = true) }
     val openLocalFavorites = { model.selectTab(AppTab.LOCAL_FAVORITES) }
 
     val navClearance = LocalNavClearance.current
@@ -696,6 +697,7 @@ internal fun SystemSettingsScreen(
     onStorage: () -> Unit,
     onDownloads: () -> Unit = {},
     onSources: () -> Unit = {},
+    onUpdate: () -> Unit = {},
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -719,6 +721,15 @@ internal fun SystemSettingsScreen(
                     icon = COUIIcons.UploadCloud,
                     tag = "settings_account",
                     onClick = onAccount,
+                )
+            }
+            // d14（用户「你新加一个更新软件页面」）：照 ColorOS 设置首页，「软件更新」和账号同在最上面一组。
+            if (BuildConfig.DIEMU_BRAND) item {
+                SettingsEntry(
+                    title = stringResource(R.string.update_expanded_title),
+                    icon = COUIIcons.Update,
+                    tag = "settings_update",
+                    onClick = onUpdate,
                 )
             }
         }
@@ -852,7 +863,8 @@ internal fun ThemeStyleScreen(state: HongguoUiState, model: HongguoViewModel, on
             }
             // d10：取色开关移到下面「海报取色」一组（界面跟随 / 详情页跟随 / 取色强度）。
             // d11：原「内容模式」并入「首页 → 主页源」（页面管理），这里不再单列。
-            item {
+            // d14：叠幕固定内容卡片布局，「页面布局」选项只在红果 flavor 出现。
+            if (!BuildConfig.DIEMU_BRAND) item {
                 OverlayDropdownPreference(
                     items = AppThemeStyle.entries.map { it.label },
                     selectedIndex = state.themeStyle.ordinal,
@@ -1287,14 +1299,6 @@ internal fun AboutSoftwareSection(modifier: Modifier = Modifier) {
                     title = "软件版本",
                     endActions = { SettingsValueText("${BuildConfig.VERSION_NAME} · Build ${BuildConfig.VERSION_CODE}") },
                     modifier = Modifier.testTag("about_version_row"),
-                )
-            }
-            item {
-                BasicComponent(
-                    title = "检查更新",
-                    summary = "测试版暂无更新渠道",
-                    enabled = false,
-                    modifier = Modifier.testTag("about_check_update"),
                 )
             }
         }

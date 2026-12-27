@@ -607,7 +607,7 @@ private fun UpdatePageContent(
                 // sync9 需求 5：展开后是一个完整的「软件更新」页（ColorOS 17 设置 → 关于本机 → 软件更新 页的标题），
                 // 收起回「关于软件」。只换字符串：COUI TopAppBar 换标题时自己交叉淡变（basic/TopAppBar.kt
                 // TopAppBarTitleCrossfade）。sync16：进度过半才换（UpdateExpansion.titleExpanded），见上。
-                title = stringResource(if (titleExpandedState.value) R.string.update_expanded_title else R.string.update_title),
+                title = stringResource(if (titleExpandedState.value || (BuildConfig.DIEMU_BRAND && !state.aboutOnly)) R.string.update_expanded_title else R.string.update_title),
                 color = if (page != null) Color.Transparent
                     else androidx.compose.ui.graphics.lerp(colors.backgroundWithCard, UpdateNight, barP),
                 titleColor = barTint,
@@ -735,7 +735,8 @@ private fun UpdatePageContent(
                     // 面板在卡片之上（它本来就压住卡片底边 16dp）。
                     // d13（用户截图「关于软件 布局有点不太合理」）：叠幕没有更新渠道——不画 d 轮次 hero 卡、孤立的「软件版本」行与
                     // 底部重复的 logo 区；整页就是 COUI 关于页结构：顶部 AppInfoPreference（logo + 名称 + 版本一处）+ 分组列表。
-                    if (BuildConfig.DIEMU_BRAND) {
+                    // d14：叠幕的「关于软件」仍是 d13 这一页；独立的「软件更新」页（设置首页入口）走下面 d12 原样的更新卡。
+                    if (BuildConfig.DIEMU_BRAND && state.aboutOnly) {
                         AboutSoftwareSection(Modifier.widthIn(max = UpdateWidth).fillMaxWidth())
                     } else
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
@@ -753,8 +754,9 @@ private fun UpdatePageContent(
                                 .crossfadeLayer(restShown) { if (fullBleedStillState.value) 0f else restAlpha.value },
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            UpdateStateOneDetails(state, target, phase, readOnlyRelease, model)
-                            Box(
+                            // d14：叠幕「软件更新」页主体只有更新卡（关于内容在「关于软件」），只保留出错时的错误卡。
+                            if (!BuildConfig.DIEMU_BRAND) UpdateStateOneDetails(state, target, phase, readOnlyRelease, model)
+                            if (!BuildConfig.DIEMU_BRAND) Box(
                                 Modifier.fillMaxWidth().padding(top = 26.dp),
                                 contentAlignment = Alignment.TopCenter,
                             ) {
@@ -1882,7 +1884,9 @@ private fun HeroDigits(
         verticalArrangement = Arrangement.Center,
     ) {
         val c = color.value
-        MorphVersionText(version, size.value.sp, c, Modifier.testTag("update_hero"))
+        // d14：叠幕的版本是「0.01 beta 2」这种带字母的全称，按数字版的 0.62 倍排一行，不撑出卡片。
+        val scale = if (version.any { it.isLetter() }) .62f else 1f
+        MorphVersionText(version, (size.value * scale).sp, c, Modifier.testTag("update_hero"))
         Text(
             stringResource(R.string.update_hero_app),
             style = COUITheme.textStyles.description.copy(fontSize = 12.sp, lineHeight = 16.sp),

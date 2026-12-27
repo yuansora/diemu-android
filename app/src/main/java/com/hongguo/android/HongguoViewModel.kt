@@ -262,7 +262,8 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
             blockedWords = DanmakuPrefs.decodeBlockedWords(preferences.getString("danmaku_blocked_words", null)),
         ).normalized(),
         playerGestures = loadPlayerGestures(),
-        themeStyle = AppThemeStyle.fromKey(preferences.getString(ThemePreferences.STYLE, null)),
+        // d14（用户「页面布局默认使用内容卡片 并删去其他选项」）：叠幕只有内容卡片布局；以前存过 warm / immersive 的也按 CARDS 读。
+        themeStyle = if (BuildConfig.DIEMU_BRAND) AppThemeStyle.CARDS else AppThemeStyle.fromKey(preferences.getString(ThemePreferences.STYLE, null)),
         themeMode = ThemeMode.stored(preferences.getString(ThemePreferences.MODE, null),
             preferences.getBoolean(ThemePreferences.DARK_FOLLOWS_SYSTEM, false)),
         themeAccent = ThemeAccent.read(preferences),
@@ -1151,7 +1152,8 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         showPlayerNotice(notice)
     }
 
-    fun setThemeStyle(style: AppThemeStyle) {
+    fun setThemeStyle(requested: AppThemeStyle) {
+        val style = if (BuildConfig.DIEMU_BRAND) AppThemeStyle.CARDS else requested
         if (style != AppThemeStyle.IMMERSIVE) {
             immersivePlayback.clear()
             recentFeedPreviews.clear()

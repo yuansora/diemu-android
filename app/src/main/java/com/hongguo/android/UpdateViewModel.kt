@@ -25,6 +25,9 @@ import javax.net.ssl.SSLException
 
 data class UpdateUiState(
     val visible: Boolean = false,
+    /** d14（用户「你新加一个更新软件页面」「关于软件里的更新删掉」）：叠幕里同一个页面宿主分两种打开方式——
+     *  true = 「关于软件」（d13 的 COUI 关于页，不含任何更新内容），false = 独立的「软件更新」页（d12 的更新卡）。 */
+    val aboutOnly: Boolean = false,
     val checking: Boolean = false,
     val update: AppUpdate? = null,
     val downloadProgress: Float? = null,
@@ -152,8 +155,8 @@ class UpdateViewModel internal constructor(
         }
     }
 
-    fun showUpdateDialog() {
-        mutableState.update { it.copy(visible = true, backgroundDownloading = false) }
+    fun showUpdateDialog(about: Boolean = false) {
+        mutableState.update { it.copy(visible = true, backgroundDownloading = false, aboutOnly = about && BuildConfig.DIEMU_BRAND) }
     }
 
     fun consumeNotice() {

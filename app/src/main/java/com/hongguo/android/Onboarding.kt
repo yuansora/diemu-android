@@ -200,10 +200,20 @@ internal fun AppGuideDialog(show: Boolean, onDone: () -> Unit, onDismissFinished
         clips.forEach { (it as? GuideAnimationPainter)?.stop() }
     }
     DisposableEffect(clips) { onDispose { clips.forEach { (it as? GuideAnimationPainter)?.stop() } } }
-    val pages = remember(clips) {
+    // d14（用户截图：引导第 4/4 页「点击下一步无反应」）：COUI OverlayGuideDialog 的按钮文字只在「从倒数第二页出发、
+    // 偏移 > 0」的滚动帧里切换，翻到最后一页那一帧 settledPage 已是末页、不再更新，按钮停在「下一步」，点它只会
+    // animateScrollToPage(末页) 原地不动。这里用每页插画的绘制时间判断当前确实停在末页（倒数第二页已不在屏幕上），
+    // 此时「下一步」等同「知道了」。
+    val tracked = remember(clips) { clips.map(::GuideDrawTracker) }
+    val pages = remember(tracked) {
         GuidePagesCopy.mapIndexed { index, copy ->
-            GuideDialogPage(title = copy.title, description = copy.description, image = clips[index], imageContentDescription = copy.title)
+            GuideDialogPage(title = copy.title, description = copy.description, image = tracked[index], imageContentDescription = copy.title)
         }
+    }
+    val last = GuidePagesCopy.lastIndex
+    val onNext: (Int) -> Unit = { target ->
+        val now = SystemClock.uptimeMillis()
+        if (target == last && last > 0 && now - tracked[last].lastDrawn < 200 && now - tracked[last - 1].lastDrawn > 200) onDone()
     }
     OverlayGuideDialog(
         show = show,
@@ -212,6 +222,7 @@ internal fun AppGuideDialog(show: Boolean, onDone: () -> Unit, onDismissFinished
         modifier = Modifier.testTag("onboarding_guide"),
         backgroundModifier = blur?.backgroundModifier ?: Modifier,
         onSkip = onDone,
+        onNext = onNext,
         onDismissRequest = onDone,
         skipText = "跳过",
         nextText = "下一步",
@@ -221,6 +232,17 @@ internal fun AppGuideDialog(show: Boolean, onDone: () -> Unit, onDismissFinished
         materialBlur = blur != null,
         onDismissFinished = onDismissFinished,
     )
+}
+
+/** d14：记录引导插画最后一次绘制的时间（判断对话框当前停在哪一页）。 */
+internal class GuideDrawTracker(private val inner: Painter) : Painter() {
+    var lastDrawn = 0L
+        private set
+    override val intrinsicSize get() = inner.intrinsicSize
+    override fun androidx.compose.ui.graphics.drawscope.DrawScope.onDraw() {
+        lastDrawn = SystemClock.uptimeMillis()
+        with(inner) { draw(size) }
+    }
 }
 
 /** 异步解码动画 WebP（只在引导打开时、在 IO 线程），解码前/缺素材时返回自绘插画。 */

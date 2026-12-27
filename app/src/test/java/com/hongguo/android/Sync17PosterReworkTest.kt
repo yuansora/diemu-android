@@ -63,7 +63,7 @@ class Sync17PosterReworkTest {
             val light = PosterColorMath.cinemaBackdrop(p, false)
             val d = PosterColorMath.rgbToHsl(dark)
             val l = PosterColorMath.rgbToHsl(light)
-            assertTrue(hex(dark), d[2] in .175f..0.305f && d[1] <= .26f)
+            assertTrue(hex(dark), d[2] in .095f..0.175f && d[1] <= .26f)
             assertTrue(hex(light), l[2] in .875f..0.935f && l[1] <= .36f)
             assertTrue("white on ${hex(dark)}", PosterColorMath.contrast(white, dark) >= 4.5)
             assertTrue("tone90 on ${hex(dark)}", PosterColorMath.contrast(nearWhite, dark) >= 4.5)

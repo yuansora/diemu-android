@@ -87,8 +87,17 @@ internal fun CarouselTintSeed(slides: List<CinemaSlide>, pager: androidx.compose
     if (!enabled) return
     val context = LocalContext.current
     LaunchedEffect(slides, DiemuPrefs.appTint) { if (DiemuPrefs.appTint) slides.forEach { PosterColors.ensureUrgent(context, it.image) } }
-    androidx.compose.runtime.SideEffect { AppTintSeed.url = slides.getOrNull(pager.currentPage)?.image ?: slides.firstOrNull()?.image }
+    // d14（真机截图 1000025991 +「颜色啊」：首页已换色、发现页还是上一张的颜色）根因：以前 pager.currentPage 只在
+    // SideEffect 的 lambda 里读——那不是组合期读取，翻页不会让本函数重组；它的参数（slides、pager）又没变，父级重组时被
+    // 跳过，SideEffect 不再执行，全局种子停在旧图上。首页自己的底色另走一条（url ≠ 种子时的本地补间），所以只有首页变色。
+    // 现在在组合期读当前页，翻页即重组、同一帧写入种子。
+    val url = carouselSeedUrl(slides.map { it.image }, pager.currentPage)
+    androidx.compose.runtime.SideEffect { AppTintSeed.url = url }
 }
+
+/** 全局取色种子 = 轮播当前页的图（越界 / 空图时取第一张）。纯函数，便于单测。 */
+internal fun carouselSeedUrl(images: List<String>, currentPage: Int): String? =
+    images.getOrNull(currentPage)?.takeIf { it.isNotBlank() } ?: images.firstOrNull()
 
 /** d11：本次启动的轮播随机种子（进程内固定）。 */
 internal object CarouselSession {
@@ -141,7 +150,8 @@ internal fun cinemaPageTone(url: String?): Color {
     // d13：首页当前那张就是全局种子（AppTintSeed）时，直接用全局取色的同一条补间（GlobalTint），与发现 / 片单 / 我的 /
     // 底栏同一帧变化；否则（取色关闭等）才自己补间。
     val tone by animateColorAsState(target, AppMotion.selectColorSpec(), label = "cinemaHomeTone")
-    if (enabled && url == AppTintSeed.url) GlobalTint.pageNow?.let { return it }
+    // d14：取色开着时首页一律读全局那一条（不再要求 url == 种子——那个条件恰好在种子滞后时把首页分走了）。
+    if (enabled) GlobalTint.pageNow?.let { return it }
     return tone
 }
 

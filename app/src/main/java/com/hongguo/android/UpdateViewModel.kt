@@ -59,6 +59,8 @@ class UpdateViewModel internal constructor(
     private val canInstallOfficialUpdates: Boolean = true,
     private val checkBetaManifest: suspend (UpdateSource, (UpdateSource) -> Unit) -> AppUpdate? = { _, _ -> null },
     private val autoCheckDelayMs: Long = 0L,
+    // d11：叠幕没有自己的发布渠道。生产构造器按 BuildConfig.HONGGUO_UPDATES 传；测试构造默认 true，照常测红果的更新流程。
+    private val updateChannelEnabled: Boolean = true,
 ) : AndroidViewModel(application) {
     constructor(application: Application) : this(
         application,
@@ -71,6 +73,7 @@ class UpdateViewModel internal constructor(
             UpdateRepository().checkBeta(BuildConfig.UPDATE_REPOSITORY, source, onSource)
         },
         autoCheckDelayMs = STARTUP_AUTO_CHECK_DELAY_MS,
+        updateChannelEnabled = BuildConfig.HONGGUO_UPDATES,
     )
 
     private val installer = UpdateInstaller(application)
@@ -195,7 +198,7 @@ class UpdateViewModel internal constructor(
     private fun check(manual: Boolean) {
         delayedAutoCheckJob?.cancel()
         // d11：叠幕没有自己的发布源，不拿红果的 GitHub release 比较（以前会显示「最新正式版 0.9.3-beta.4-COUI / 已是最新版本」）。
-        if (!BuildConfig.HONGGUO_UPDATES) {
+        if (!updateChannelEnabled) {
             mutableState.update { it.copy(visible = manual, checking = false, update = null, publishedRelease = null, error = null,
                 status = "叠幕预览版暂无更新渠道") }
             return

@@ -390,6 +390,23 @@ class StartupUpdateCheckTest {
         assertEquals(1, manualCalls)
     }
 
+    @Test fun diemuWithoutAnUpdateChannelNeverRequestsTheHongguoRelease() = runTest {
+        var calls = 0
+        val diemu = UpdateViewModel(
+            TestApplication(), MemoryPreferences(), { _, _ -> calls++; update() }, installedVersion, 36,
+            updateChannelEnabled = false,
+        )
+        runCurrent()
+        assertEquals(0, calls)
+        assertFalse(diemu.state.value.visible)
+        diemu.checkForUpdates()
+        runCurrent()
+        assertEquals(0, calls)
+        assertTrue(diemu.state.value.visible)
+        assertNull(diemu.state.value.update)
+        assertNull(diemu.state.value.publishedRelease)
+    }
+
     /** In-memory Android preferences; no app settings, timestamps or files are changed. */
     private class MemoryPreferences : SharedPreferences {
         private val values = linkedMapOf<String, Any>()

@@ -453,7 +453,11 @@ internal fun PosterTintedTheme(
             if (candidates.none { PosterColors.palette(it) != null }) candidates.forEach { PosterColors.ensureUrgent(context, it) }
         }
     }
-    val seed = override ?: posterPalette?.average?.let(::Color)
+    val rawSeed = override ?: posterPalette?.average?.let(::Color)
+    // d11：全局取色跟轮播翻页时，新一张海报的颜色还没算出来的那几帧保留上一张的颜色，不先闪回主题色再补间过去。
+    val heldSeed = remember { androidx.compose.runtime.mutableStateOf<Color?>(null) }
+    val seed = if (continuous && enabled && rawSeed == null && candidates.isNotEmpty()) heldSeed.value else rawSeed
+    if (continuous && rawSeed != null) androidx.compose.runtime.SideEffect { heldSeed.value = rawSeed }
     val seedColors = seed?.let {
         val controller = remember(it, dark) {
             ThemeController(

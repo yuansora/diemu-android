@@ -815,7 +815,9 @@ private fun UpdatePageContent(
  * version number of its own, so the next real release morphs to whatever it is.
  */
 internal fun updateHeroVersion(versionName: String = BuildConfig.VERSION_NAME): String =
-    versionName.takeWhile { it.isDigit() || it == '.' }.trimEnd('.').ifEmpty { versionName }
+    // d11：叠幕不再显示红果的「0.9.3」——大号版本用叠幕自己的预览轮次（versionName 末段，如 d11）。
+    if (!BuildConfig.HONGGUO_UPDATES && versionName == BuildConfig.VERSION_NAME) versionName.substringAfterLast('-')
+    else versionName.takeWhile { it.isDigit() || it == '.' }.trimEnd('.').ifEmpty { versionName }
 
 @Composable
 private fun UpdateHeroCard(

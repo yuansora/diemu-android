@@ -1,5 +1,8 @@
 package com.hongguo.android
 
+import io.github.suqi8.coui.kmp.squircle.SquircleShape
+import com.hongguo.android.ui.DiemuMaterial
+import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Box
@@ -46,7 +49,7 @@ internal fun DiemuTintSettings(state: HongguoUiState, model: HongguoViewModel) {
         item {
             SwitchPreference(
                 title = "界面跟随海报取色",
-                summary = "首页当前频道的海报颜色带到发现、片单、我的、设置和影视 / 动漫 / 电视页",
+                summary = "首页轮播当前海报的颜色带到发现、片单、我的和设置，随轮播翻页平滑变化",
                 checked = DiemuPrefs.appTint,
                 modifier = Modifier.testTag("app_poster_tint"),
                 onCheckedChange = DiemuPrefs::updateAppTint,
@@ -75,7 +78,7 @@ internal fun DiemuTintSettings(state: HongguoUiState, model: HongguoViewModel) {
 }
 
 @Composable
-internal fun DiemuHomeSettings() {
+internal fun DiemuHomeSettings(model: HongguoViewModel) {
     var showModules by remember { mutableStateOf(false) }
     SettingsGroup(title = "首页") {
         item {
@@ -87,16 +90,8 @@ internal fun DiemuHomeSettings() {
                 onClick = { showModules = true },
             )
         }
-        item {
-            OverlayDropdownPreference(
-                items = StartPage.entries.map { it.label },
-                selectedIndex = DiemuPrefs.startPage.ordinal,
-                title = "默认启动页",
-                summary = "「内容模式」为混合时，冷启动先打开哪个分区",
-                modifier = Modifier.testTag("start_page"),
-                onSelectedIndexChange = { DiemuPrefs.updateStartPage(StartPage.entries[it]) },
-            )
-        }
+        // d11：「默认启动页」与「内容模式」合成「主页源」——首页只有一个，显示主页源的内容，冷启动直接打开它。
+        item { HomeSourceSetting(model) }
         item {
             SwitchPreference(
                 title = "轮播自动翻页",
@@ -140,7 +135,7 @@ internal fun DiemuHomeSettings() {
 
 /** 首页模块：每行一个开关，长按右侧把手上下拖动排序（ColorOS 设置里「拖动排序」的手势）。 */
 @Composable
-private fun HomeModulesSheet(show: Boolean, onDismiss: () -> Unit) {
+internal fun HomeModulesSheet(show: Boolean, onDismiss: () -> Unit) {
     OverlayBottomSheet(show = show, title = "首页模块", onDismissRequest = onDismiss, enableNestedScroll = false) {
         val layout = DiemuPrefs.homeLayout
         val rowHeight = 64.dp
@@ -159,8 +154,14 @@ private fun HomeModulesSheet(show: Boolean, onDismiss: () -> Unit) {
                                 .zIndex(if (isDragging) 1f else 0f)
                                 .graphicsLayer {
                                     translationY = if (isDragging) dragOffset else 0f
-                                    shadowElevation = if (isDragging) 8.dp.toPx() else 0f
+                                    // d11 录屏 59/593cc4… 00:27–00:39：拖起的行原来没有底，文字透过去和下面的行叠在一起，阴影画在
+                                    // 透明矩形上成了白条。拖起时给它卡片实底 + 同圆角的阴影，轻微放大，像 COUI 列表的抬起态。
+                                    shadowElevation = if (isDragging) 6.dp.toPx() else 0f
+                                    shape = SquircleShape(DiemuMaterial.CardRadius)
+                                    scaleX = if (isDragging) 1.02f else 1f
+                                    scaleY = if (isDragging) 1.02f else 1f
                                 }
+                                .then(if (isDragging) Modifier.background(COUITheme.colorScheme.cardBackground, SquircleShape(DiemuMaterial.CardRadius)) else Modifier)
                                 .testTag("home_module_${module.key}"),
                         ) {
                             BasicComponent(
@@ -186,8 +187,11 @@ private fun HomeModulesSheet(show: Boolean, onDismiss: () -> Unit) {
                                                         dragOffset += amount.y
                                                         val steps = (dragOffset / rowPx).toInt()
                                                         if (steps != 0) {
-                                                            val before = current.order.indexOf(module)
-                                                            val moved = current.moved(module, steps)
+                                                            // 读实时布局（不是上一次重组时的快照）：快速连拖时多次事件在一次重组之间到来，
+                                                            // 用旧快照会把行算回原位，松手后跳到第一位（录屏 00:35）。
+                                                            val live = DiemuPrefs.homeLayout
+                                                            val before = live.order.indexOf(module)
+                                                            val moved = live.moved(module, steps)
                                                             val after = moved.order.indexOf(module)
                                                             if (after != before) {
                                                                 DiemuPrefs.updateHomeLayout(moved)

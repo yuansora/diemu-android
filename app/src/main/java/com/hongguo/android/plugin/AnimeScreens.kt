@@ -367,18 +367,18 @@ internal fun LazyListScope.animeEpisodeItems(
     }
 }
 
-/** 混合模式：红果搜索结果后面接着显示动漫规则与电视频道的结果。 */
+/** d11：统一搜索——红果短剧结果后面按源分组接着显示「影视 · 接口名」与「动漫 · 规则名」的结果（电视模式已删）。 */
 @Composable
 internal fun PluginSearchSection(query: String, model: HongguoViewModel) {
     val context = LocalContext.current
     val repo = remember(context) { PluginRepository.get(context) }
     val rules by repo.rules.collectAsStateWithLifecycle()
     val search by repo.animeSearch.collectAsStateWithLifecycle()
-    val channelsMap by repo.channels.collectAsStateWithLifecycle()
+    val vod = remember(context) { VodRepository.get(context) }
+    val vodSites by vod.sites.collectAsStateWithLifecycle()
+    val vodSearch by vod.search.collectAsStateWithLifecycle()
     LaunchedEffect(query, rules.count { it.enabled }) { if (query.isNotBlank() && rules.any { it.enabled }) repo.searchAnime(query) }
-    val tvMatches = remember(query, channelsMap) {
-        if (query.isBlank()) emptyList() else repo.channelRefs().filter { it.channel.name.contains(query, ignoreCase = true) }.take(30)
-    }
+    LaunchedEffect(query, vodSites.count { it.enabled }) { if (query.isNotBlank() && vodSites.any { it.enabled }) vod.searchVod(query) }
     var captchaRule by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxWidth().testTag("plugin_search_section")) {
         if (rules.any { it.enabled } && search.query == query.trim()) {
@@ -403,15 +403,22 @@ internal fun PluginSearchSection(query: String, model: HongguoViewModel) {
                 }
             }
         }
-        if (tvMatches.isNotEmpty()) {
-            PreferenceCategory(title = "电视频道")
-            Card(Modifier.padding(bottom = 16.dp)) {
-                CardListGroup {
-                    tvMatches.forEachIndexed { index, ref ->
-                        item {
-                            BasicComponent(title = ref.channel.name, summary = ref.channel.group.ifEmpty { null },
-                                startAction = { ChannelLogo(ref.channel.logo) },
-                                onClick = { repo.playTv(tvMatches, index); model.selectTab(AppTab.TV_PLAYER) })
+        if (vodSites.any { it.enabled } && vodSearch.query == query.trim()) {
+            vodSearch.results.forEach { (siteId, state) ->
+                PreferenceCategory(title = "影视 · ${vod.siteOf(siteId)?.name ?: siteId}")
+                Card(Modifier.padding(bottom = 16.dp)) {
+                    CardListGroup {
+                        when {
+                            state.loading -> item { BasicComponent(title = "正在搜索…", startAction = { CircularProgressIndicator(size = 20.dp, strokeWidth = 2.dp) }) }
+                            state.error != null -> item { BasicComponent(title = "搜索失败", summary = state.error) }
+                            state.items.isEmpty() -> item { BasicComponent(title = "没有结果") }
+                            else -> state.items.take(10).forEach { result ->
+                                item {
+                                    BasicComponent(title = result.name, summary = result.remarks.ifBlank { null }, onClick = {
+                                        vod.openVod(result); model.selectTab(AppTab.VOD_DETAIL)
+                                    })
+                                }
+                            }
                         }
                     }
                 }

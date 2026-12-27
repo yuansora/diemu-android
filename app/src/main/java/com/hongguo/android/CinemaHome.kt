@@ -78,6 +78,27 @@ import kotlinx.coroutines.flow.collectLatest
 /** d8 首页轮播的一页（照 CapyPlayer 录屏 0:05–0:10：铺到状态栏下的大图 + 片名 + 年份行）。 */
 internal data class CinemaSlide(val key: String, val title: String, val meta: String, val image: String)
 
+/**
+ * d11「取色别的页面不会随轮播图变化」：全局取色种子 = 轮播当前页（与首页底色同一个 currentPage，整页与底栏 / 其他页同步变）。
+ * 进首页先把这一组轮播图的颜色都取好，翻页时直接补间，不等解码。离开首页不再写，保留最后一张。
+ */
+@Composable
+internal fun CarouselTintSeed(slides: List<CinemaSlide>, pager: androidx.compose.foundation.pager.PagerState, enabled: Boolean = true) {
+    if (!enabled) return
+    val context = LocalContext.current
+    LaunchedEffect(slides, DiemuPrefs.appTint) { if (DiemuPrefs.appTint) slides.forEach { PosterColors.ensureUrgent(context, it.image) } }
+    androidx.compose.runtime.SideEffect { AppTintSeed.url = slides.getOrNull(pager.currentPage)?.image ?: slides.firstOrNull()?.image }
+}
+
+/** d11：本次启动的轮播随机种子（进程内固定）。 */
+internal object CarouselSession {
+    val seed: Long = kotlin.random.Random.nextLong()
+}
+
+/** 按本次启动的种子打乱：同一次启动、同一 [salt] 顺序固定，冷启动换一组。纯函数（给定种子），便于单测。 */
+internal fun <T> sessionShuffled(items: List<T>, salt: String, seed: Long = CarouselSession.seed): List<T> =
+    items.shuffled(kotlin.random.Random(seed xor salt.hashCode().toLong()))
+
 /** 轮播自动翻页间隔：手动滑过后从头计时（collectLatest 以 settledPage 为键）。 */
 internal const val CinemaCarouselIntervalMillis = 5_000L
 
@@ -108,8 +129,12 @@ internal fun cinemaPageTone(url: String?): Color {
     @Suppress("UNUSED_VARIABLE") val revision = PosterColors.revision.intValue
     if (enabled) LaunchedEffect(url) { PosterColors.ensure(context, url!!) }
     val palette = if (enabled) PosterColors.palette(url!!) else null
-    val target = palette?.let {
-        val tone = PosterColorMath.cinemaBackdrop(it.average, dark, DiemuPrefs.tintStrength)
+    // d11：翻到的那张还没取到色时保留上一张的底色（不先闪回默认底色）。
+    val held = remember { androidx.compose.runtime.mutableStateOf<Int?>(null) }
+    val average = palette?.average ?: if (enabled) held.value else null
+    if (palette != null) androidx.compose.runtime.SideEffect { held.value = palette.average }
+    val target = average?.let {
+        val tone = PosterColorMath.cinemaBackdrop(it, dark, DiemuPrefs.tintStrength)
         Color(if (dark) PosterColorMath.liftAboveLstar(tone, PosterColorMath.lstar(colors.backgroundWithCard.toArgb())) else tone)
     } ?: colors.backgroundWithCard
     // 轮播翻页时底色平滑过渡（COUI 选择色 300ms），不跳色。
@@ -175,18 +200,24 @@ internal fun CinemaHomePage(
             Column(Modifier.fillMaxWidth()) {
                 Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars))
                 Row(
-                    Modifier.fillMaxWidth().height(52.dp).padding(start = 20.dp, end = 8.dp),
+                    Modifier.fillMaxWidth().height(52.dp).padding(start = if (LocalHomeSourceChip.current != null) 12.dp else 20.dp, end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(title, color = colors.labelPrimary, style = COUITheme.textStyles.headlineXS.copy(fontWeight = FontWeight.Bold),
-                        maxLines = 1, modifier = Modifier.graphicsLayer { alpha = progress() })
-                    if (!pill.isNullOrBlank()) {
-                        Spacer(Modifier.width(10.dp))
-                        CinemaSourcePill(pill, onPill, Modifier.graphicsLayer { alpha = progress() })
-                    }
-                    Spacer(Modifier.weight(1f))
                     // 操作图标：压在轮播大图上是白色，顶栏凝光出来后换成主文字色。
                     val p = if (!overImage) 1f else cinemaHomeBarProgressState(list, fadePx)
+                    val sourceChip = LocalHomeSourceChip.current
+                    if (sourceChip != null) {
+                        // d11 统一首页：左上角源胶囊常驻（CapyPlayer 同位），取代「首页 / 动漫 / 影视」标题与来源小胶囊。
+                        Box(Modifier.weight(1f, fill = false)) { sourceChip(lerp(Color.White, colors.labelPrimary, p)) }
+                    } else {
+                        Text(title, color = colors.labelPrimary, style = COUITheme.textStyles.headlineXS.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1, modifier = Modifier.graphicsLayer { alpha = progress() })
+                        if (!pill.isNullOrBlank()) {
+                            Spacer(Modifier.width(10.dp))
+                            CinemaSourcePill(pill, onPill, Modifier.graphicsLayer { alpha = progress() })
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
                     actions(lerp(Color.White, colors.labelPrimary, p))
                 }
                 // COUI 凝光的延伸带（TopAppBarGlowDefaults.ExtraHeight）：内容在这里渐进变清晰，不再硬切。

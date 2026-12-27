@@ -1,0 +1,255 @@
+package com.hongguo.android
+
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hongguo.android.plugin.HomeSource
+import com.hongguo.android.plugin.HomeSourceEntry
+import com.hongguo.android.plugin.HomeSourceKind
+import com.hongguo.android.plugin.PluginRepository
+import com.hongguo.android.plugin.VodRepository
+import com.hongguo.android.plugin.formatLastVisit
+import com.hongguo.android.plugin.homeSourceEntries
+import com.hongguo.android.plugin.resolveHomeSource
+import com.hongguo.android.ui.AppMotion
+import com.hongguo.android.ui.DiemuCard
+import com.hongguo.android.ui.DiemuMaterial
+import com.hongguo.android.ui.couiClickable
+import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.IconButton
+import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Add
+import io.github.suqi8.coui.kmp.icon.extended.Close
+import io.github.suqi8.coui.kmp.icon.extended.ExpandMore
+import io.github.suqi8.coui.kmp.icon.extended.Image
+import io.github.suqi8.coui.kmp.icon.extended.Layers
+import io.github.suqi8.coui.kmp.icon.extended.Playlist
+import io.github.suqi8.coui.kmp.icon.extended.Promotions
+import io.github.suqi8.coui.kmp.icon.extended.Settings
+import io.github.suqi8.coui.kmp.icon.extended.Tune
+import io.github.suqi8.coui.kmp.overlay.OverlayBottomSheet
+import io.github.suqi8.coui.kmp.preference.ArrowPreference
+import io.github.suqi8.coui.kmp.theme.COUITheme
+
+/*
+ * d11 统一首页（照 CapyPlayer 录屏 21/214c9441… 00:00–00:07）：
+ *  - 首页只有一个，显示「当前主页源」；左上角源胶囊（图标 + 源名 + 展开箭头）代替原来的「首页 / 动漫 / 影视」标题与三张入口卡。
+ *  - 点胶囊 → COUI OverlayBottomSheet「页面管理」：资源（每个源一行：图标、名称、类型 · 最近访问；当前主页源选中描边 + 设置），
+ *    自定义组件（首页模块开关排序），添加资源（去源管理）。
+ *  - 点一行：首页原地交叉淡变换成那个源（同一个页面、同一个导航栈，不推新页），并记住，下次冷启动直接用它。
+ */
+
+/** 首页顶栏左上角的源胶囊（只在首页提供；其余页面为 null，顶栏照旧显示标题）。参数 = 当前图标 / 文字色（压在大图上为白）。 */
+internal val LocalHomeSourceChip = compositionLocalOf<(@Composable (Color) -> Unit)?> { null }
+
+internal fun HomeSourceKind.icon(): ImageVector = when (this) {
+    HomeSourceKind.DRAMA -> COUIIcons.Promotions
+    HomeSourceKind.VOD -> COUIIcons.Image
+    HomeSourceKind.ANIME -> COUIIcons.Playlist
+}
+
+/** 主页源的当前状态（资源列表 + 解析后的当前源）。 */
+internal data class HomeSourceState(val current: HomeSource, val entries: List<HomeSourceEntry>) {
+    val currentEntry: HomeSourceEntry? get() = entries.firstOrNull { it.source == current }
+    val currentName: String get() = currentEntry?.name ?: current.kind.label
+}
+
+@Composable
+internal fun rememberHomeSourceState(): HomeSourceState {
+    val context = LocalContext.current
+    val plugins = remember(context) { PluginRepository.get(context) }
+    val vod = remember(context) { VodRepository.get(context) }
+    val stored by plugins.homeSource.collectAsStateWithLifecycle()
+    val visits by plugins.homeVisits.collectAsStateWithLifecycle()
+    val rules by plugins.rules.collectAsStateWithLifecycle()
+    val pluginsLoaded by plugins.loaded.collectAsStateWithLifecycle()
+    val sites by vod.sites.collectAsStateWithLifecycle()
+    val vodLoaded by vod.loaded.collectAsStateWithLifecycle()
+    val entries = remember(sites, rules, visits) { homeSourceEntries(sites, rules, visits) }
+    val current = remember(stored, entries, pluginsLoaded, vodLoaded) {
+        resolveHomeSource(stored, entries, loaded = pluginsLoaded && vodLoaded)
+    }
+    return HomeSourceState(current, entries)
+}
+
+/** 切主页源：影视接口还要让影视仓库换站点（首页按它读）。 */
+internal fun switchHomeSource(context: android.content.Context, source: HomeSource) {
+    if (source.kind == HomeSourceKind.VOD && source.id.isNotBlank()) VodRepository.get(context).selectSite(source.id)
+    PluginRepository.get(context).setHomeSource(source)
+}
+
+/**
+ * 首页宿主：按当前主页源渲染，换源时同一位置交叉淡变（COUI 淡化档），不推新页、不重建导航栈。
+ * 每个源各自的滚动位置等状态用 SaveableStateHolder 留着，切回来还在原处。
+ */
+@Composable
+internal fun HomeSourceHost(model: HongguoViewModel, content: @Composable (HomeSource) -> Unit) {
+    val state = rememberHomeSourceState()
+    var sheet by remember { mutableStateOf(false) }
+    val holder = rememberSaveableStateHolder()
+    val chip: @Composable (Color) -> Unit = { tint -> HomeSourceChip(state.currentName, state.current.kind, tint) { sheet = true } }
+    CompositionLocalProvider(LocalHomeSourceChip provides chip) {
+        Crossfade(targetState = state.current, animationSpec = AppMotion.fadeSpec(), label = "homeSource",
+            modifier = Modifier.fillMaxSize().testTag("home_source_host")) { source ->
+            holder.SaveableStateProvider(source.encode()) { content(source) }
+        }
+    }
+    HomePageManagerSheet(sheet, state, model) { sheet = false }
+}
+
+/** 左上角源胶囊（CapyPlayer：头像 + 源名；这里 = 类型图标圆 + 源名 + 展开箭头，按压用 COUI 反馈）。 */
+@Composable
+internal fun HomeSourceChip(name: String, kind: HomeSourceKind, tint: Color, onClick: () -> Unit) {
+    val colors = COUITheme.colorScheme
+    Row(
+        Modifier.clip(CircleShape).couiClickable(onClick = onClick).padding(start = 2.dp, end = 6.dp).heightIn(min = 40.dp)
+            .testTag("home_source_chip"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(28.dp).clip(CircleShape).background(colors.primary), contentAlignment = Alignment.Center) {
+            Icon(kind.icon(), null, tint = colors.onPrimary, modifier = Modifier.size(16.dp))
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(name, color = tint, style = COUITheme.textStyles.bodyL.copy(fontWeight = FontWeight.SemiBold), maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        Icon(COUIIcons.ExpandMore, "切换主页源", tint = tint, modifier = Modifier.padding(start = 2.dp).size(18.dp))
+    }
+}
+
+/** 「页面管理」底部面板。 */
+@Composable
+internal fun HomePageManagerSheet(show: Boolean, state: HomeSourceState, model: HongguoViewModel, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var showModules by remember { mutableStateOf(false) }
+    OverlayBottomSheet(
+        show = show,
+        title = "页面管理",
+        onDismissRequest = onDismiss,
+        enableNestedScroll = false,
+        endAction = {
+            IconButton(onClick = onDismiss, modifier = Modifier.testTag("page_manager_close")) {
+                Icon(COUIIcons.Close, "关闭", tint = COUITheme.colorScheme.labelSecondary)
+            }
+        },
+    ) {
+        val now = remember(show) { System.currentTimeMillis() }
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp).testTag("page_manager"),
+            verticalArrangement = Arrangement.spacedBy(DiemuMaterial.HeaderGap),
+        ) {
+            PageManagerHeader("资源", state.entries.size)
+            state.entries.forEach { entry ->
+                val selected = entry.source == state.current
+                DiemuCard(
+                    onClick = {
+                        if (!selected) switchHomeSource(context, entry.source)
+                        onDismiss()
+                    },
+                    selected = selected,
+                    padding = androidx.compose.foundation.layout.PaddingValues(horizontal = DiemuMaterial.CardPadding, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("page_manager_source"),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(36.dp).clip(CircleShape).background(COUITheme.colorScheme.primary), contentAlignment = Alignment.Center) {
+                            Icon(entry.source.kind.icon(), null, tint = COUITheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(entry.name, style = DiemuMaterial.CardTitle, color = if (selected) COUITheme.colorScheme.primaryText else COUITheme.colorScheme.labelPrimary,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${entry.typeLabel} · ${if (selected) "当前主页" else formatLastVisit(entry.lastVisit, now)}",
+                                style = DiemuMaterial.CardSub, color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
+                        }
+                        if (selected) IconButton(
+                            onClick = {
+                                onDismiss()
+                                model.selectTab(if (entry.source.kind == HomeSourceKind.DRAMA) AppTab.THEME_STYLE else AppTab.SOURCE_MANAGER)
+                            },
+                            modifier = Modifier.testTag("page_manager_source_settings"),
+                        ) { Icon(COUIIcons.Settings, "设置", tint = COUITheme.colorScheme.labelSecondary) }
+                    }
+                }
+            }
+            Spacer(Modifier.size(DiemuMaterial.HeaderGap))
+            PageManagerHeader("自定义组件", null)
+            PageManagerAction(COUIIcons.Tune, "首页模块", "短剧首页显示哪些、按什么顺序", Modifier.testTag("page_manager_modules")) { showModules = true }
+            Spacer(Modifier.size(DiemuMaterial.HeaderGap))
+            PageManagerHeader("添加资源", null)
+            PageManagerAction(COUIIcons.Add, "源管理", "添加你自己的影视接口或动漫规则", Modifier.testTag("page_manager_add")) {
+                onDismiss(); model.selectTab(AppTab.SOURCE_MANAGER)
+            }
+        }
+    }
+    HomeModulesSheet(showModules) { showModules = false }
+}
+
+@Composable
+private fun PageManagerHeader(title: String, count: Int?) {
+    Row(Modifier.padding(top = 4.dp, start = 4.dp), verticalAlignment = Alignment.Bottom) {
+        Text(title, style = COUITheme.textStyles.bodyS.copy(fontWeight = FontWeight.SemiBold), color = COUITheme.colorScheme.labelSecondary)
+        if (count != null) Text(" $count", style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelTertiary)
+    }
+}
+
+@Composable
+private fun PageManagerAction(icon: ImageVector, title: String, summary: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    DiemuCard(onClick = onClick, padding = androidx.compose.foundation.layout.PaddingValues(horizontal = DiemuMaterial.CardPadding, vertical = 12.dp),
+        modifier = modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = COUITheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = DiemuMaterial.CardTitle, color = COUITheme.colorScheme.labelPrimary)
+                Text(summary, style = DiemuMaterial.CardSub, color = COUITheme.colorScheme.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/** 设置里的「主页源」行（替代 d7–d10 的「内容模式」与「默认启动页」）：显示当前主页源，点开同一个「页面管理」。 */
+@Composable
+internal fun HomeSourceSetting(model: HongguoViewModel) {
+    val state = rememberHomeSourceState()
+    var sheet by remember { mutableStateOf(false) }
+    ArrowPreference(
+        title = "主页源",
+        summary = "首页显示哪个源的内容；冷启动直接打开它",
+        endActions = { SettingsValueText(state.currentName) },
+        modifier = Modifier.testTag("settings_home_source"),
+        onClick = { sheet = true },
+    )
+    HomePageManagerSheet(sheet, state, model) { sheet = false }
+}

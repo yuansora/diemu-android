@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- d11：叠幕删掉了电视模式，也没有自己的发布源。 -->
+    <string name="settings_appearance_summary">颜色、海报取色与首页</string>
+    <string name="update_not_checked">叠幕预览版 · 暂无更新渠道</string>
+</resources>

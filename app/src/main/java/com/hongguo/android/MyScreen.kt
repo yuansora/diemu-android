@@ -743,15 +743,15 @@ internal fun SystemSettingsScreen(
             }
         }
         SettingsGroup {
-            // sync17-d7：插件视频源（电视 M3U、动漫 Kazumi 规则）。
+            // sync17-d7：插件视频源（d8 影视接口、动漫 Kazumi 规则；d11 删掉了电视直播源）。
             item {
                 val pluginRepo = remember(context) { com.hongguo.android.plugin.PluginRepository.get(context) }
                 val sourceRules by pluginRepo.rules.collectAsStateWithLifecycle()
-                val sourcePlaylists by pluginRepo.playlists.collectAsStateWithLifecycle()
+                val vodSites by remember(context) { com.hongguo.android.plugin.VodRepository.get(context) }.sites.collectAsStateWithLifecycle()
                 SettingsEntry(
                     title = "源管理",
-                    summary = "电视直播源与动漫规则",
-                    value = (sourceRules.size + sourcePlaylists.size).takeIf { it > 0 }?.let { "$it 个" },
+                    summary = "影视接口与动漫规则",
+                    value = (sourceRules.size + vodSites.size).takeIf { it > 0 }?.let { "$it 个" },
                     icon = COUIIcons.Layers,
                     tag = "settings_sources",
                     onClick = onSources,
@@ -849,8 +849,7 @@ internal fun ThemeStyleScreen(state: HongguoUiState, model: HongguoViewModel, on
                 )
             }
             // d10：取色开关移到下面「海报取色」一组（界面跟随 / 详情页跟随 / 取色强度）。
-            // sync17-d7：内容模式（短剧 / 动漫 / 电视 / 混合），决定首页、发现与搜索显示什么；底栏不变。
-            item { ContentModeSetting() }
+            // d11：原「内容模式」并入「首页 → 主页源」（页面管理），这里不再单列。
             item {
                 OverlayDropdownPreference(
                     items = AppThemeStyle.entries.map { it.label },
@@ -862,27 +861,12 @@ internal fun ThemeStyleScreen(state: HongguoUiState, model: HongguoViewModel, on
             }
         }
         DiemuTintSettings(state, model)
-        DiemuHomeSettings()
-        SettingsGroup(title = stringResource(R.string.settings_display_device)) {
+        DiemuHomeSettings(model)
+        // d11：叠幕删掉了电视界面，「设备显示 → 界面模式」只在红果 flavor 出现。
+        if (BuildConfig.TV_UI) SettingsGroup(title = stringResource(R.string.settings_display_device)) {
             item { DisplayModeSetting() }
         }
     }
-}
-
-/** sync17-d7：内容模式，COUI OverlayDropdownPreference 单选（同「页面布局」的写法），选中即生效并持久化。 */
-@Composable
-private fun ContentModeSetting() {
-    val context = LocalContext.current
-    val repo = remember(context) { com.hongguo.android.plugin.PluginRepository.get(context) }
-    val mode by repo.contentMode.collectAsStateWithLifecycle()
-    OverlayDropdownPreference(
-        items = com.hongguo.android.plugin.ContentMode.entries.map { it.label },
-        selectedIndex = mode.ordinal,
-        title = "内容模式",
-        summary = "首页、发现与搜索显示的内容",
-        modifier = Modifier.testTag("settings_content_mode"),
-        onSelectedIndexChange = { repo.setContentMode(com.hongguo.android.plugin.ContentMode.entries[it]) },
-    )
 }
 
 @Composable

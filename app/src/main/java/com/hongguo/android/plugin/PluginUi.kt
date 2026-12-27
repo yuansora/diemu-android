@@ -58,53 +58,7 @@ internal fun PluginEmptyState(title: String, subtitle: String, modifier: Modifie
     }
 }
 
-/** 混合模式首页的两张入口卡片（COUI Card，图标 + 标题 + 数量）。 */
-@Composable
-internal fun PluginEntriesRow(onVod: () -> Unit, onAnime: () -> Unit, onTv: () -> Unit, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val repo = remember(context) { PluginRepository.get(context) }
-    val rules by repo.rules.collectAsStateWithLifecycle()
-    val playlists by repo.playlists.collectAsStateWithLifecycle()
-    val vodSites by remember(context) { VodRepository.get(context) }.sites.collectAsStateWithLifecycle()
-    Row(modifier.fillMaxWidth().testTag("plugin_entries"), horizontalArrangement = Arrangement.spacedBy(com.hongguo.android.ui.DiemuMaterial.ItemGap)) {
-        PluginEntryCard("影视", if (vodSites.isEmpty()) "未添加接口" else "${vodSites.count { it.enabled }} 个接口",
-            COUIIcons.Image, onVod, Modifier.weight(1f).testTag("plugin_entry_vod"))
-        PluginEntryCard("动漫", if (rules.isEmpty()) "未添加规则" else "${rules.count { it.enabled }} 条规则",
-            COUIIcons.Playlist, onAnime, Modifier.weight(1f).testTag("plugin_entry_anime"))
-        PluginEntryCard("电视", if (playlists.isEmpty()) "未添加直播源" else "${playlists.sumOf { it.channelCount }} 个频道",
-            COUIIcons.ScreenMirroring, onTv, Modifier.weight(1f).testTag("plugin_entry_tv"))
-    }
-}
-
-/**
- * d10：三张并排入口卡原来是「图标 | 标题+副标 | 箭头」横排，1/3 屏宽里标题只剩十几 dp，被挤成竖排「影/视」。
- * 改成竖排布局（图标在上、标题、副标），材质 = 材质表内容卡。
- */
-@Composable
-private fun PluginEntryCard(title: String, summary: String, icon: androidx.compose.ui.graphics.vector.ImageVector,
-                            onClick: () -> Unit, modifier: Modifier) {
-    com.hongguo.android.ui.DiemuCard(onClick = onClick, modifier = modifier) {
-        Icon(icon, null, tint = COUITheme.colorScheme.primary, modifier = Modifier.size(22.dp))
-        androidx.compose.foundation.layout.Spacer(Modifier.size(10.dp))
-        Text(title, style = com.hongguo.android.ui.DiemuMaterial.CardTitle.copy(fontSize = COUITheme.textStyles.bodyL.fontSize),
-            color = COUITheme.colorScheme.labelPrimary, maxLines = 1, softWrap = false)
-        Text(summary, style = com.hongguo.android.ui.DiemuMaterial.CardSub, color = COUITheme.colorScheme.labelSecondary,
-            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-    }
-}
-
-/** 频道台标（M3U tvg-logo）；没有台标时显示 COUI 图标。 */
-@Composable
-internal fun ChannelLogo(url: String, modifier: Modifier = Modifier) {
-    Box(modifier.size(40.dp).clip(SquircleShape(10.dp)), contentAlignment = Alignment.Center) {
-        Icon(COUIIcons.ScreenMirroring, null, tint = COUITheme.colorScheme.labelTertiary, modifier = Modifier.size(22.dp))
-        if (url.isNotBlank()) {
-            val context = LocalContext.current
-            val request = remember(context, url) { ImageRequest.Builder(context).data(url).crossfade(com.hongguo.android.ui.AppMotion.ImageCrossfadeMillis).build() }
-            AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-        }
-    }
-}
+// d11：首页三张入口卡（影视 / 动漫 / 电视）与电视台标已删除——首页只有一个，用左上角源胶囊切主页源。
 
 internal fun formatDate(ms: Long): String {
     if (ms <= 0L) return "未知"

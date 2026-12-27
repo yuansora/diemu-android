@@ -9,5 +9,9 @@
             android:name="com.hongguo.android.MainActivity"
             android:theme="@style/Theme.Diemu.Launch"
             tools:node="merge" />
+        <!-- d11：叠幕删掉电视界面（大屏 Leanback 入口），只保留手机界面。上游 TV 代码留在 main 源集里给红果 flavor 用。 -->
+        <activity
+            android:name="com.hongguo.tv.TvActivity"
+            tools:node="remove" />
     </application>
 </manifest>

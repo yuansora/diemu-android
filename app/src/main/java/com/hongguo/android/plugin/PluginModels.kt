@@ -1,7 +1,7 @@
 package com.hongguo.android.plugin
 
 /**
- * sync17-d7：插件视频源（电视 M3U 直播、动漫 Kazumi 规则）的数据模型。
+ * sync17-d7：插件视频源（动漫 Kazumi 规则；d8 起还有影视接口）的数据模型。d11 删掉了电视（M3U 直播）模式。
  * 与红果的 DramaCard / Episode 完全分开：红果接口与数据路径不受影响。
  * App 不内置任何规则或直播源，全部由用户自己在「源管理」里添加。
  */
@@ -12,58 +12,16 @@ enum class ContentMode(val label: String) {
     /** d8：影视（用户自己添加的苹果CMS / TVBox 站点）。持久化按 name，调整顺序不影响已存设置。 */
     VOD("影视"),
     ANIME("动漫"),
-    TV("电视"),
     MIXED("混合");
 
     /** 首页 / 发现是否仍是红果短剧内容。 */
     val showsDrama: Boolean get() = this == DRAMA || this == MIXED
 
     companion object {
+        /** 老版本存的「TV」等已删除的模式解析为短剧。 */
         fun parse(value: String?): ContentMode = entries.firstOrNull { it.name == value } ?: DRAMA
     }
 }
-
-// ---------------- 电视（M3U） ----------------
-
-data class M3uChannel(
-    val name: String,
-    val url: String,
-    val tvgId: String = "",
-    val tvgName: String = "",
-    val logo: String = "",
-    val group: String = "",
-    /** #EXTVLCOPT:http-user-agent / http-referrer（常见于 M3U，播放时作请求头）。 */
-    val userAgent: String = "",
-    val referer: String = "",
-) {
-    /** 频道唯一键：同一播放列表里按流地址区分。 */
-    val key: String get() = url
-}
-
-data class M3uParseResult(
-    val channels: List<M3uChannel>,
-    /** #EXTM3U 头里的 url-tvg / x-tvg-url（XMLTV 节目单）。 */
-    val epgUrl: String = "",
-)
-
-data class Playlist(
-    val id: String,
-    val name: String,
-    /** 空 = 用户粘贴的文本（内容存本地文件）。 */
-    val url: String,
-    val epgUrl: String = "",
-    val channelCount: Int = 0,
-    val updatedAt: Long = 0L,
-)
-
-/** 带所属播放列表的频道（列表、收藏、最近观看都用它）。 */
-data class TvChannelRef(val playlistId: String, val channel: M3uChannel) {
-    val id: String get() = "$playlistId|${channel.url}"
-}
-
-data class EpgProgramme(val title: String, val startMs: Long, val stopMs: Long)
-
-data class EpgNowNext(val now: EpgProgramme?, val next: EpgProgramme?)
 
 // ---------------- 动漫（Kazumi 规则） ----------------
 

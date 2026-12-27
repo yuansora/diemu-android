@@ -664,18 +664,22 @@ private fun CinemaDramaHome(state: HongguoUiState, model: HongguoViewModel) {
     if (liveItems.isNotEmpty()) heldItems = liveItems
     val switching = liveItems.isEmpty() && state.home.loading && heldItems.isNotEmpty()
     val items = if (switching) heldItems else liveItems
-    val slides = remember(items) {
-        items.take(5).map { CinemaSlide(it.id, it.title, if (it.episodeCount > 0) "短剧 · 全 ${it.episodeCount} 集" else "短剧", it.cover) }
+    // d11「轮播图貌似不是随机」：从当前频道前 20 部（有封面的）里按本次启动的随机种子打乱取 5 部。同一次启动内顺序固定
+    // （重组、翻页、滚动都不重排），冷启动 / 重新进入才换一组。
+    val slideCards = remember(items, state.homeFeed) {
+        sessionShuffled(items.take(20).filter { it.cover.isNotBlank() }, "drama_${state.homeFeed.name}").take(5)
+    }
+    val slides = remember(slideCards) {
+        slideCards.map { CinemaSlide(it.id, it.title, if (it.episodeCount > 0) "短剧 · 全 ${it.episodeCount} 集" else "短剧", it.cover) }
     }
     val rowItems = remember(items) { items.drop(5).take(15) }
     val gridItems = remember(items) { items.drop(20) }
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     val pager = androidx.compose.foundation.pager.rememberPagerState { slides.size }
     val tone = cinemaPageTone(slides.getOrNull(pager.currentPage)?.image)
-    // d10 全局取色种子：当前频道首图（不跟轮播每 5 秒翻页，整 App 不随之重组）。
-    SideEffect { AppTintSeed.url = slides.firstOrNull()?.image }
+    // d11 全局取色种子 = 轮播当前页，整个 App 跟着平滑补间；离开首页后保持最后的颜色。
+    CarouselTintSeed(slides, pager)
     val carouselHeight = rememberCinemaCarouselHeight()
-    val pluginEntries = com.hongguo.android.plugin.LocalPluginHomeEntries.current
     val feeds = HomeFeedOrder.map { feed ->
         feed to when (feed) { HomeFeed.LATEST -> "新剧"; HomeFeed.LIVE_ACTION -> "真人剧"; HomeFeed.COMIC -> "漫剧"; else -> "推荐" }
     }
@@ -724,16 +728,13 @@ private fun CinemaDramaHome(state: HongguoUiState, model: HongguoViewModel) {
                         list = list,
                         height = carouselHeight,
                         tone = tone,
-                        onClick = { index -> items.getOrNull(index)?.let(model::openDramaShared) },
+                        onClick = { index -> slideCards.getOrNull(index)?.let(model::openDramaShared) },
                         slideModifier = { index ->
-                            val card = items.getOrNull(index)
+                            val card = slideCards.getOrNull(index)
                             if (card == null) Modifier else Modifier.sharedContainerSource(dramaSharedKey(card.id), cornerRadius = 0.dp, squircle = false)
                         },
                     )
                 }
-                }
-                HomeModule.ENTRIES -> {
-                    if (pluginEntries != null) item(key = "plugin_entries") { Box(Modifier.padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin)) { pluginEntries() } }
                 }
                 HomeModule.CONTINUE -> {
                     if (state.history.isNotEmpty()) item(key = "cinema_continue") { CardsHomeContinueRow(state.history, model) }

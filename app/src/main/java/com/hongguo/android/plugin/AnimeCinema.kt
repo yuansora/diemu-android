@@ -2,6 +2,7 @@ package com.hongguo.android.plugin
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -104,8 +105,9 @@ internal fun AnimeCinemaHome(model: HongguoViewModel, kind: PluginPageKind) {
     LaunchedEffect(Unit) { bangumi.loadCalendar() }
     LaunchedEffect(history) { history.take(12).forEach { bangumi.ensure(it.title) } }
     val days = remember(calendar) { bangumiDaysFromToday(calendar.orEmpty(), bangumiToday()) }
-    val todayItems = days.firstOrNull()?.items.orEmpty().filter { it.cover.isNotBlank() }
-        .sortedByDescending { it.score }.take(6)
+    // d11 轮播随机：今日放送里有封面的按本次启动的种子打乱取 6 部（同一次启动顺序固定）。
+    val todayAll = days.firstOrNull()?.items.orEmpty().filter { it.cover.isNotBlank() }
+    val todayItems = remember(todayAll) { com.hongguo.android.sessionShuffled(todayAll, "anime_today").take(6) }
     val slides = remember(todayItems) {
         todayItems.map { s -> CinemaSlide("bgm_${s.id}", s.title,
             listOfNotNull("今日放送", s.airDate.take(4).ifBlank { null }, s.score.takeIf { it > 0 }?.let { "★ %.1f".format(it) }).joinToString(" · "), s.cover) }
@@ -113,7 +115,7 @@ internal fun AnimeCinemaHome(model: HongguoViewModel, kind: PluginPageKind) {
     val list = rememberLazyListState()
     val pager = rememberPagerState { slides.size }
     val tone = cinemaPageTone(slides.getOrNull(pager.currentPage)?.image)
-    if (kind == PluginPageKind.Home) androidx.compose.runtime.SideEffect { com.hongguo.android.AppTintSeed.url = slides.firstOrNull()?.image }
+    com.hongguo.android.CarouselTintSeed(slides, pager, enabled = kind == PluginPageKind.Home)
     val height = rememberCinemaCarouselHeight()
     val openSources = { model.selectTab(AppTab.SOURCE_MANAGER) }
     // d9：点番剧直接进详情（Bangumi 信息先出），播放源在详情下方后台逐条搜索，不再先跳搜索页。
@@ -134,7 +136,7 @@ internal fun AnimeCinemaHome(model: HongguoViewModel, kind: PluginPageKind) {
         modifier = Modifier.testTag("anime_screen"),
         actions = { tint ->
             // d10：分区首页不放返回键（系统返回照常），只留搜索与源管理。
-            IconButton(onClick = { model.selectTab(AppTab.ANIME_SEARCH) }, modifier = Modifier.testTag("anime_search_entry")) {
+            IconButton(onClick = { model.selectTab(AppTab.SEARCH) }, modifier = Modifier.testTag("anime_search_entry")) {
                 Icon(COUIIcons.Search, "搜索", tint = tint)
             }
             IconButton(onClick = openSources) { Icon(COUIIcons.Layers, "源管理", tint = tint) }
@@ -237,12 +239,16 @@ internal fun AnimeDetailScreen(model: HongguoViewModel) {
             current?.ready == true && episodes.isNotEmpty() -> "播放 ${episodes.first().name}"
             current?.loading == true || (current == null && searching) -> "正在查找播放源…"
             ui.sources.isEmpty() -> "还没有启用的规则"
-            noneFound -> "没有找到播放源"
+            noneFound -> "没有找到播放源 · 换个关键词"
             else -> "选择一个播放源"
         },
-        playEnabled = episodes.isNotEmpty(),
+        // d11：没找到时主按钮可点 = 换个关键词搜索（录屏 00:00–00:05 主按钮像能点却没反应）。
+        playEnabled = episodes.isNotEmpty() || (noneFound && ui.sources.isNotEmpty()),
         playLoading = episodes.isEmpty() && (current?.loading == true || (current == null && searching)),
-        onPlay = { play((resume?.episode ?: 0).coerceIn(0, (episodes.size - 1).coerceAtLeast(0))) },
+        onPlay = {
+            if (episodes.isEmpty() && noneFound) { repo.pendingAnimeQuery = ui.title; model.selectTab(AppTab.ANIME_SEARCH) }
+            else play((resume?.episode ?: 0).coerceIn(0, (episodes.size - 1).coerceAtLeast(0)))
+        },
         onBack = { model.closePluginPage(AppTab.ANIME_DETAIL) },
         summary = subject?.summary?.ifBlank { null },
         roads = roads.map { it.name },
@@ -271,6 +277,13 @@ internal fun AnimeDetailScreen(model: HongguoViewModel) {
                             if (rules.isEmpty()) "还没有动漫规则" else "规则都已停用",
                             "在「源管理」里导入或启用 Kazumi 兼容规则后，这里会列出各规则搜到的播放源。",
                             onOpenSources = { model.selectTab(AppTab.SOURCE_MANAGER) })
+                        // d11：只有一个播放源时整宽显示（原来 176dp 小卡只占半行）。
+                        ui.sources.size == 1 -> ui.sources.first().let { source ->
+                            Box(Modifier.padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin)) {
+                                AnimeSourceCard(source, selected = source.ruleName == ui.selected, fill = true,
+                                    onClick = { if (source.ready) repo.selectAnimeSource(source.ruleName) else if (!source.loading) repo.retryAnimeSource(source.ruleName) })
+                            }
+                        }
                         else -> CinemaRow(ui.sources, key = { "src_${it.ruleName}" }) { _, source ->
                             AnimeSourceCard(source, selected = source.ruleName == ui.selected,
                                 onClick = { if (source.ready) repo.selectAnimeSource(source.ruleName) else if (!source.loading) repo.retryAnimeSource(source.ruleName) })
@@ -288,14 +301,14 @@ internal fun AnimeDetailScreen(model: HongguoViewModel) {
 
 /** 一条规则的播放源卡：规则名、匹配到的标题、集数 / 线路数；搜索中、未找到、失败（点按重试）各有状态，结果到达时淡入。 */
 @Composable
-private fun AnimeSourceCard(source: AnimeSourceState, selected: Boolean, onClick: () -> Unit) {
+private fun AnimeSourceCard(source: AnimeSourceState, selected: Boolean, fill: Boolean = false, onClick: () -> Unit) {
     val colors = COUITheme.colorScheme
     // d10 材质表：播放源卡 = 内容卡（原灰色实底小圆角、选中换淡蓝底），选中 = 统一主题色描边。
     com.hongguo.android.ui.DiemuCard(
         onClick = onClick,
         selected = selected,
         padding = androidx.compose.foundation.layout.PaddingValues(0.dp),
-        modifier = Modifier.width(176.dp).height(92.dp).testTag("anime_source_${source.ruleName}"),
+        modifier = (if (fill) Modifier.fillMaxWidth() else Modifier.width(176.dp)).height(92.dp).testTag("anime_source_${source.ruleName}"),
     ) {
         Column(Modifier.fillMaxSize().padding(horizontal = com.hongguo.android.ui.DiemuMaterial.CardPadding, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

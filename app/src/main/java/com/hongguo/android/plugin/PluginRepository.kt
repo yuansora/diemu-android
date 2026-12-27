@@ -95,9 +95,6 @@ data class AnimePlayRequest(
     val resumeMs: Long = 0L,
 )
 
-/** 当前直播：频道与可上下切换的频道序列。 */
-data class TvPlayRequest(val channels: List<TvChannelRef>, val index: Int)
-
 /**
  * sync17-d7：插件源仓库（单例）。持久化用 App 私有目录 files/plugins/ 下的 JSON 文件（同 LibraryStore 的
  * 本地文件做法）与一个 SharedPreferences（内容模式、每日检查时间）。网络用自己的 OkHttpClient，Cookie 与
@@ -117,21 +114,20 @@ class PluginRepository private constructor(private val app: Context) {
         .cookieJar(WebViewCookieJar)
         .build()
 
-    private val _contentMode = MutableStateFlow(ContentMode.parse(prefs.getString(KEY_MODE, null)))
-    val contentMode: StateFlow<ContentMode> = _contentMode.asStateFlow()
+    // d11：主页源（一个首页，显示当前主页源的内容）。冷启动同步读偏好，首页第一帧就按它渲染，不再先出别的页再切。
+    // 老版本没存过主页源时，从「内容模式」+「默认启动页」迁移一次。
+    private val _homeSource = MutableStateFlow(
+        HomeSource.decode(prefs.getString(KEY_HOME_SOURCE, null)) ?: HomeSource.fromLegacy(
+            ContentMode.parse(prefs.getString(KEY_MODE, null)),
+            app.getSharedPreferences(com.hongguo.android.ThemePreferences.FILE, Context.MODE_PRIVATE).getString("diemu_start_page", null),
+        )
+    )
+    val homeSource: StateFlow<HomeSource> = _homeSource.asStateFlow()
+    private val _homeVisits = MutableStateFlow(decodeVisits(prefs.getString(KEY_HOME_VISITS, null)))
+    val homeVisits: StateFlow<Map<String, Long>> = _homeVisits.asStateFlow()
 
-    private val _playlists = MutableStateFlow<List<Playlist>>(emptyList())
-    val playlists: StateFlow<List<Playlist>> = _playlists.asStateFlow()
-    private val _channels = MutableStateFlow<Map<String, List<M3uChannel>>>(emptyMap())
-    val channels: StateFlow<Map<String, List<M3uChannel>>> = _channels.asStateFlow()
-    private val _favorites = MutableStateFlow<List<String>>(emptyList())
-    val favorites: StateFlow<List<String>> = _favorites.asStateFlow()
-    private val _recents = MutableStateFlow<List<String>>(emptyList())
-    val recents: StateFlow<List<String>> = _recents.asStateFlow()
-    private val _deadChannels = MutableStateFlow<Set<String>>(emptySet())
-    val deadChannels: StateFlow<Set<String>> = _deadChannels.asStateFlow()
-    private val _epg = MutableStateFlow<Map<String, List<EpgProgramme>>>(emptyMap())
-    val epg: StateFlow<Map<String, List<EpgProgramme>>> = _epg.asStateFlow()
+    private val _contentMode = MutableStateFlow(_homeSource.value.mode)
+    val contentMode: StateFlow<ContentMode> = _contentMode.asStateFlow()
 
     private val _rules = MutableStateFlow<List<InstalledRule>>(emptyList())
     val rules: StateFlow<List<InstalledRule>> = _rules.asStateFlow()
@@ -149,9 +145,6 @@ class PluginRepository private constructor(private val app: Context) {
     private var subjectJobs: List<Job> = emptyList()
     private val _animePlay = MutableStateFlow<AnimePlayRequest?>(null)
     val animePlay: StateFlow<AnimePlayRequest?> = _animePlay.asStateFlow()
-    private val _tvPlay = MutableStateFlow<TvPlayRequest?>(null)
-    val tvPlay: StateFlow<TvPlayRequest?> = _tvPlay.asStateFlow()
-
     private val _loaded = MutableStateFlow(false)
     val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
 
@@ -160,12 +153,8 @@ class PluginRepository private constructor(private val app: Context) {
     /** d8：首页「每日放送」点按后要直接搜的片名（搜索页取走即清空）。 */
     @Volatile var pendingAnimeQuery: String? = null
 
-    /** 「发现」里点了某个电视分组：首页频道列表切到该分组。 */
-    val tvGroupRequest = MutableStateFlow<String?>(null)
-
     private var searchJobs: List<Job> = emptyList()
     private var detailJob: Job? = null
-    private val epgLoaded = HashMap<String, Long>()
 
     init {
         scope.launch {
@@ -178,149 +167,28 @@ class PluginRepository private constructor(private val app: Context) {
     // ---------------- 内容模式 ----------------
 
     fun setContentMode(mode: ContentMode) {
-        _contentMode.value = mode
-        prefs.edit().putString(KEY_MODE, mode.name).apply()
+        setHomeSource(HomeSource.fromLegacy(mode, null))
     }
 
-    // ---------------- 电视 ----------------
-
-    fun channelRefs(): List<TvChannelRef> = _playlists.value.flatMap { playlist ->
-        _channels.value[playlist.id].orEmpty().map { TvChannelRef(playlist.id, it) }
+    /** d11：切主页源（页面管理里点一行）。首页原地换内容；同时记一次「最近访问」。 */
+    fun setHomeSource(source: HomeSource) {
+        _homeSource.value = source
+        _contentMode.value = source.mode
+        recordHomeVisit(source)
+        prefs.edit().putString(KEY_HOME_SOURCE, source.encode()).putString(KEY_MODE, source.mode.name).apply()
     }
 
-    fun refOf(id: String): TvChannelRef? {
-        val playlistId = id.substringBefore('|')
-        val url = id.substringAfter('|')
-        return _channels.value[playlistId]?.firstOrNull { it.url == url }?.let { TvChannelRef(playlistId, it) }
+    fun recordHomeVisit(source: HomeSource) {
+        _homeVisits.update { it + (source.encode() to System.currentTimeMillis()) }
+        prefs.edit().putString(KEY_HOME_VISITS, JSONObject(_homeVisits.value.mapValues { it.value }).toString()).apply()
     }
 
-    suspend fun addPlaylist(input: String, name: String): Result<Playlist> = withContext(Dispatchers.IO) {
-        runCatching {
-            val trimmed = input.trim()
-            require(trimmed.isNotEmpty()) { "请输入播放列表地址或内容" }
-            val isUrl = trimmed.lines().size == 1 && (trimmed.startsWith("http://") || trimmed.startsWith("https://"))
-            val text = if (isUrl) fetchText(trimmed, emptyMap()) else trimmed
-            val parsed = M3uParser.parse(text)
-            require(parsed.channels.isNotEmpty()) { "没有在内容里找到频道" }
-            val id = UUID.randomUUID().toString().take(8)
-            val playlist = Playlist(
-                id = id,
-                name = name.trim().ifEmpty { if (isUrl) trimmed.substringAfterLast('/').substringBefore('?').ifEmpty { "直播源" } else "粘贴的直播源" },
-                url = if (isUrl) trimmed else "",
-                epgUrl = parsed.epgUrl,
-                channelCount = parsed.channels.size,
-                updatedAt = System.currentTimeMillis(),
-            )
-            File(dir, "playlist_$id.m3u").writeText(text)
-            _channels.update { it + (id to parsed.channels) }
-            _playlists.update { it + playlist }
-            persistPlaylists()
-            playlist
-        }
-    }
+    private fun decodeVisits(text: String?): Map<String, Long> = runCatching {
+        val json = JSONObject(text ?: return emptyMap())
+        json.keys().asSequence().associateWith { json.optLong(it) }
+    }.getOrDefault(emptyMap())
 
-    suspend fun refreshPlaylist(id: String): Result<Int> = withContext(Dispatchers.IO) {
-        runCatching {
-            val playlist = _playlists.value.firstOrNull { it.id == id } ?: error("直播源不存在")
-            require(playlist.url.isNotEmpty()) { "粘贴的直播源没有地址，无法刷新" }
-            val text = fetchText(playlist.url, emptyMap())
-            val parsed = M3uParser.parse(text)
-            require(parsed.channels.isNotEmpty()) { "没有在内容里找到频道" }
-            File(dir, "playlist_$id.m3u").writeText(text)
-            _channels.update { it + (id to parsed.channels) }
-            _playlists.update { list ->
-                list.map {
-                    if (it.id == id) it.copy(channelCount = parsed.channels.size, updatedAt = System.currentTimeMillis(),
-                        epgUrl = it.epgUrl.ifEmpty { parsed.epgUrl }) else it
-                }
-            }
-            _deadChannels.update { set -> set.filterNot { it.startsWith("$id|") }.toSet() }
-            epgLoaded.remove(id)
-            persistPlaylists()
-            parsed.channels.size
-        }
-    }
-
-    fun deletePlaylist(id: String) {
-        _playlists.update { list -> list.filterNot { it.id == id } }
-        _channels.update { it - id }
-        _favorites.update { list -> list.filterNot { it.startsWith("$id|") } }
-        _recents.update { list -> list.filterNot { it.startsWith("$id|") } }
-        _epg.update { map -> map.filterKeys { !it.startsWith("$id|") } }
-        scope.launch {
-            File(dir, "playlist_$id.m3u").delete()
-            persistPlaylists(); persistTvState()
-        }
-    }
-
-    fun setPlaylistEpg(id: String, epgUrl: String) {
-        _playlists.update { list -> list.map { if (it.id == id) it.copy(epgUrl = epgUrl.trim()) else it } }
-        epgLoaded.remove(id)
-        scope.launch { persistPlaylists() }
-    }
-
-    fun toggleFavorite(ref: TvChannelRef) {
-        _favorites.update { list -> if (ref.id in list) list - ref.id else listOf(ref.id) + list }
-        scope.launch { persistTvState() }
-    }
-
-    fun markRecent(ref: TvChannelRef) {
-        _recents.update { list -> (listOf(ref.id) + (list - ref.id)).take(MAX_RECENTS) }
-        scope.launch { persistTvState() }
-    }
-
-    fun markDead(ref: TvChannelRef, dead: Boolean) {
-        _deadChannels.update { if (dead) it + ref.id else it - ref.id }
-    }
-
-    fun clearRecents() {
-        _recents.value = emptyList()
-        scope.launch { persistTvState() }
-    }
-
-    /** 读取各直播源的节目单（每个源 6 小时内只读一次）。 */
-    fun loadEpgIfNeeded() {
-        val now = System.currentTimeMillis()
-        _playlists.value.filter { it.epgUrl.isNotBlank() }.forEach { playlist ->
-            val last = epgLoaded[playlist.id]
-            if (last != null && now - last < EPG_TTL_MS) return@forEach
-            epgLoaded[playlist.id] = now
-            scope.launch {
-                runCatching {
-                    val channels = _channels.value[playlist.id].orEmpty()
-                    val wanted = HashMap<String, MutableList<String>>()
-                    channels.forEach { channel ->
-                        val ref = TvChannelRef(playlist.id, channel).id
-                        listOf(channel.tvgId, channel.tvgName, channel.name).filter { it.isNotBlank() }.forEach { key ->
-                            wanted.getOrPut(key.lowercase()) { ArrayList() }.let { if (ref !in it) it += ref }
-                        }
-                    }
-                    val request = Request.Builder().url(playlist.epgUrl).header("User-Agent", KazumiRuleEngine.DEFAULT_USER_AGENT).build()
-                    val programmes = http.newCall(request).execute().use { response ->
-                        if (!response.isSuccessful) throw IOException("节目单 HTTP ${response.code}")
-                        val body = response.body ?: throw IOException("节目单为空")
-                        maybeGunzip(body.byteStream()).use { stream ->
-                            XmltvParser.parse(stream, wanted, now - 12 * HOUR_MS, now + 36 * HOUR_MS)
-                        }
-                    }
-                    _epg.update { map -> map.filterKeys { !it.startsWith("${playlist.id}|") } + programmes }
-                }.onFailure { if (it is CancellationException) throw it; epgLoaded.remove(playlist.id) }
-            }
-        }
-    }
-
-    fun playTv(channels: List<TvChannelRef>, index: Int) {
-        _tvPlay.value = TvPlayRequest(channels, index.coerceIn(0, (channels.size - 1).coerceAtLeast(0)))
-        channels.getOrNull(index)?.let(::markRecent)
-    }
-
-    fun switchTv(delta: Int) {
-        val current = _tvPlay.value ?: return
-        if (current.channels.isEmpty()) return
-        val next = Math.floorMod(current.index + delta, current.channels.size)
-        _tvPlay.value = current.copy(index = next)
-        markRecent(current.channels[next])
-    }
+    // d11：电视（M3U 直播）模式已删除；老版本存下的 playlists.json / tv_state.json / playlist_*.m3u 不再读取，原样忽略。
 
     // ---------------- 动漫规则 ----------------
 
@@ -653,26 +521,6 @@ class PluginRepository private constructor(private val app: Context) {
     // ---------------- 持久化 ----------------
 
     private suspend fun load() {
-        readJson("playlists.json")?.let { text ->
-            val array = JSONArray(text)
-            val list = ArrayList<Playlist>()
-            val channels = HashMap<String, List<M3uChannel>>()
-            for (i in 0 until array.length()) {
-                val o = array.getJSONObject(i)
-                val p = Playlist(o.getString("id"), o.optString("name"), o.optString("url"), o.optString("epgUrl"),
-                    o.optInt("channelCount"), o.optLong("updatedAt"))
-                list += p
-                val file = File(dir, "playlist_${p.id}.m3u")
-                channels[p.id] = if (file.exists()) runCatching { M3uParser.parse(file.readText()).channels }.getOrDefault(emptyList()) else emptyList()
-            }
-            _channels.value = channels
-            _playlists.value = list
-        }
-        readJson("tv_state.json")?.let { text ->
-            val o = JSONObject(text)
-            _favorites.value = o.optJSONArray("favorites").strings()
-            _recents.value = o.optJSONArray("recents").strings()
-        }
         readJson("rules.json")?.let { text ->
             val array = JSONArray(text)
             _rules.value = (0 until array.length()).mapNotNull { i ->
@@ -701,15 +549,6 @@ class PluginRepository private constructor(private val app: Context) {
         }
     }
 
-    private suspend fun persistPlaylists() = writeJson("playlists.json", JSONArray().apply {
-        _playlists.value.forEach { p ->
-            put(JSONObject().put("id", p.id).put("name", p.name).put("url", p.url).put("epgUrl", p.epgUrl)
-                .put("channelCount", p.channelCount).put("updatedAt", p.updatedAt))
-        }
-    }.toString())
-
-    private suspend fun persistTvState() = writeJson("tv_state.json", JSONObject()
-        .put("favorites", JSONArray(_favorites.value)).put("recents", JSONArray(_recents.value)).toString())
 
     private suspend fun persistRules() = writeJson("rules.json", JSONArray().apply {
         _rules.value.forEach { r ->
@@ -754,12 +593,12 @@ class PluginRepository private constructor(private val app: Context) {
     companion object {
         private const val PREFS = "plugin_sources"
         private const val KEY_MODE = "content_mode"
+        private const val KEY_HOME_SOURCE = "home_source"
+        private const val KEY_HOME_VISITS = "home_source_visits"
         private const val KEY_AUTO_CHECK = "repo_auto_check_at"
-        private const val MAX_RECENTS = 20
         private const val MAX_HISTORY = 200
         private const val HOUR_MS = 3_600_000L
         private const val DAY_MS = 24 * HOUR_MS
-        private const val EPG_TTL_MS = 6 * HOUR_MS
 
         @Volatile private var instance: PluginRepository? = null
 

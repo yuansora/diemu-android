@@ -14,7 +14,6 @@ import androidx.compose.ui.unit.dp
  */
 internal enum class HomeModule(val key: String, val label: String) {
     CAROUSEL("carousel", "顶部轮播"),
-    ENTRIES("entries", "影视 / 动漫 / 电视入口"),
     CONTINUE("continue", "继续观看"),
     CHANNELS("channels", "频道"),
     RANKED("ranked", "榜单"),
@@ -30,9 +29,7 @@ internal enum class PosterSize(val key: String, val label: String, val rowWidth:
     SMALL("small", "小", 96.dp, 4), MEDIUM("medium", "中", 112.dp, 3), LARGE("large", "大", 136.dp, 2)
 }
 
-internal enum class StartPage(val key: String, val label: String) {
-    DRAMA("drama", "短剧"), VOD("vod", "影视"), ANIME("anime", "动漫"), TV("tv", "电视")
-}
+// d11：「默认启动页」并入主页源（plugin/HomeSource.kt），老值 diemu_start_page 只在迁移时读一次。
 
 /** 首页模块的顺序与开关（纯数据，便于单测）。 */
 internal data class HomeLayout(val order: List<HomeModule>, val hidden: Set<HomeModule>) {
@@ -70,7 +67,6 @@ internal object DiemuPrefs {
     var carouselSeconds by mutableStateOf(5); private set
     var posterSize by mutableStateOf(PosterSize.MEDIUM); private set
     var navHideOnScroll by mutableStateOf(true); private set
-    var startPage by mutableStateOf(StartPage.DRAMA); private set
 
     val CarouselChoices = listOf(3, 5, 8, 12)
 
@@ -85,7 +81,6 @@ internal object DiemuPrefs {
         carouselSeconds = p.getInt("diemu_carousel_seconds", 5).takeIf { it in CarouselChoices } ?: 5
         posterSize = PosterSize.entries.firstOrNull { it.key == p.getString("diemu_poster_size", null) } ?: PosterSize.MEDIUM
         navHideOnScroll = p.getBoolean("diemu_nav_hide", true)
-        startPage = StartPage.entries.firstOrNull { it.key == p.getString("diemu_start_page", null) } ?: StartPage.DRAMA
     }
 
     private fun edit(block: SharedPreferences.Editor.() -> Unit) { prefs?.edit()?.apply { block(); apply() } }
@@ -100,19 +95,13 @@ internal object DiemuPrefs {
     fun updateCarouselSeconds(v: Int) { carouselSeconds = v; edit { putInt("diemu_carousel_seconds", v) } }
     fun updatePosterSize(v: PosterSize) { posterSize = v; edit { putString("diemu_poster_size", v.key) } }
     fun updateNavHideOnScroll(v: Boolean) { navHideOnScroll = v; edit { putBoolean("diemu_nav_hide", v) } }
-    fun updateStartPage(v: StartPage) { startPage = v; edit { putString("diemu_start_page", v.key) } }
 }
 
-/** 首页全局取色的种子：首页当前频道首图（不跟轮播每 5 秒翻页走，免得整个 App 每 5 秒重组一次）。 */
+/** 首页全局取色的种子。d11：= 首页轮播当前停住的那一页（用户要求「别的页面随轮播图变化」）；离开首页保留最后一张。 */
 internal object AppTintSeed {
     var url by mutableStateOf<String?>(null)
 }
 
-/** 「默认启动页」只在冷启动生效一次。 */
-internal object StartPageGate {
-    var pending = true
-    var createdAt = 0L
-}
 
 /** d10：页面滚回顶部时请求底栏胶囊显示（首屏胶囊不出现的问题）。 */
 internal object NavReveal {

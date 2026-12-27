@@ -194,6 +194,12 @@ class UpdateViewModel internal constructor(
 
     private fun check(manual: Boolean) {
         delayedAutoCheckJob?.cancel()
+        // d11：叠幕没有自己的发布源，不拿红果的 GitHub release 比较（以前会显示「最新正式版 0.9.3-beta.4-COUI / 已是最新版本」）。
+        if (!BuildConfig.HONGGUO_UPDATES) {
+            mutableState.update { it.copy(visible = manual, checking = false, update = null, publishedRelease = null, error = null,
+                status = "叠幕预览版暂无更新渠道") }
+            return
+        }
         if (state.value.checking) {
             // A manual tap makes the already-running startup request visible. Do not cancel
             // and race another identical request, or lose the manual result behind a silent one.

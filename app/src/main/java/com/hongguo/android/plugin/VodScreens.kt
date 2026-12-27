@@ -6,6 +6,7 @@ import io.github.suqi8.coui.kmp.blur.layerBackdrop
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -131,14 +132,17 @@ private fun VodHomePage(model: HongguoViewModel, kind: PluginPageKind) {
     val site = remember(sites, home.siteId) { repo.currentSite() }
     LaunchedEffect(site?.id) { repo.loadHome() }
     val latest = home.rows[""]?.items.orEmpty()
-    val slides = remember(latest) {
-        latest.filter { it.pic.isNotBlank() }.take(6).map { CinemaSlide(it.key, it.name, listOf(it.metaLine(), it.remarks).filter(String::isNotBlank).joinToString(" · "), it.pic) }
+    // d11 轮播随机：最近更新里有图的前 12 部按本次启动的种子打乱取 6 部（同一次启动、同一接口顺序固定）。
+    val slideItems = remember(latest, site?.id) {
+        com.hongguo.android.sessionShuffled(latest.filter { it.pic.isNotBlank() }.take(12), "vod_${site?.id}").take(6)
     }
-    val slideItems = remember(latest) { latest.filter { it.pic.isNotBlank() }.take(6) }
+    val slides = remember(slideItems) {
+        slideItems.map { CinemaSlide(it.key, it.name, listOf(it.metaLine(), it.remarks).filter(String::isNotBlank).joinToString(" · "), it.pic) }
+    }
     val list = rememberLazyListState()
     val pager = rememberPagerState { slides.size }
     val tone = cinemaPageTone(slides.getOrNull(pager.currentPage)?.image)
-    if (kind == PluginPageKind.Home) androidx.compose.runtime.SideEffect { com.hongguo.android.AppTintSeed.url = slides.firstOrNull()?.image }
+    com.hongguo.android.CarouselTintSeed(slides, pager, enabled = kind == PluginPageKind.Home)
     val height = rememberCinemaCarouselHeight()
     val openSources = { model.selectTab(AppTab.SOURCE_MANAGER) }
     val open: (VodItem) -> Unit = { repo.openVod(it); model.selectTab(AppTab.VOD_DETAIL) }
@@ -503,7 +507,10 @@ internal fun PluginCinemaDetail(
                 Column(Modifier.fillMaxWidth()) {
                     Spacer(Modifier.fillMaxWidth().statusBarsPadding())
                     Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        // d11 录屏 59/593cc4… 00:00：亮海报上白色返回钮看不见——压在大图上时垫一个半透明深色圆底（随凝光淡出）。
                         IconButton(onClick = onBack, modifier = Modifier.testTag("plugin_back")) {
+                            Box(Modifier.requiredSize(36.dp).graphicsLayer { alpha = 1f - barAlpha }
+                                .background(Color.Black.copy(alpha = 0.32f), androidx.compose.foundation.shape.CircleShape))
                             Icon(COUIIcons.Back, "返回", tint = androidx.compose.ui.graphics.lerp(Color.White, colors.labelPrimary, barAlpha))
                         }
                         Text(title, color = colors.labelPrimary, style = COUITheme.textStyles.bodyL.copy(fontWeight = FontWeight.Bold), maxLines = 1,

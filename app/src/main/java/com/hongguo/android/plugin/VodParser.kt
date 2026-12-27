@@ -24,8 +24,17 @@ data class VodSite(
     val format: String = VodFormat.JSON,
     /** d16：聚合资源包含的接口 id（非空 = 这是一个聚合资源，[api] 为空）。 */
     val members: List<String> = emptyList(),
+    /** d17：jar 爬虫站点（[format] == [VodFormat.SPIDER]）的 key / 类名 / ext / 插件地址。 */
+    val spiderKey: String = "",
+    val spiderApi: String = "",
+    val ext: String = "",
+    val jar: String = "",
+    val searchable: Boolean = true,
 ) {
     val isAggregate: Boolean get() = members.isNotEmpty()
+    val isSpider: Boolean get() = format == VodFormat.SPIDER
+    val spiderSpec: com.hongguo.android.plugin.spider.SpiderSiteSpec
+        get() = com.hongguo.android.plugin.spider.SpiderSiteSpec(spiderKey, spiderApi, ext, jar)
 }
 
 data class VodCategory(val id: String, val name: String)
@@ -145,7 +154,7 @@ object VodParser {
      * 苹果CMS 的线路与剧集：`vod_play_from` 用 `$$$` 分线路名，`vod_play_url` 用 `$$$` 分线路、`#` 分集、`集名$地址`。
      * 直链（m3u8 / mp4）的线路排在前面（多数采集站另有一条网页播放器线路，需要嗅探）。
      */
-    fun parseRoads(from: String, urls: String): List<AnimeRoad> {
+    fun parseRoads(from: String, urls: String, sortDirect: Boolean = true): List<AnimeRoad> {
         if (urls.isBlank()) return emptyList()
         val names = from.split("$$$")
         val roads = urls.split("$$$").mapIndexedNotNull { index, part ->
@@ -158,6 +167,7 @@ object VodParser {
             if (episodes.isEmpty()) null
             else AnimeRoad(names.getOrNull(index)?.trim()?.takeIf { it.isNotEmpty() } ?: "线路 ${index + 1}", episodes)
         }
+        if (!sortDirect) return roads
         return roads.sortedByDescending { road -> road.episodes.count { looksLikeMediaUrl(it.url) } * 2 >= road.episodes.size }
     }
 

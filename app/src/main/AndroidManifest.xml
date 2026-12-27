@@ -80,6 +80,12 @@
             android:name=".BackgroundPlaybackService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+        <!-- d17：TVBox jar 爬虫插件只在这个独立的私有进程里加载运行（不导出、不加任何权限）。
+             isolatedProcess 没有网络权限，爬虫用不了，所以用独立进程 + 沙箱 Context + 宿主类白名单。 -->
+        <service
+            android:name=".plugin.spider.SpiderService"
+            android:exported="false"
+            android:process=":spider" />
         <service
             android:name=".OfflineDownloadService"
             android:exported="false"

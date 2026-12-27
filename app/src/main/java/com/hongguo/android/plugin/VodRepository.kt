@@ -193,7 +193,7 @@ class VodRepository private constructor(private val app: Context) {
 
     /** 解出配置里的候选站点；多仓配置并发拉各仓库（单个仓库失败记一条说明，不影响其他）。 */
     private suspend fun buildPlan(origin: String, name: String, text: String): ImportPlan {
-        val decoded = SourceImport.decodeConfig(text)
+        val decoded = SourceImport.decodeConfig(text, baseUrl = if (origin.startsWith("http")) origin else "")
         val notes = ArrayList<String>()
         val candidates = when (decoded) {
             is DecodedConfig.Sites -> decoded.candidates
@@ -202,7 +202,7 @@ class VodRepository private constructor(private val app: Context) {
                     async {
                         try {
                             val body = withTimeout(20_000) { runInterruptible { plugin.fetchText(url, emptyMap()) } }
-                            when (val inner = SourceImport.decodeConfig(body, repoName)) {
+                            when (val inner = SourceImport.decodeConfig(body, repoName, url)) {
                                 is DecodedConfig.Sites -> inner.candidates
                                 is DecodedConfig.Repos -> { synchronized(notes) { notes += "仓库「$repoName」又是多仓配置，未展开" }; emptyList() }
                             }
@@ -249,7 +249,10 @@ class VodRepository private constructor(private val app: Context) {
         val before = _sites.value
         val kept = before.filterNot { (it.origin == plan.origin && !it.isAggregate && it.api !in selected) || it.id == aggId }
         val existingApis = kept.map { it.api }.toSet()
-        val added = chosen.filter { it.api !in existingApis }.map { VodSite(idOf(it.api), it.name, it.api, plan.origin, true, now, it.format) }
+        val added = chosen.filter { it.api !in existingApis }.map {
+            VodSite(idOf(it.api), it.name, it.api, plan.origin, true, now, it.format,
+                spiderKey = it.spiderKey, spiderApi = it.spiderApi, ext = it.ext, jar = it.jar, searchable = it.searchable)
+        }
         var next = kept + added
         val memberIds = chosen.map { c -> next.first { it.api == c.api }.id }
         if (aggregate && memberIds.isNotEmpty()) {
@@ -295,6 +298,60 @@ class VodRepository private constructor(private val app: Context) {
 
     private suspend fun fetchPage(site: VodSite, url: String): VodPage = runInterruptible { parsePageAuto(plugin.fetchText(url, emptyMap()), site.id) }
 
+    // ---- d17：按站点类型取数据（苹果CMS 走接口地址；jar 爬虫走插件进程）。 ----
+
+    private suspend fun spider(site: VodSite, op: String, args: JSONObject = JSONObject()): String =
+        com.hongguo.android.plugin.spider.SpiderClient.call(app, site.spiderSpec, op, args)
+
+    /** 爬虫首页的推荐列表（homeContent 的 list，没有时插件进程里已补 homeVideoContent）。 */
+    private val spiderHomeLists = java.util.concurrent.ConcurrentHashMap<String, List<VodItem>>()
+
+    private suspend fun classesOf(site: VodSite): List<VodCategory> {
+        if (!site.isSpider) return parseClassesAuto(plugin.fetchText(VodParser.listUrl(site.api), emptyMap()))
+        val text = spider(site, com.hongguo.android.plugin.spider.SpiderEngine.OP_HOME)
+        spiderHomeLists[site.id] = runCatching { VodParser.parsePage(text, site.id).items }.getOrDefault(emptyList())
+        return VodParser.parseClasses(text)
+    }
+
+    private suspend fun pageOf(site: VodSite, typeId: String, page: Int): VodPage {
+        if (!site.isSpider) return fetchPage(site, pageUrl(site, typeId, page))
+        if (typeId.isEmpty()) {
+            val list = spiderHomeLists[site.id] ?: run { classesOf(site); spiderHomeLists[site.id].orEmpty() }
+            return VodPage(if (page <= 1) list else emptyList(), 1, 1)
+        }
+        val text = spider(site, com.hongguo.android.plugin.spider.SpiderEngine.OP_CATEGORY, JSONObject().put("tid", typeId).put("pg", page.toString()))
+        val parsed = VodParser.parsePage(text, site.id)
+        return parsed.copy(page = page, pageCount = if (parsed.items.isEmpty()) page else parsed.pageCount.coerceAtLeast(page))
+    }
+
+    private suspend fun searchOf(site: VodSite, keyword: String): VodPage {
+        if (!site.isSpider) return fetchPage(site, searchUrlOf(site, keyword))
+        if (!site.searchable) throw IllegalArgumentException("这个站点不支持搜索")
+        return VodParser.parsePage(spider(site, com.hongguo.android.plugin.spider.SpiderEngine.OP_SEARCH,
+            JSONObject().put("wd", keyword).put("pg", "1")), site.id)
+    }
+
+    private suspend fun detailOf(site: VodSite, id: String): VodItem? {
+        if (!site.isSpider) return fetchPage(site, detailUrlOf(site, id)).items.firstOrNull()
+        val text = spider(site, com.hongguo.android.plugin.spider.SpiderEngine.OP_DETAIL, JSONObject().put("id", id))
+        // 插件的选集地址是插件自己的 id（播放时再交给 playerContent），线路顺序按插件给的原样保留。
+        val o = runCatching { JSONObject(text).optJSONArray("list")?.optJSONObject(0) }.getOrNull() ?: return null
+        val item = VodParser.parseItem(o.apply { if (optString("vod_id").isEmpty()) put("vod_id", id) }, site.id) ?: return null
+        return item.copy(roads = VodParser.parseRoads(o.optString("vod_play_from"), o.optString("vod_play_url"), sortDirect = false))
+    }
+
+    /** d17：爬虫站点播放前先问插件要真实地址（parse = 1 时是网页，交给嗅探）。 */
+    suspend fun resolveSpiderPlay(item: VodItem, road: Int, episode: Int): com.hongguo.android.plugin.spider.SpiderPlay {
+        val site = siteOf(item.siteId) ?: throw IllegalArgumentException("站点已删除")
+        val r = item.roads.getOrNull(road) ?: throw IllegalArgumentException("线路不存在")
+        val ep = r.episodes.getOrNull(episode) ?: throw IllegalArgumentException("剧集不存在")
+        val text = spider(site, com.hongguo.android.plugin.spider.SpiderEngine.OP_PLAYER, JSONObject().put("flag", r.name).put("id", ep.url))
+        return com.hongguo.android.plugin.spider.SpiderEngine.parsePlayer(text)
+    }
+
+    /** d17：源管理里显示的「加载失败原因」（只有 jar 爬虫站点会有）。 */
+    fun loadErrorOf(site: VodSite): String? = if (site.isSpider) com.hongguo.android.plugin.spider.SpiderClient.loadErrors[site.spiderSpec.uid] else null
+
     /** 聚合合并：同一作品只留一条（第一条为主），其余条目记进 [alternates]。 */
     private fun dedup(raw: List<VodItem>): List<VodItem> {
         val groups = TitleDedup.group(raw, { it.name }, { it.year }, { it.siteId }, { it.id })
@@ -334,13 +391,13 @@ class VodRepository private constructor(private val app: Context) {
         if (site.isAggregate) { homeJob = scope.launch { loadAggregateHome(site) }; return }
         homeJob = scope.launch {
             try {
-                val classes = parseClassesAuto(plugin.fetchText(VodParser.listUrl(site.api), emptyMap()))
-                val shown = listOf(VodCategory("", "最近更新")) + classes.take(HomeRows)
+                val classes = classesOf(site)
+                val shown = listOf(VodCategory("", if (site.isSpider) "推荐" else "最近更新")) + classes.take(HomeRows)
                 _home.value = VodHomeUi(site.id, classes, loading = false, rows = shown.associate { it.id to VodRowState() })
                 shown.forEach { category ->
                     launch {
                         val row = try {
-                            VodRowState(loading = false, items = fetchPage(site, pageUrl(site, category.id, 1)).items.distinctBy { it.id })
+                            VodRowState(loading = false, items = pageOf(site, category.id, 1).items.distinctBy { it.id })
                         } catch (e: CancellationException) { throw e } catch (e: Exception) {
                             VodRowState(loading = false, error = e.message ?: "加载失败")
                         }
@@ -360,7 +417,7 @@ class VodRepository private constructor(private val app: Context) {
     private suspend fun loadAggregateHome(site: VodSite) = coroutineScope {
         val members = membersOf(site)
         val classes = members.map { m ->
-            async { m to runCatching { withTimeout(MemberTimeout) { runInterruptible { parseClassesAuto(plugin.fetchText(VodParser.listUrl(m.api), emptyMap())) } } }.getOrNull() }
+            async { m to runCatching { withTimeout(MemberTimeout) { if (m.isSpider) classesOf(m) else runInterruptible { parseClassesAuto(plugin.fetchText(VodParser.listUrl(m.api), emptyMap())) } } }.getOrNull() }
         }.awaitAll().filter { it.second != null }
         if (classes.isEmpty()) {
             _home.value = VodHomeUi(site.id, loading = false, error = "聚合里的接口都没有响应")
@@ -381,7 +438,7 @@ class VodRepository private constructor(private val app: Context) {
                 var pending = parts.size
                 parts.map { (m, cid) ->
                     launch {
-                        val items = runCatching { withTimeout(MemberTimeout) { fetchPage(m, pageUrl(m, cid, 1)).items } }.getOrNull().orEmpty()
+                        val items = runCatching { withTimeout(MemberTimeout) { pageOf(m, cid, 1).items } }.getOrNull().orEmpty()
                         val merged = synchronized(raw) { raw += items; pending--; dedup(raw) to pending }
                         _home.update {
                             if (it.siteId != site.id) it else it.copy(rows = it.rows + (category.id to VodRowState(
@@ -414,7 +471,7 @@ class VodRepository private constructor(private val app: Context) {
                 val map = aggClasses[site.id]?.get(category.name).orEmpty()
                 val parts = if (category.id.isEmpty()) members.map { it to "" } else members.mapNotNull { m -> map[m.id]?.let { m to it } }
                 val pages = coroutineScope {
-                    parts.map { (m, cid) -> async { runCatching { withTimeout(MemberTimeout) { fetchPage(m, pageUrl(m, cid, ui.page + 1)) } }.getOrNull() } }.awaitAll()
+                    parts.map { (m, cid) -> async { runCatching { withTimeout(MemberTimeout) { pageOf(m, cid, ui.page + 1) } }.getOrNull() } }.awaitAll()
                 }.filterNotNull()
                 categoryRaw = categoryRaw + pages.flatMap { it.items }
                 val items = dedup(categoryRaw)
@@ -426,7 +483,7 @@ class VodRepository private constructor(private val app: Context) {
         }
         categoryJob = scope.launch {
             try {
-                val page = fetchPage(site, pageUrl(site, category.id, ui.page + 1))
+                val page = pageOf(site, category.id, ui.page + 1)
                 _category.update { if (it.category == category) it.copy(items = (it.items + page.items).distinctBy(VodItem::key),
                     page = page.page.coerceAtLeast(ui.page + 1), pageCount = page.pageCount, loading = false) else it }
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
@@ -445,14 +502,14 @@ class VodRepository private constructor(private val app: Context) {
         val only = onlySite?.let(::siteOf)
         if (only != null && only.isAggregate) {
             // d16 聚合搜索：各接口并发，结果逐个到达逐个合并去重；单个接口超时 / 失败静默跳过。
-            val members = membersOf(only)
+            val members = membersOf(only).filter { it.searchable }
             _search.value = VodSearchUi(keyword, mapOf(only.id to VodRowState()))
             val raw = ArrayList<VodItem>()
             var pending = members.size
             if (members.isEmpty()) { _search.value = VodSearchUi(keyword, mapOf(only.id to VodRowState(loading = false))); return }
             searchJobs = members.map { m ->
                 scope.launch {
-                    val items = runCatching { withTimeout(MemberTimeout) { fetchPage(m, searchUrlOf(m, keyword)).items } }.getOrNull().orEmpty()
+                    val items = runCatching { withTimeout(MemberTimeout) { searchOf(m, keyword).items } }.getOrNull().orEmpty()
                     val merged = synchronized(raw) { raw += items; pending--; dedup(raw) to pending }
                     _search.update { if (it.query == keyword) it.copy(results = it.results + (only.id to VodRowState(
                         loading = merged.first.isEmpty() && merged.second > 0, items = merged.first))) else it }
@@ -460,12 +517,13 @@ class VodRepository private constructor(private val app: Context) {
             }
             return
         }
-        val targets = _sites.value.filter { !it.isAggregate && (it.enabled || it.id == onlySite) && (onlySite == null || it.id == onlySite) }
+        val targets = _sites.value.filter { !it.isAggregate && (it.enabled || it.id == onlySite) && (onlySite == null || it.id == onlySite) &&
+            (it.searchable || it.id == onlySite) }
         _search.value = VodSearchUi(keyword, targets.associate { it.id to VodRowState() })
         searchJobs = targets.map { site ->
             scope.launch {
                 val row = try {
-                    VodRowState(loading = false, items = fetchPage(site, searchUrlOf(site, keyword)).items.distinctBy { it.id })
+                    VodRowState(loading = false, items = searchOf(site, keyword).items.distinctBy { it.id })
                 } catch (e: CancellationException) { throw e } catch (e: Exception) {
                     VodRowState(loading = false, error = e.message ?: "搜索失败")
                 }
@@ -492,7 +550,7 @@ class VodRepository private constructor(private val app: Context) {
         }
         detailJob = scope.launch {
             val next = try {
-                val full = fetchPage(site, detailUrlOf(site, item.id)).items.firstOrNull()
+                val full = detailOf(site, item.id)
                 when {
                     full == null -> VodDetailUi(item, error = "没有找到这部影片的详情")
                     full.roads.isEmpty() -> VodDetailUi(merged(item, full), error = "没有可播放的线路")
@@ -566,7 +624,9 @@ class VodRepository private constructor(private val app: Context) {
                 val o = array.optJSONObject(i) ?: return@mapNotNull null
                 VodSite(o.getString("id"), o.optString("name"), o.optString("api"), o.optString("origin"), o.optBoolean("enabled", true), o.optLong("addedAt"),
                     o.optString("format").ifEmpty { VodFormat.JSON },
-                    o.optJSONArray("members")?.let { m -> (0 until m.length()).map { m.optString(it) } }.orEmpty())
+                    o.optJSONArray("members")?.let { m -> (0 until m.length()).map { m.optString(it) } }.orEmpty(),
+                    spiderKey = o.optString("spiderKey"), spiderApi = o.optString("spiderApi"), ext = o.optString("ext"), jar = o.optString("jar"),
+                    searchable = o.optBoolean("searchable", true))
             }
         }
         read("vod_configs.json")?.let { text ->
@@ -576,7 +636,11 @@ class VodRepository private constructor(private val app: Context) {
                 val c = o.optJSONArray("candidates") ?: JSONArray()
                 VodConfig(o.getString("origin"), o.optString("name"), (0 until c.length()).mapNotNull { j ->
                     val x = c.optJSONObject(j) ?: return@mapNotNull null
-                    SourceCandidate(x.optString("name"), x.optString("api"), x.optInt("type", 1), x.optString("unsupported").ifEmpty { null }, x.optString("repo"))
+                    val legacySpider = x.optInt("type", 1) == 3 && x.optString("spiderApi").isEmpty() && x.optString("api").startsWith("csp_")
+                    SourceCandidate(x.optString("name"), x.optString("api"), x.optInt("type", 1),
+                        if (legacySpider) "旧版导入时没有记下插件信息：重新添加这个配置后可启用" else x.optString("unsupported").ifEmpty { null }, x.optString("repo"),
+                        spiderKey = x.optString("spiderKey"), spiderApi = x.optString("spiderApi"), ext = x.optString("ext"), jar = x.optString("jar"),
+                        searchable = x.optBoolean("searchable", true))
                 }, o.optJSONArray("notes")?.let { n -> (0 until n.length()).map { n.optString(it) } }.orEmpty())
             }
         }
@@ -592,14 +656,16 @@ class VodRepository private constructor(private val app: Context) {
 
     private suspend fun persistSites() = write("vod_sites.json", JSONArray().apply {
         _sites.value.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("api", it.api).put("origin", it.origin)
-            .put("enabled", it.enabled).put("addedAt", it.addedAt).put("format", it.format).put("members", JSONArray(it.members))) }
+            .put("enabled", it.enabled).put("addedAt", it.addedAt).put("format", it.format).put("members", JSONArray(it.members))
+            .put("spiderKey", it.spiderKey).put("spiderApi", it.spiderApi).put("ext", it.ext).put("jar", it.jar).put("searchable", it.searchable)) }
     }.toString())
 
     private suspend fun persistConfigs() = write("vod_configs.json", JSONArray().apply {
         _configs.value.forEach { c ->
             put(JSONObject().put("origin", c.origin).put("name", c.name).put("notes", JSONArray(c.notes)).put("candidates", JSONArray().apply {
                 c.candidates.forEach { x -> put(JSONObject().put("name", x.name).put("api", x.api).put("type", x.type)
-                    .put("unsupported", x.unsupported ?: "").put("repo", x.repo)) }
+                    .put("unsupported", x.unsupported ?: "").put("repo", x.repo)
+                    .put("spiderKey", x.spiderKey).put("spiderApi", x.spiderApi).put("ext", x.ext).put("jar", x.jar).put("searchable", x.searchable)) }
             }))
         }
     }.toString())

@@ -82,13 +82,19 @@ internal fun createPluginPlayer(context: Context): ExoPlayer = createVideoPlayer
 
 /** 按地址起播；带规则 / M3U 的 UA 与 Referer，HLS 显式标 m3u8（Media3 HLS 模块）。 */
 @OptIn(UnstableApi::class)
-internal fun ExoPlayer.playUrl(context: Context, url: String, userAgent: String, referer: String, startMs: Long = 0L) {
+internal fun ExoPlayer.playUrl(context: Context, url: String, userAgent: String, referer: String, startMs: Long = 0L,
+                               headers: Map<String, String> = emptyMap()) {
+    // d17：jar 爬虫给的播放请求头（User-Agent / Referer / Cookie 等）原样带上。
+    val ua = headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value ?: userAgent
+    val extra = LinkedHashMap<String, String>()
+    if (referer.isNotBlank()) extra["Referer"] = referer
+    headers.forEach { (k, v) -> if (!k.equals("User-Agent", true)) extra[k] = v }
     val http = DefaultHttpDataSource.Factory()
-        .setUserAgent(userAgent.ifBlank { KazumiRuleEngine.DEFAULT_USER_AGENT })
+        .setUserAgent(ua.ifBlank { KazumiRuleEngine.DEFAULT_USER_AGENT })
         .setAllowCrossProtocolRedirects(true)
         .setConnectTimeoutMs(15_000)
         .setReadTimeoutMs(20_000)
-        .setDefaultRequestProperties(if (referer.isNotBlank()) mapOf("Referer" to referer) else emptyMap())
+        .setDefaultRequestProperties(extra)
     val item = MediaItem.Builder().setUri(url).apply {
         val path = url.substringBefore('?').lowercase()
         if (path.endsWith(".m3u8") || path.endsWith(".m3u") || path.contains(".m3u8/")) setMimeType(MimeTypes.APPLICATION_M3U8)

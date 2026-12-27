@@ -665,11 +665,15 @@ internal fun VodPlayerScreen(model: HongguoViewModel) {
     val episode = req?.roads?.getOrNull(req.road)?.episodes?.getOrNull(req.episode)
     if (req == null || episode == null) { Box(Modifier.fillMaxSize()) { PromptText("没有正在播放的影片") }; return }
     val site = repo.siteOf(req.item.siteId)
-    val direct = VodParser.looksLikeMediaUrl(episode.url)
+    // d17：jar 爬虫站点的选集地址是插件自己的 id，先问插件要真实地址（parse = 1 时是网页，再交给嗅探）。
+    val spiderSite = site?.isSpider == true
+    val direct = !spiderSite && VodParser.looksLikeMediaUrl(episode.url)
     val episodeKey = "${req.item.key}#${req.road}#${req.episode}"
     var attempt by remember { mutableIntStateOf(0) }
     var panelOpen by remember { mutableStateOf(false) }
-    var sniffing by remember(episodeKey, attempt) { mutableStateOf(!direct) }
+    var sniffing by remember(episodeKey, attempt) { mutableStateOf(!direct && !spiderSite) }
+    var resolving by remember(episodeKey, attempt) { mutableStateOf(spiderSite) }
+    var sniffPage by remember(episodeKey, attempt) { mutableStateOf(episode.url) }
     var resolved by remember(episodeKey, attempt) { mutableStateOf<String?>(null) }
     var sniffError by remember(episodeKey, attempt) { mutableStateOf<String?>(null) }
     LaunchedEffect(episodeKey, attempt) {
@@ -677,6 +681,20 @@ internal fun VodPlayerScreen(model: HongguoViewModel) {
         player.stop()
         player.clearMediaItems()
         if (direct) { resolved = episode.url; player.playUrl(context, episode.url, "", "", req.resumeMs) }
+        else if (spiderSite) {
+            try {
+                val play = repo.resolveSpiderPlay(req.item, req.road, req.episode)
+                resolving = false
+                if (play.parse) { sniffPage = play.url; sniffing = true }
+                else {
+                    resolved = play.url
+                    player.playUrl(context, play.url, "", "", req.resumeMs, play.headers)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                resolving = false
+                sniffError = "插件没有给出播放地址（${e.message ?: "未知错误"}）"
+            }
+        }
     }
     val currentReq by rememberUpdatedState(req)
     LaunchedEffect(episodeKey) {
@@ -700,7 +718,7 @@ internal fun VodPlayerScreen(model: HongguoViewModel) {
     }
     var buffered by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(position) { buffered = if (duration > 0) player.bufferedPosition.toFloat() / duration else 0f }
-    val sniffRule = remember(site?.api) { vodSniffRule(site?.api.orEmpty()) }
+    val sniffRule = remember(site?.api, sniffPage) { vodSniffRule(if (spiderSite) sniffPage else site?.api.orEmpty()) }
     PluginPlayerFrame(
         title = req.item.name,
         subtitle = "${episode.name} · ${site?.name ?: "影视"}",
@@ -712,7 +730,7 @@ internal fun VodPlayerScreen(model: HongguoViewModel) {
         hidden = {
             if (sniffing) androidx.compose.runtime.key(episodeKey, attempt) {
                 VideoSourceSniffer(
-                    pageUrl = episode.url,
+                    pageUrl = sniffPage,
                     rule = sniffRule,
                     onFound = { url -> if (sniffing) { sniffing = false; resolved = url; player.playUrl(context, url, "", "", req.resumeMs) } },
                     onTimeout = { if (sniffing) { sniffing = false; sniffError = "没有解析到视频地址（可换线路再试）" } },
@@ -723,7 +741,7 @@ internal fun VodPlayerScreen(model: HongguoViewModel) {
         centerOverlay = {
             val nextRoad = (req.road + 1).takeIf { it < req.roads.size }
             when {
-                sniffing -> Unit // d10：转圈由横屏播放器统一画
+                sniffing || resolving -> Unit // d10：转圈由横屏播放器统一画
                 sniffError != null -> PlayerCenterMessage(sniffError!!) {
                     OverlayButton("重试") { attempt++ }
                     if (nextRoad != null) OverlayButton("换线路") { repo.switchRoad(nextRoad) }
@@ -738,8 +756,8 @@ internal fun VodPlayerScreen(model: HongguoViewModel) {
             }
         },
         landscapeOnly = true,
-        loading = sniffing,
-        loadingText = if (sniffing) "正在解析视频地址…" else null,
+        loading = sniffing || resolving,
+        loadingText = if (resolving) "正在向插件请求播放地址…" else if (sniffing) "正在解析视频地址…" else null,
         panelVisible = panelOpen,
         onDismissPanel = { panelOpen = false },
         panel = {

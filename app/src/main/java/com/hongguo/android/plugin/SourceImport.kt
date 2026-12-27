@@ -16,7 +16,8 @@ import javax.xml.parsers.DocumentBuilderFactory
  *  - 多仓配置：`urls: [{url, name}]` 与 `storeHouse: [{sourceName, sourceUrl}]`（各仓库再拉一次）；
  *  - 带 `//` 行尾注释、块注释、尾逗号的 JSON；
  *  - Base64 整段编码的配置、图片包装的配置（图片字节后 `**` + Base64）。
- * 不支持（导入时灰显并写明原因）：type 3 爬虫（jar / py / js 爬虫）、type 4 远程爬虫、AES 加密配置（需要密钥）。
+ *  - d17：type 3 的 jar 爬虫（csp_，用配置的 spider 或站点自己的 jar 字段）：在独立的插件进程里运行。
+ * 不支持（导入时灰显并写明原因）：type 3 的 Python / JS 爬虫、type 4 远程爬虫、AES 加密配置（需要密钥）。
  */
 
 /** 配置里的一个候选站点（导入前给用户勾选）。 */
@@ -29,14 +30,23 @@ data class SourceCandidate(
     val unsupported: String? = null,
     /** 来自哪个仓库（多仓配置时为仓库名）。 */
     val repo: String = "",
+    /** d17：爬虫站点的 key / 类名（csp_Xxx）/ ext / 插件地址（`地址;md5;校验码`）；非爬虫为空。[api] 对爬虫是合成的唯一标识。 */
+    val spiderKey: String = "",
+    val spiderApi: String = "",
+    val ext: String = "",
+    val jar: String = "",
+    val searchable: Boolean = true,
 ) {
     val supported: Boolean get() = unsupported == null
-    val format: String get() = if (type == 0) VodFormat.XML else VodFormat.JSON
+    val isSpider: Boolean get() = type == 3 && spiderApi.isNotEmpty()
+    val format: String get() = when { isSpider -> VodFormat.SPIDER; type == 0 -> VodFormat.XML; else -> VodFormat.JSON }
 }
 
 object VodFormat {
     const val JSON = "json"
     const val XML = "xml"
+    /** d17：TVBox jar 爬虫（插件进程里运行）。 */
+    const val SPIDER = "spider"
 }
 
 /** 解出来的配置：单仓 = 站点列表；多仓 = 仓库地址列表（需要再拉）。 */
@@ -142,6 +152,10 @@ object SourceImport {
     fun unwrap(raw: String): String {
         val t = raw.trim().removePrefix("\uFEFF").trim()
         if (looksJson(t)) return t
+        // d17：开头就是 `//` / `/* */` / `#` 注释的配置（d16 测试抓到的）：去掉注释后是 JSON 就原样返回（后面解析时再去注释）。
+        if (t.startsWith("//") || t.startsWith("/*") || t.startsWith("#")) {
+            if (looksJson(stripJsonComments(t).trim())) return t
+        }
         val marker = t.indexOf("**")
         if (marker >= 0) {
             decodeBase64(t.substring(marker + 2).trim())?.trim()?.let { if (looksJson(it)) return it }
@@ -159,13 +173,13 @@ object SourceImport {
     }
 
     /** 解析 TVBox 风格的配置文本（已 unwrap、可能带注释）。 */
-    fun decodeConfig(raw: String, repoName: String = ""): DecodedConfig {
+    fun decodeConfig(raw: String, repoName: String = "", baseUrl: String = ""): DecodedConfig {
         val json = stripJsonComments(unwrap(raw))
         val obj = try { JSONObject(json) } catch (e: Exception) {
             throw IllegalArgumentException("配置 JSON 格式有误（${e.message?.take(60) ?: "无法解析"}）")
         }
         val sites = obj.optJSONArray("sites")
-        if (sites != null) return DecodedConfig.Sites(parseSites(sites, repoName))
+        if (sites != null) return DecodedConfig.Sites(parseSites(sites, repoName, obj.optString("spider").trim(), baseUrl))
         obj.optJSONArray("urls")?.let { urls ->
             val repos = (0 until urls.length()).mapNotNull { i ->
                 val o = urls.optJSONObject(i) ?: return@mapNotNull null
@@ -185,19 +199,40 @@ object SourceImport {
         throw IllegalArgumentException("配置里没有 sites（站点）也没有 urls / storeHouse（仓库）")
     }
 
-    fun parseSites(sites: JSONArray, repoName: String = ""): List<SourceCandidate> {
+    fun parseSites(sites: JSONArray, repoName: String = "", spider: String = "", baseUrl: String = ""): List<SourceCandidate> {
         val out = ArrayList<SourceCandidate>()
         for (i in 0 until sites.length()) {
             val s = sites.optJSONObject(i) ?: continue
             val api = s.optString("api").trim()
-            val name = cleanName(s.optString("name")).ifEmpty { cleanName(s.optString("key")) }.ifEmpty { api }
+            val key = s.optString("key").trim()
+            val name = cleanName(s.optString("name")).ifEmpty { cleanName(key) }.ifEmpty { api }
             val type = s.optInt("type", -1)
             val isHttp = api.startsWith("http://") || api.startsWith("https://")
+            val searchable = s.optInt("searchable", 1) != 0
+            if (type == 3 && api.startsWith("csp_")) {
+                // d17：jar 爬虫。站点自己的 jar 优先，否则用配置顶层的 spider；相对地址按配置地址补全。
+                val jar = com.hongguo.android.plugin.spider.SpiderJar.resolve(baseUrl, s.optString("jar").trim().ifEmpty { spider })
+                val ext = when (val e = s.opt("ext")) {
+                    null -> ""
+                    is String -> com.hongguo.android.plugin.spider.SpiderJar.resolve(baseUrl, e)
+                    else -> e.toString()
+                }
+                val spec = com.hongguo.android.plugin.spider.SpiderJar.parse(jar)
+                val reason = when {
+                    key.isEmpty() -> "爬虫站点缺少 key，无法加载"
+                    spec == null -> "配置里没有爬虫插件（spider）地址，无法加载"
+                    else -> com.hongguo.android.plugin.spider.SpiderJar.unreadableReason(spec)
+                }
+                val uid = "csp://" + key + "/" + api
+                if (out.any { it.api == uid }) continue
+                out += SourceCandidate(name, uid, type, reason, repoName, spiderKey = key, spiderApi = api, ext = ext, jar = jar, searchable = searchable)
+                continue
+            }
             val reason = when {
                 type == 3 -> when {
-                    api.endsWith(".py", true) -> "需要 Python 爬虫插件，暂不支持"
+                    api.endsWith(".py", true) || api.contains(".py?") -> "需要 Python 爬虫插件，暂不支持"
                     api.endsWith(".js", true) || api.contains(".js?") -> "需要 JS 爬虫插件，暂不支持"
-                    else -> "需要爬虫插件（jar），暂不支持"
+                    else -> "未知的爬虫类型，暂不支持"
                 }
                 type == 4 -> "远程爬虫接口，暂不支持"
                 type != 0 && type != 1 -> "未知站点类型（type $type），暂不支持"
@@ -205,7 +240,7 @@ object SourceImport {
                 else -> null
             }
             if (out.any { it.api == api && it.type == type }) continue
-            out += SourceCandidate(name, api, type, reason, repoName)
+            out += SourceCandidate(name, api, type, reason, repoName, searchable = searchable)
         }
         return out
     }

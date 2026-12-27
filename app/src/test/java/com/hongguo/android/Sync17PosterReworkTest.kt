@@ -93,8 +93,10 @@ class Sync17PosterReworkTest {
         val h = PosterColorMath.rgbToHsl(lifted)
         assertTrue(h[0] in 200f..250f && h[1] > .1f)
         assertTrue(PosterColorMath.contrast(white, lifted) >= 4.5)
-        // 已经够亮的不动。
-        val olive = PosterColorMath.cinemaBackdrop(argb(0x6E, 0x70, 0x30), true)
+        // 已经够亮的不动。（d14 起深色取色底整体压暗到 HSL 0.10–0.17，cinemaBackdrop 出来的颜色都会低于柔和灰，
+        // 所以这里直接用一个本身就比柔和灰亮的颜色验证「不动」。）
+        val olive = argb(0x5E, 0x60, 0x28)
+        assertTrue(PosterColorMath.lstar(olive) > minL)
         assertEquals(olive, PosterColorMath.liftAboveLstar(olive, minL))
         println("LIFT navy ${hex(navy)} L*=${PosterColorMath.lstar(navy)} -> ${hex(lifted)} (gentle L*=$minL)")
     }

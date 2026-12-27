@@ -105,6 +105,9 @@ internal fun SourceManagerScreen(onBack: () -> Unit) {
                         title = site.name,
                         summary = when {
                             site.isAggregate -> "聚合 ${vod.membersOf(site).size} 个接口 · 搜索与列表去重合并"
+                            // d17：jar 爬虫站点；加载失败时直接写原因。
+                            site.isSpider -> vod.loadErrorOf(site)?.let { "加载失败：$it" }
+                                ?: ("TVBox 配置 · 爬虫插件 · " + site.spiderApi.removePrefix("csp_") + if (!site.searchable) " · 不可搜索" else "")
                             else -> (if (site.origin.isNotEmpty()) "TVBox 配置 · " else "苹果CMS 接口 · ") +
                                 (if (site.format == VodFormat.XML) "XML · " else "") + site.api.substringAfter("://").substringBefore('/')
                         },
@@ -473,7 +476,10 @@ private fun ImportPlanSheet(
                                 val checked = c.supported && c.api in selected
                                 BasicComponent(
                                     title = c.name,
-                                    summary = c.unsupported ?: ((if (c.type == 0) "苹果CMS XML · " else "苹果CMS JSON · ") + c.api.substringAfter("://").substringBefore('/')),
+                                    summary = c.unsupported ?: when {
+                                        c.isSpider -> "爬虫插件 · " + c.spiderApi.removePrefix("csp_") + if (!c.searchable) " · 不可搜索" else ""
+                                        else -> (if (c.type == 0) "苹果CMS XML · " else "苹果CMS JSON · ") + c.api.substringAfter("://").substringBefore('/')
+                                    },
                                     enabled = c.supported,
                                     endActions = {
                                         Checkbox(state = if (checked) ToggleableState.On else ToggleableState.Off, onClick = null, enabled = c.supported)

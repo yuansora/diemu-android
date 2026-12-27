@@ -937,7 +937,12 @@ private fun AccountBrandHero(title: String) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             val badgeShape = RoundedCornerShape(20.dp)
-            Box(
+            // d15（深色截图 1000025997：logo 外一圈深色方框）：深色下 labelOnColor 是深色，垫在 logo 下就成了黑框。
+            // 深色时不垫底、不加阴影，logo 自带圆角底块直接铺满 64dp；浅色保持原样。
+            if (dark) {
+                Image(painterResource(R.drawable.ic_logo), contentDescription = null,
+                    modifier = Modifier.size(64.dp).clip(badgeShape))
+            } else Box(
                 modifier = Modifier
                     .size(64.dp)
                     .shadow(12.dp, badgeShape, ambientColor = Color.Black.copy(alpha = 0.25f))

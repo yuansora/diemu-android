@@ -215,6 +215,17 @@ internal fun AppGuideDialog(show: Boolean, onDone: () -> Unit, onDismissFinished
         val now = SystemClock.uptimeMillis()
         if (target == last && last > 0 && now - tracked[last].lastDrawn < 200 && now - tracked[last - 1].lastDrawn > 200) onDone()
     }
+    // d15（用户「最后一页按钮文字改为完成」）：停在末页时按钮写「完成」。COUI 只在翻页滚动帧里换按钮文字，翻到末页那一帧
+    // 可能仍是 nextText，所以按插画绘制时间每 100ms 判断一次是否停在末页，nextText 跟着变；startText 也写「完成」。
+    var onLast by remember { mutableStateOf(false) }
+    LaunchedEffect(show, tracked) {
+        while (show) {
+            val now = SystemClock.uptimeMillis()
+            onLast = last > 0 && now - tracked[last].lastDrawn < 200 && now - tracked[last - 1].lastDrawn > 200
+            delay(100)
+        }
+        onLast = false
+    }
     OverlayGuideDialog(
         show = show,
         pages = pages,
@@ -225,8 +236,8 @@ internal fun AppGuideDialog(show: Boolean, onDone: () -> Unit, onDismissFinished
         onNext = onNext,
         onDismissRequest = onDone,
         skipText = "跳过",
-        nextText = "下一步",
-        startText = "知道了",
+        nextText = if (onLast) "完成" else "下一步",
+        startText = "完成",
         backgroundColor = blur?.backgroundColor ?: DialogDefaults.backgroundColor(),
         materialStroke = blur != null,
         materialBlur = blur != null,

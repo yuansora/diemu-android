@@ -48,7 +48,7 @@ data class HomeSource(val kind: HomeSourceKind, val id: String = "") {
 }
 
 /** 「页面管理 → 资源」里的一行。 */
-data class HomeSourceEntry(val source: HomeSource, val name: String, val lastVisit: Long) {
+data class HomeSourceEntry(val source: HomeSource, val name: String, val lastVisit: Long, val defaultName: String = name) {
     val typeLabel: String get() = source.kind.label
 }
 

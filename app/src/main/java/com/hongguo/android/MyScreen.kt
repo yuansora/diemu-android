@@ -43,6 +43,7 @@ import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.ProgressIndicatorDefaults
 import io.github.suqi8.coui.kmp.basic.Surface
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.basic.LinearProgressIndicator
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.basic.ArrowRight
 import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
@@ -152,12 +153,19 @@ internal fun MyScreen(
         )
     }
     val bento: @Composable () -> Unit = {
+        // d15（「这里不要只展示短剧」）：继续追剧取所有源里最近的一条；观看历史计数含影视 / 动漫。
+        // 收藏只有短剧有（影视 / 动漫没有收藏功能），计数照旧。
+        val pluginWatches = rememberPluginWatches(model)
+        val latestDrama = state.history.firstOrNull()
+        val latestPlugin = pluginWatches.firstOrNull()?.takeIf { latestDrama == null || it.updatedAt > latestDrama.updatedAt }
         MyBentoSection(
-            latest = state.history.firstOrNull(),
+            latest = latestDrama,
+            latestPlugin = latestPlugin,
             favoriteCount = state.chaseFavorites.size,
-            historyCount = state.history.size,
+            historyCount = state.history.size + pluginWatches.size,
             onContinue = { entry ->
-                if (entry != null) model.openLibrary(entry) else model.selectTab(AppTab.HOME)
+                if (latestPlugin != null) latestPlugin.open()
+                else if (entry != null) model.openLibrary(entry) else model.selectTab(AppTab.HOME)
             },
             onFavorites = openLocalFavorites,
             onHistory = model::openPlayHistory,
@@ -178,6 +186,7 @@ internal fun MyScreen(
             onDownloads = model::openDownloadManager,
             onSettings = openSettings,
             onAbout = openAbout,
+            onUpdate = { updateModel.showUpdateDialog(about = false) },
             modifier = menuModifier,
         )
     }
@@ -412,6 +421,7 @@ internal fun AccountQuickStat(
 @Composable
 private fun MyBentoSection(
     latest: LibraryEntry?,
+    latestPlugin: PluginWatch?,
     favoriteCount: Int,
     historyCount: Int,
     onContinue: (LibraryEntry?) -> Unit,
@@ -422,7 +432,7 @@ private fun MyBentoSection(
         val posterWidth = minOf((maxWidth - 10.dp) * 7f / 12f, 168.dp)
         val titleLines = if (posterWidth < 132.dp * LocalDensity.current.fontScale) 3 else 2
         Row(Modifier.fillMaxWidth().height(posterWidth / DramaPosterRatio), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            ContinueWatchingCard(latest, titleLines, Modifier.width(posterWidth), onClick = { onContinue(latest) })
+            ContinueWatchingCard(latest, latestPlugin, titleLines, Modifier.width(posterWidth), onClick = { onContinue(latest) })
             Column(
                 Modifier.weight(1f).fillMaxHeight(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -447,12 +457,19 @@ private fun MyBentoSection(
 }
 
 @Composable
-private fun ContinueWatchingCard(latest: LibraryEntry?, titleLines: Int, modifier: Modifier, onClick: () -> Unit) {
+private fun ContinueWatchingCard(drama: LibraryEntry?, plugin: PluginWatch?, titleLines: Int, modifier: Modifier, onClick: () -> Unit) {
     val colors = COUITheme.colorScheme
+    // d15：最近一条是影视 / 动漫时，大卡显示它（海报、标题、集与进度），标签写明来源。
+    val latest = if (plugin != null) LibraryEntry(DramaCard(plugin.id, plugin.title, plugin.cover, 0, "")) else drama
+    val sourceLabel = when {
+        plugin != null -> plugin.sourceName
+        drama != null && BuildConfig.DIEMU_BRAND -> "短剧"
+        else -> null
+    }
     val hasPoster = latest != null && latest.card.cover.isNotBlank()
     val captionColor = if (hasPoster) Color.White else colors.labelPrimary
     val secondaryColor = if (hasPoster) Color.White.copy(alpha = .9f) else colors.labelSecondary
-    val progress = latest?.completedCaption ?: when {
+    val progress = plugin?.progressCaption ?: latest?.completedCaption ?: when {
         latest == null -> "去首页找部好剧"
         latest.episodeIndex > 0 && latest.card.episodeCount > 0 -> {
             val percent = (100L * latest.episodeIndex / latest.card.episodeCount).coerceIn(1L, 100L)
@@ -489,13 +506,18 @@ private fun ContinueWatchingCard(latest: LibraryEntry?, titleLines: Int, modifie
                 .padding(start = 11.dp, end = 11.dp, top = if (hasPoster) 32.dp else 12.dp, bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            PosterCaption("继续追剧", 10.sp, 12.sp, secondaryColor, FontWeight.SemiBold)
+            PosterCaption(if (sourceLabel != null) "继续追剧 · $sourceLabel" else "继续追剧", 10.sp, 12.sp, secondaryColor, FontWeight.SemiBold)
             PosterCaption(
                 latest?.card?.title ?: "还没有观看记录", 13.sp, 20.sp, captionColor, FontWeight.Bold,
                 maxLines = titleLines, modifier = Modifier.weight(1f, fill = false),
             )
             PosterCaption(progress, 10.sp, 12.sp, secondaryColor)
-            if (latest != null) WatchProgress(latest, Modifier.padding(top = 3.dp),
+            if (plugin != null) LinearProgressIndicator(
+                progress = plugin.fraction, modifier = Modifier.padding(top = 3.dp),
+                colors = ProgressIndicatorDefaults.progressIndicatorColors(foregroundColor = colors.primary,
+                    backgroundColor = if (hasPoster) Color.White.copy(alpha = .32f) else colors.container12),
+                height = 3.dp,
+            ) else if (latest != null) WatchProgress(latest, Modifier.padding(top = 3.dp),
                 track = if (hasPoster) Color.White.copy(alpha = .32f) else colors.container12, fill = colors.primary)
         }
     }
@@ -559,6 +581,7 @@ private fun MyMainMenuCard(
     onDownloads: () -> Unit,
     onSettings: () -> Unit,
     onAbout: () -> Unit,
+    onUpdate: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // 第二十三轮：照 ColorOS 分组习惯拆成两张卡——功能（观看统计、下载管理）/ 设置与关于。
@@ -612,6 +635,15 @@ private fun MyMainMenuCard(
                 value = "v${BuildConfig.VERSION_NAME}",
                 tag = "my_about",
                 onClick = onAbout,
+            )
+        }
+        // d15（用户 16:17「更新软件应该放在下面 连着关于软件」）：「软件更新」入口从软件设置首页移到这里，紧接「关于软件」。
+        if (BuildConfig.DIEMU_BRAND) item {
+            SettingsEntry(
+                title = stringResource(R.string.update_expanded_title),
+                icon = COUIIcons.Update,
+                tag = "my_update",
+                onClick = onUpdate,
             )
         }
     }
@@ -721,15 +753,6 @@ internal fun SystemSettingsScreen(
                     icon = COUIIcons.UploadCloud,
                     tag = "settings_account",
                     onClick = onAccount,
-                )
-            }
-            // d14（用户「你新加一个更新软件页面」）：照 ColorOS 设置首页，「软件更新」和账号同在最上面一组。
-            if (BuildConfig.DIEMU_BRAND) item {
-                SettingsEntry(
-                    title = stringResource(R.string.update_expanded_title),
-                    icon = COUIIcons.Update,
-                    tag = "settings_update",
-                    onClick = onUpdate,
                 )
             }
         }

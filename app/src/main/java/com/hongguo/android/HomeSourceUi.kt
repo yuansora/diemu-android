@@ -58,10 +58,12 @@ import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Add
 import io.github.suqi8.coui.kmp.icon.extended.Close
+import io.github.suqi8.coui.kmp.icon.extended.Edit
 import io.github.suqi8.coui.kmp.icon.extended.ExpandMore
 import io.github.suqi8.coui.kmp.icon.extended.Image
 import io.github.suqi8.coui.kmp.icon.extended.Layers
 import io.github.suqi8.coui.kmp.icon.extended.Playlist
+import io.github.suqi8.coui.kmp.icon.extended.Play
 import io.github.suqi8.coui.kmp.icon.extended.Promotions
 import io.github.suqi8.coui.kmp.icon.extended.Settings
 import io.github.suqi8.coui.kmp.icon.extended.Tune
@@ -82,7 +84,8 @@ internal val LocalHomeSourceChip = compositionLocalOf<(@Composable (Color) -> Un
 
 internal fun HomeSourceKind.icon(): ImageVector = when (this) {
     HomeSourceKind.DRAMA -> COUIIcons.Promotions
-    HomeSourceKind.VOD -> COUIIcons.Image
+    // d15（截图 1000026010：影视源胶囊是「图片」占位图标）：影视默认用 COUI 播放图标。
+    HomeSourceKind.VOD -> COUIIcons.Play
     HomeSourceKind.ANIME -> COUIIcons.Playlist
 }
 
@@ -103,7 +106,11 @@ internal fun rememberHomeSourceState(): HomeSourceState {
     val pluginsLoaded by plugins.loaded.collectAsStateWithLifecycle()
     val sites by vod.sites.collectAsStateWithLifecycle()
     val vodLoaded by vod.loaded.collectAsStateWithLifecycle()
-    val entries = remember(sites, rules, visits) { homeSourceEntries(sites, rules, visits) }
+    val looks = SourceCustom.looks
+    // d15：页面管理里自定义的名称在这里统一套上（源胶囊、页面管理、主页源设置、搜索框占位文字都读 entry.name）。
+    val entries = remember(sites, rules, visits, looks) {
+        homeSourceEntries(sites, rules, visits).map { e -> looks[e.source.encode()]?.name?.let { e.copy(name = it) } ?: e }
+    }
     val current = remember(stored, entries, pluginsLoaded, vodLoaded) {
         resolveHomeSource(stored, entries, loaded = pluginsLoaded && vodLoaded)
     }
@@ -125,7 +132,7 @@ internal fun HomeSourceHost(model: HongguoViewModel, content: @Composable (HomeS
     val state = rememberHomeSourceState()
     var sheet by remember { mutableStateOf(false) }
     val holder = rememberSaveableStateHolder()
-    val chip: @Composable (Color) -> Unit = { tint -> HomeSourceChip(state.currentName, state.current.kind, tint) { sheet = true } }
+    val chip: @Composable (Color) -> Unit = { tint -> HomeSourceChip(state.currentName, state.current.kind, tint, state.current) { sheet = true } }
     CompositionLocalProvider(LocalHomeSourceChip provides chip) {
         Crossfade(targetState = state.current, animationSpec = AppMotion.fadeSpec(), label = "homeSource",
             modifier = Modifier.fillMaxSize().testTag("home_source_host")) { source ->
@@ -139,16 +146,14 @@ internal fun HomeSourceHost(model: HongguoViewModel, content: @Composable (HomeS
 
 /** 左上角源胶囊（CapyPlayer：头像 + 源名；这里 = 类型图标圆 + 源名 + 展开箭头，按压用 COUI 反馈）。 */
 @Composable
-internal fun HomeSourceChip(name: String, kind: HomeSourceKind, tint: Color, onClick: () -> Unit) {
+internal fun HomeSourceChip(name: String, kind: HomeSourceKind, tint: Color, source: HomeSource? = null, onClick: () -> Unit) {
     val colors = COUITheme.colorScheme
     Row(
         Modifier.clip(CircleShape).couiClickable(onClick = onClick).padding(start = 2.dp, end = 6.dp).heightIn(min = 40.dp)
             .testTag("home_source_chip"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(28.dp).clip(CircleShape).background(colors.primary), contentAlignment = Alignment.Center) {
-            Icon(kind.icon(), null, tint = colors.onPrimary, modifier = Modifier.size(16.dp))
-        }
+        SourceIcon(source, kind, 28.dp, 16.dp)
         Spacer(Modifier.width(8.dp))
         Text(name, color = tint, style = COUITheme.textStyles.bodyL.copy(fontWeight = FontWeight.SemiBold), maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
@@ -161,6 +166,7 @@ internal fun HomeSourceChip(name: String, kind: HomeSourceKind, tint: Color, onC
 internal fun HomePageManagerSheet(show: Boolean, state: HomeSourceState, model: HongguoViewModel, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var showModules by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<HomeSourceEntry?>(null) }
     OverlayBottomSheet(
         show = show,
         title = "页面管理",
@@ -193,15 +199,17 @@ internal fun HomePageManagerSheet(show: Boolean, state: HomeSourceState, model: 
                     modifier = Modifier.fillMaxWidth().testTag("page_manager_source"),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(36.dp).clip(CircleShape).background(COUITheme.colorScheme.primary), contentAlignment = Alignment.Center) {
-                            Icon(entry.source.kind.icon(), null, tint = COUITheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
-                        }
+                        SourceIcon(entry.source, entry.source.kind, 36.dp, 20.dp)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text(entry.name, style = DiemuMaterial.CardTitle, color = if (selected) COUITheme.colorScheme.primaryText else COUITheme.colorScheme.labelPrimary,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("${entry.typeLabel} · ${if (selected) "当前主页" else formatLastVisit(entry.lastVisit, now)}",
                                 style = DiemuMaterial.CardSub, color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
+                        }
+                        // d15：每个资源都能改名称、换图标（同一张 COUI 面板里打开「自定义资源」）。
+                        IconButton(onClick = { editing = entry }, modifier = Modifier.testTag("page_manager_source_edit")) {
+                            Icon(COUIIcons.Edit, "自定义名称和图标", tint = COUITheme.colorScheme.labelSecondary)
                         }
                         if (selected) IconButton(
                             onClick = {
@@ -224,6 +232,7 @@ internal fun HomePageManagerSheet(show: Boolean, state: HomeSourceState, model: 
         }
     }
     HomeModulesSheet(showModules) { showModules = false }
+    SourceLookSheet(editing?.let { e -> state.entries.firstOrNull { it.source == e.source } ?: e }, model) { editing = null }
 }
 
 @Composable

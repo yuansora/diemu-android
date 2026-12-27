@@ -225,9 +225,15 @@ private fun VodHomePage(model: HongguoViewModel, kind: PluginPageKind) {
         val shown = listOf(VodCategory("", "最近更新")) + home.categories
         shown.forEach { category ->
             val row = home.rows[category.id] ?: return@forEach
+            // d15（用户截图 1000026010：电影片 / 连续剧 / 综艺片只有标题 +「没有内容」，「如果源没有这些那就自己隐藏」）：
+            // 读完是 0 条或读取失败的分类整个不显示；读取中仍显示占位行。
+            if (!row.loading && (row.error != null || row.items.isEmpty())) return@forEach
             item(key = "row_${category.id}") {
-                VodPosterRow(category.name, row, onMore = if (category.id.isEmpty()) null else ({ openCategory(category) }), onOpen = open,
-                    onRetry = { repo.loadHome(force = true) })
+                // 出现 / 消失淡入淡出、其余分区平移到位，不跳位。
+                Box(Modifier.animateItem()) {
+                    VodPosterRow(category.name, row, onMore = if (category.id.isEmpty()) null else ({ openCategory(category) }), onOpen = open,
+                        onRetry = { repo.loadHome(force = true) })
+                }
             }
         }
     } }

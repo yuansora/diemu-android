@@ -607,6 +607,7 @@ internal fun LocalLibraryList(
     modifier: Modifier,
     error: String?,
     hostPadding: PaddingValues,
+    pluginItems: List<PluginWatch> = emptyList(),
 ) {
     val kind = if (history) "history" else "favorites"
     val itemPrefix = if (history) "history" else "favorite"
@@ -617,15 +618,51 @@ internal fun LocalLibraryList(
         contentPadding = hostPadding.mergedWith(PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 20.dp)),
     ) {
         if (error != null) item { FailurePanel(error, model::reloadLibrary, "${kind}_storage_retry") }
-        if (history && managing && entries.isNotEmpty()) item {
+        if (history && managing && (entries.isNotEmpty() || pluginItems.isNotEmpty())) item {
             Text("从本设备移除", color = COUITheme.colorScheme.labelSecondary,
                 style = COUITheme.textStyles.bodyXS, modifier = Modifier.padding(bottom = 8.dp))
         }
-        if (entries.isEmpty() && error == null) item {
+        if (entries.isEmpty() && pluginItems.isEmpty() && error == null) item {
             EmptyPrompt(
                 if (history) "还没有观看记录" else "还没有收藏的剧集",
                 if (history) "开始播放后，这里会记住集数和进度。" else "在剧集详情或播放器中收藏，喜欢的故事就会留在这里。",
             )
+        }
+        // d15（「这里不要只展示短剧」）：观看历史聚合影视 / 动漫记录，按最近观看时间混排；每格注明来源。
+        if (pluginItems.isNotEmpty()) {
+            val mixed: List<Any> = (entries.map { it.updatedAt to (it as Any) } + pluginItems.map { it.updatedAt to (it as Any) })
+                .sortedByDescending { it.first }.map { it.second }
+            itemsIndexed(mixed.chunked(columns), key = { _, row ->
+                row.first().let { if (it is LibraryEntry) it.card.id else (it as PluginWatch).id }
+            }) { rowIndex, row ->
+                Row(Modifier.fillMaxWidth().animateItem(fadeInSpec = AppMotion.fadeSpec(), placementSpec = AppMotion.offsetSpring(), fadeOutSpec = AppMotion.fadeSpec()).padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    row.forEachIndexed { column, any ->
+                        val index = rowIndex * columns + column
+                        if (any is PluginWatch) {
+                            PluginWatchCell(any, "${itemPrefix}_item_$index", Modifier.weight(1f), badge = {
+                                if (managing) RemoveBadge("从本设备移除《${any.title}》的观看记录",
+                                    Modifier.align(Alignment.TopEnd).testTag("${itemPrefix}_remove_$index")) { any.remove() }
+                            })
+                        } else {
+                            val entry = any as LibraryEntry
+                            LibraryPosterCell(
+                                entry = entry,
+                                caption = entryCaption(entry)?.let { "短剧 · $it" } ?: "短剧",
+                                tag = "${itemPrefix}_item_$index",
+                                modifier = Modifier.weight(1f),
+                                showProgress = history,
+                                onOpen = { model.openLibraryShared(entry) },
+                                badge = {
+                                    if (managing) RemoveBadge("从本设备移除《${entry.card.title}》的观看记录",
+                                        Modifier.align(Alignment.TopEnd).testTag("${itemPrefix}_remove_$index")) { model.removeHistory(entry.card.id) }
+                                },
+                            )
+                        }
+                    }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+            return@CouiLazyColumn
         }
         itemsIndexed(entries.chunked(columns), key = { _, row -> row.first().card.id }) { rowIndex, row ->
             Row(Modifier.fillMaxWidth().animateItem(fadeInSpec = AppMotion.fadeSpec(), placementSpec = AppMotion.offsetSpring(), fadeOutSpec = AppMotion.fadeSpec()).padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -655,7 +692,7 @@ internal fun LocalLibraryList(
 }
 
 @Composable
-internal fun LocalClearDialog(history: Boolean, model: HongguoViewModel, onDismiss: () -> Unit) {
+internal fun LocalClearDialog(history: Boolean, model: HongguoViewModel, onCleared: () -> Unit = {}, onDismiss: () -> Unit) {
     val kind = if (history) "history" else "favorites"
     val blur = panelBlur(MaterialBlurDefaults::dialog)
     OverlayDialog(
@@ -675,6 +712,7 @@ internal fun LocalClearDialog(history: Boolean, model: HongguoViewModel, onDismi
             neutral = DialogButtonBarAction("确认清空") {
                 onDismiss()
                 if (history) model.clearHistory() else model.clearFavorites()
+                onCleared()
             },
             // DialogButtonBar 没有单按钮 testTag，确认按钮的 tag 落在按钮栏上。
             modifier = Modifier.testTag("confirm_clear_$kind"),

@@ -356,7 +356,8 @@ private fun ColumnScope.PhoneLoginForm(
             onClick = { model.sendSms(sendValue()) },
             enabled = canSend,
             minHeight = 50.dp,
-            colors = ButtonDefaults.buttonColorsPrimary(
+            // d15（深色截图：「获取验证码」灰底深字看不清）：深色下用 COUI 主按钮的原生禁用色，浅色保持原样。
+            colors = if (COUITheme.colorScheme.isDark) ButtonDefaults.buttonColorsPrimary() else ButtonDefaults.buttonColorsPrimary(
                 color = COUITheme.colorScheme.primary,
                 contentColor = COUITheme.colorScheme.onPrimary,
                 disabledColor = COUITheme.colorScheme.primary.copy(alpha = 0.36f),
@@ -434,7 +435,8 @@ private fun ColumnScope.PhoneLoginForm(
             onClick = { verify() },
             enabled = !state.busy && code.text.length >= 4,
             minHeight = 50.dp,
-            colors = ButtonDefaults.buttonColorsPrimary(
+            // d15（深色截图：「获取验证码」灰底深字看不清）：深色下用 COUI 主按钮的原生禁用色，浅色保持原样。
+            colors = if (COUITheme.colorScheme.isDark) ButtonDefaults.buttonColorsPrimary() else ButtonDefaults.buttonColorsPrimary(
                 color = COUITheme.colorScheme.primary,
                 contentColor = COUITheme.colorScheme.onPrimary,
                 disabledColor = COUITheme.colorScheme.primary.copy(alpha = 0.36f),

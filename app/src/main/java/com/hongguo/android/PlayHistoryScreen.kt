@@ -33,7 +33,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 internal fun PlayHistoryScreen(state: HongguoUiState, model: HongguoViewModel) {
     var managing by rememberSaveable(state.historyOwnerId) { mutableStateOf(false) }
     var confirmClear by rememberSaveable(state.historyOwnerId) { mutableStateOf(false) }
-    val canClear = state.history.isNotEmpty()
+    // d15：影视 / 动漫观看记录也在这里（和短剧混排）。
+    val pluginItems = rememberPluginWatches(model)
+    val canClear = state.history.isNotEmpty() || pluginItems.isNotEmpty()
     LaunchedEffect(canClear) {
         if (!canClear) {
             managing = false
@@ -65,9 +67,9 @@ internal fun PlayHistoryScreen(state: HongguoUiState, model: HongguoViewModel) {
             LocalLibraryList(state.history, true, managing, model,
                 Modifier.fillMaxSize()
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
-                state.libraryError ?: state.historyError, hostPadding)
+                state.libraryError ?: state.historyError, hostPadding, pluginItems)
             // 放在 CouiScreenHost 内容里才能拿到页面 backdrop 做模糊。
-            if (confirmClear && canClear) LocalClearDialog(true, model) { confirmClear = false }
+            if (confirmClear && canClear) LocalClearDialog(true, model, onCleared = { pluginItems.forEach { it.remove() } }) { confirmClear = false }
         }
     }
 }

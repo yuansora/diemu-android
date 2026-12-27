@@ -298,7 +298,7 @@ class PluginRepository private constructor(private val app: Context) {
             _animeSearch.value = AnimeSearchUi()
             return
         }
-        val targets = _rules.value.filter { it.enabled && (onlyRule == null || it.rule.name == onlyRule) }.map { it.rule }
+        val targets = _rules.value.filter { (it.enabled || it.rule.name == onlyRule) && (onlyRule == null || it.rule.name == onlyRule) }.map { it.rule }
         _animeSearch.value = AnimeSearchUi(keyword, targets.associate { it.name to RuleSearchState(loading = true) })
         searchJobs = targets.map { rule ->
             scope.launch {

@@ -23,6 +23,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import com.hongguo.android.SearchRecent
+import com.hongguo.android.SearchRecents
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -385,7 +387,8 @@ internal fun LazyListScope.animeEpisodeItems(
 
 /** d11：统一搜索——红果短剧结果后面按源分组接着显示「影视 · 接口名」与「动漫 · 规则名」的结果（电视模式已删）。 */
 @Composable
-internal fun PluginSearchSection(query: String, model: HongguoViewModel) {
+internal fun PluginSearchSection(query: String, model: HongguoViewModel, only: HomeSource? = null, sourceName: String? = null) {
+    if (only != null) { ScopedPluginSearch(query, model, only, sourceName ?: only.id); return }
     val context = LocalContext.current
     val repo = remember(context) { PluginRepository.get(context) }
     val rules by repo.rules.collectAsStateWithLifecycle()
@@ -443,4 +446,89 @@ internal fun PluginSearchSection(query: String, model: HongguoViewModel) {
         CaptchaSheet(ruleName = captchaRule, keyword = search.query, onDismiss = { captchaRule = null },
             onDone = { name -> captchaRule = null; repo.retryRuleSearch(name) })
     }
+}
+
+
+/**
+ * d15（用户「当前在哪个源就只能搜到哪个源的内容」）：只搜当前主页源（一条动漫规则或一个影视接口）。
+ * 版式与短剧搜索一致：加载行（只留顶部取消）→「“关键词”的结果 N 部」→ 结果卡片。点开的结果记进搜索页「最近看过」。
+ */
+@Composable
+private fun ScopedPluginSearch(query: String, model: HongguoViewModel, source: HomeSource, sourceName: String) {
+    val context = LocalContext.current
+    val repo = remember(context) { PluginRepository.get(context) }
+    val vod = remember(context) { VodRepository.get(context) }
+    val animeSearch by repo.animeSearch.collectAsStateWithLifecycle()
+    val vodSearch by vod.search.collectAsStateWithLifecycle()
+    val sourceKey = source.encode()
+    val keyword = query.trim()
+    LaunchedEffect(keyword, sourceKey) {
+        if (keyword.isBlank()) return@LaunchedEffect
+        when (source.kind) {
+            HomeSourceKind.ANIME -> repo.searchAnime(keyword, onlyRule = source.id)
+            HomeSourceKind.VOD -> vod.searchVod(keyword, onlySite = source.id)
+            HomeSourceKind.DRAMA -> Unit
+        }
+    }
+    var captchaRule by remember { mutableStateOf<String?>(null) }
+    // 当前这个源的一行状态（换关键词后旧结果不显示）。
+    data class ScopeRow(val loading: Boolean, val error: String?, val captcha: Boolean, val count: Int)
+    val anime = animeSearch.results[source.id].takeIf { source.kind == HomeSourceKind.ANIME && animeSearch.query == keyword }
+    val vodRow = vodSearch.results[source.id].takeIf { source.kind == HomeSourceKind.VOD && vodSearch.query == keyword }
+    val row = when {
+        anime != null -> ScopeRow(anime.loading, anime.error, anime.captcha, anime.items.size)
+        vodRow != null -> ScopeRow(vodRow.loading, vodRow.error, false, vodRow.items.size)
+        else -> ScopeRow(true, null, false, 0)
+    }
+    Column(Modifier.fillMaxWidth().testTag("plugin_search_section"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (row.loading) {
+            androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(size = 20.dp, strokeWidth = 2.dp)
+                Text("正在「$sourceName」中搜索…", Modifier.padding(start = 12.dp).weight(1f),
+                    color = COUITheme.colorScheme.labelSecondary, style = COUITheme.textStyles.bodyM)
+            }
+            return@Column
+        }
+        androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("“$keyword”的结果", fontWeight = FontWeight.Bold, style = COUITheme.textStyles.headlineS,
+                modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                color = COUITheme.colorScheme.labelPrimary)
+            if (row.error == null && !row.captcha) Text("${row.count} 部", color = COUITheme.colorScheme.labelSecondary,
+                style = COUITheme.textStyles.bodyS)
+        }
+        Card(Modifier.fillMaxWidth()) {
+            CardListGroup {
+                when {
+                    row.captcha -> item { BasicComponent(title = "需要验证", endActions = { SmallAction("去验证") { captchaRule = source.id } }) }
+                    row.error != null -> item {
+                        BasicComponent(title = "搜索失败", summary = row.error, endActions = {
+                            SmallAction("重试") {
+                                if (source.kind == HomeSourceKind.ANIME) repo.retryRuleSearch(source.id) else vod.searchVod(keyword, onlySite = source.id)
+                            }
+                        })
+                    }
+                    row.count == 0 -> item { BasicComponent(title = "没有找到相关内容", summary = "试试缩短关键词，或换个名称再搜索。") }
+                    anime != null -> anime.items.forEach { result ->
+                        item {
+                            BasicComponent(title = result.name, onClick = {
+                                SearchRecents.record(SearchRecent(sourceKey, result.name, "", result.src, result.ruleName))
+                                repo.openAnimeSubject(result.name, null, result); model.openPluginShared(AppTab.ANIME_DETAIL, null)
+                            })
+                        }
+                    }
+                    vodRow != null -> vodRow.items.forEach { result ->
+                        item {
+                            BasicComponent(title = result.name, summary = result.remarks.ifBlank { null }, onClick = {
+                                SearchRecents.record(SearchRecent(sourceKey, result.name, result.pic, result.id, result.siteId))
+                                vod.openVod(result); model.openPluginShared(AppTab.VOD_DETAIL, result.pic.ifBlank { null })
+                            })
+                        }
+                    }
+                }
+            }
+        }
+    }
+    CaptchaSheet(ruleName = captchaRule, keyword = animeSearch.query, onDismiss = { captchaRule = null },
+        onDone = { name -> captchaRule = null; repo.retryRuleSearch(name) })
 }

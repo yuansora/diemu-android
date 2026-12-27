@@ -15,6 +15,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hongguo.android.plugin.HomeSourceKind
+import com.hongguo.android.ui.couiClickable
 import com.hongguo.android.ui.AppMotion
 import com.hongguo.android.ui.AppearFade
 import com.hongguo.android.ui.coui.CouiLazyColumn
@@ -78,35 +83,47 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
  * 取消搜索即关闭本页（phase9 行为）。
  */
 @Composable
-internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, trending: List<DramaCard> = emptyList()) {
+internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, @Suppress("UNUSED_PARAMETER") trending: List<DramaCard> = emptyList()) {
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
-    val submit = { keyboard?.hide(); focus.clearFocus(); model.search() }
+    // d15（用户「当前在哪个源就只能搜到哪个源的内容」，录屏 60/602598… 在 mifun 主页搜「电锯人」出的全是短剧）：
+    // 搜索范围 = 当前主页源。短剧源走原来的短剧搜索；影视接口 / 动漫规则只搜这一个源，不再搜短剧。
+    val home = rememberHomeSourceState()
+    val source = home.current
+    val sourceKey = source.encode()
+    val isDrama = source.kind == HomeSourceKind.DRAMA
+    var pluginQuery by rememberSaveable(sourceKey) { mutableStateOf("") }
+    LaunchedEffect(state.query) { if (state.query.isBlank()) pluginQuery = "" }
+    val submit = {
+        keyboard?.hide(); focus.clearFocus()
+        if (isDrama) model.search() else pluginQuery = state.query.trim()
+    }
     val close = { keyboard?.hide(); focus.clearFocus(); model.closeSearch() }
     // COUI 第二十四轮：系统返回改由页面栈 NavDisplay 统一处理（预测性返回跟手），页内不再另挂 BackHandler。
-    val open: (DramaCard) -> Unit = { keyboard?.hide(); focus.clearFocus(); model.openDramaShared(it) }
+    val open: (DramaCard) -> Unit = { card ->
+        keyboard?.hide(); focus.clearFocus()
+        SearchRecents.record(SearchRecent(sourceKey, card.title, card.cover, card.id, card.firstEpisodeVid, card.episodeCount, card.summary))
+        model.openDramaShared(card)
+    }
     val list = rememberLazyListState()
     val pickKeyword: (String) -> Unit = { keyboard?.hide(); focus.clearFocus(); model.pickSuggestion(it) }
     // 上游 b9bd7f9：联想词插入列表顶部会让 LazyColumn 保持原锚点、内容看起来下移；出现时回到顶部。
     // 上游 #92：只在联想词“新出现”时回顶，记住显示状态，从详情返回时不覆盖已恢复的滚动位置。
-    val showSuggestions = state.suggestions.isNotEmpty() && !state.searching
+    val showSuggestions = isDrama && state.suggestions.isNotEmpty() && !state.searching
     var hadSuggestions by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(showSuggestions) {
         val inserted = showSuggestions && !hadSuggestions
         hadSuggestions = showSuggestions
         if (inserted) list.scrollToItem(0)
     }
-    // 搜索后的内容列表离开搜索时要保住滚动位置，所以状态提到外面。
-    val contentList = rememberLazyListState()
-    var searching by rememberSaveable { mutableStateOf(false) }
-    // 进页即展开搜索（phase9 行为）。
-    LaunchedEffect(Unit) { searching = true }
+    // d15（录屏 00:01：打开搜索时先闪出一帧「大标题 搜索 + 最近搜索 chip + 大家都在看」的旧页面）：进页即处于搜索态——
+    // 原来先以未展开态画一帧、下一帧才展开，那一帧就是旧页面。现在只有一个搜索页：顶部搜索框 + 下面的结果 / 最近看过。
+    var searching by rememberSaveable { mutableStateOf(true) }
     val searchState = rememberTopAppBarSearchState(active = searching)
-    // sync17-d7：混合内容模式时，在短剧结果后面接着显示动漫规则与电视频道的结果（其余模式为 null）。
-    val pluginSearch = com.hongguo.android.plugin.LocalPluginSearchSection.current
-    LoadAheadEffect(FeedState(items = state.results, loading = state.searching, loadingMore = state.loadingMore,
+    if (isDrama) LoadAheadEffect(FeedState(items = state.results, loading = state.searching, loadingMore = state.loadingMore,
         hasMore = state.hasMore, error = state.searchError), { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 },
         { list.layoutInfo.totalItemsCount }, state.selectedCard == null, model::loadMore)
+    val searchedBlank = if (isDrama) state.searchedQuery.isBlank() && !state.searching else pluginQuery.isBlank()
     CouiPageScaffold(
         title = "搜索",
         modifier = Modifier.fillMaxSize().testTag("search_screen"),
@@ -122,7 +139,8 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, trendi
                 cancelText = "取消",
                 modifier = Modifier.testTag("search_input"),
                 onSearch = { submit() },
-                label = "搜索剧名或关键词",
+                // d15：占位文字写明当前在哪个源里搜（名称跟页面管理里的自定义名称一致）。
+                label = "在「${home.currentName}」中搜索",
             )
         },
     ) { scope ->
@@ -130,19 +148,6 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, trendi
             PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         ).mergedWith(PaddingValues(bottom = 16.dp)).plusNavClearance()
         Box(Modifier.fillMaxSize()) {
-            if (searchState.isContentVisible) {
-                CouiLazyColumn(
-                    modifier = Modifier.fillMaxSize().topAppBarSearchContent(searchState),
-                    state = contentList,
-                    contentPadding = listPadding,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    if (state.searchHistory.isNotEmpty()) item(key = "search_history") {
-                        SearchHistorySection(state.searchHistory, pickKeyword, model::removeSearchHistory, model::clearSearchHistory)
-                    }
-                    if (trending.isNotEmpty()) item { TrendingList(trending, open) }
-                }
-            }
             if (searchState.isResultsVisible) {
                 CouiLazyColumn(
                     modifier = Modifier.fillMaxSize().topAppBarSearchResults(searchState)
@@ -151,17 +156,82 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, trendi
                     contentPadding = listPadding,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (state.suggestions.isNotEmpty() && !state.searching) {
+                    if (showSuggestions && state.query.isNotBlank()) {
                         item {
                             SuggestionRows(state.suggestions, Modifier.fillMaxWidth(), pickKeyword)
                         }
                     }
-                    if (state.searching || state.searchedQuery.isNotEmpty()) item { SearchStatus(state, model) }
-                    searchResultItems(state, model, trending, open, contentVisible = searchState.isContentVisible)
-                    if (pluginSearch != null && state.searchedQuery.isNotBlank() && !state.searching) {
-                        item(key = "plugin_search") { pluginSearch(state.searchedQuery) }
+                    if (searchedBlank && !showSuggestions) {
+                        // d15：没搜的时候只显示这个源最近点开过的视频封面（原「大家都在看」/ 关键词 chip 去掉）。
+                        item(key = "search_recents_$sourceKey") { SearchRecentSection(sourceKey, source.kind, model) }
+                    } else if (isDrama) {
+                        if (state.searching || state.searchedQuery.isNotEmpty()) item { SearchStatus(state, home.currentName) }
+                        searchResultItems(state, model, open)
+                    } else if (!searchedBlank) {
+                        item(key = "plugin_search_$sourceKey") {
+                            com.hongguo.android.plugin.PluginSearchSection(pluginQuery, model, only = source, sourceName = home.currentName)
+                        }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** d15：「最近看过」——当前源里从搜索结果点开过的视频封面，三列海报；可清除；没有记录时一句提示。 */
+@Composable
+private fun SearchRecentSection(sourceKey: String, kind: HomeSourceKind, model: HongguoViewModel) {
+    val items = SearchRecents.items.filter { it.source == sourceKey }
+    if (items.isEmpty()) {
+        Text("搜过并点开的视频会显示在这里", Modifier.fillMaxWidth().padding(top = 24.dp).testTag("search_recents_empty"),
+            color = COUITheme.colorScheme.labelSecondary, style = COUITheme.textStyles.bodyS, textAlign = TextAlign.Center)
+        return
+    }
+    val context = LocalContext.current
+    val vod = remember(context) { com.hongguo.android.plugin.VodRepository.get(context) }
+    val plugins = remember(context) { com.hongguo.android.plugin.PluginRepository.get(context) }
+    val meta by vod.bangumi.meta.collectAsStateWithLifecycle()
+    Column(Modifier.fillMaxWidth().testTag("search_recents"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("最近看过", Modifier.weight(1f), fontWeight = FontWeight.Bold, style = COUITheme.textStyles.headlineXS,
+                color = COUITheme.colorScheme.labelPrimary)
+            TextButton("清除", onClick = { SearchRecents.clear(sourceKey) }, modifier = Modifier.testTag("search_recents_clear"))
+        }
+        items.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                row.forEach { recent ->
+                    // 动漫规则结果本身没有封面，按标题取 Bangumi 海报（与动漫详情同一来源）。
+                    val cover = recent.cover.ifBlank {
+                        if (kind == HomeSourceKind.ANIME) {
+                            LaunchedEffect(recent.title) { vod.bangumi.ensure(recent.title.trim()) }
+                            meta[recent.title.trim()]?.cover.orEmpty()
+                        } else ""
+                    }
+                    Column(
+                        Modifier.weight(1f).couiClickable {
+                            SearchRecents.record(recent)
+                            when (kind) {
+                                HomeSourceKind.DRAMA -> model.openDramaShared(
+                                    DramaCard(recent.id, recent.title, recent.cover, recent.count, recent.summary, recent.extra))
+                                HomeSourceKind.ANIME -> {
+                                    plugins.openAnimeSubject(recent.title, meta[recent.title.trim()],
+                                        com.hongguo.android.plugin.AnimeSearchItem(recent.extra, recent.title, recent.id))
+                                    model.openPluginShared(AppTab.ANIME_DETAIL, cover.ifBlank { null })
+                                }
+                                HomeSourceKind.VOD -> {
+                                    vod.openVod(com.hongguo.android.plugin.VodItem(recent.extra, recent.id, recent.title, recent.cover))
+                                    model.openPluginShared(AppTab.VOD_DETAIL, cover.ifBlank { null })
+                                }
+                            }
+                        }.testTag("search_recent_${recent.id}"),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Cover(cover, Modifier.fillMaxWidth().aspectRatio(DramaPosterRatio), ContentScale.Crop)
+                        Text(recent.title, color = COUITheme.colorScheme.labelPrimary, style = COUITheme.textStyles.bodyS,
+                            fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
@@ -187,15 +257,14 @@ private fun SuggestionRows(suggestions: List<String>, modifier: Modifier, onPick
     }
 }
 
-/** The searching row and the "……的结果" row, shared by both orientations. */
+/** The searching row and the "……的结果" row. d15：去掉加载行右边的大「取消」（只留顶部取消），文案按当前源。 */
 @Composable
-private fun SearchStatus(state: HongguoUiState, model: HongguoViewModel, modifier: Modifier = Modifier) {
+private fun SearchStatus(state: HongguoUiState, sourceName: String, modifier: Modifier = Modifier) {
     if (state.searching) {
         Row(modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            Text("正在寻找相关短剧…", Modifier.padding(start = 12.dp).weight(1f),
+            Text("正在「$sourceName」中搜索…", Modifier.padding(start = 12.dp).weight(1f),
                 color = COUITheme.colorScheme.labelSecondary, style = COUITheme.textStyles.bodyM)
-            TextButton("取消", onClick = model::cancelSearch, modifier = Modifier.testTag("search_cancel"))
         }
     } else if (state.searchedQuery.isNotEmpty()) {
         Row(modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically,
@@ -213,15 +282,9 @@ private fun SearchStatus(state: HongguoUiState, model: HongguoViewModel, modifie
 private fun LazyListScope.searchResultItems(
     state: HongguoUiState,
     model: HongguoViewModel,
-    trending: List<DramaCard>,
     onOpen: (DramaCard) -> Unit,
-    contentVisible: Boolean,
 ) {
-    // 内容列表还在时（进场过渡中）不在结果列表里重复放“大家都在看”（phase9 行为）。
-    if (state.results.isEmpty() && !state.searching && state.searchError == null &&
-        state.searchedQuery.isBlank() && trending.isNotEmpty() && !contentVisible) {
-        item { TrendingList(trending, onOpen) }
-    } else if (state.results.isEmpty() && !state.searching && state.searchError == null) {
+    if (state.results.isEmpty() && !state.searching && state.searchError == null) {
         item {
             EmptyPrompt(if (state.searchedQuery.isBlank()) "搜索你想看的短剧" else "没有找到相关剧集",
                 if (state.searchedQuery.isBlank()) "输入剧名或关键词，查看完整选集。" else "试试缩短关键词，或换个剧名再搜索。")

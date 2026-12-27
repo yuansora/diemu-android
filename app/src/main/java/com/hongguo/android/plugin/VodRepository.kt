@@ -225,11 +225,12 @@ class VodRepository private constructor(private val app: Context) {
 
     // ---------------- 搜索 ----------------
 
-    fun searchVod(query: String) {
+    fun searchVod(query: String, onlySite: String? = null) {
         val keyword = query.trim()
         searchJobs.forEach { it.cancel() }
         if (keyword.isEmpty()) { _search.value = VodSearchUi(); return }
-        val targets = _sites.value.filter { it.enabled }
+        // d15：搜索范围 = 当前主页源，onlySite 只搜这一个接口。
+        val targets = _sites.value.filter { (it.enabled || it.id == onlySite) && (onlySite == null || it.id == onlySite) }
         _search.value = VodSearchUi(keyword, targets.associate { it.id to VodRowState() })
         searchJobs = targets.map { site ->
             scope.launch {

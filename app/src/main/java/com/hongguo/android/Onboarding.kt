@@ -164,7 +164,7 @@ internal fun OnboardingHost(flow: OnboardingFlow, ready: Boolean = true) {
         AppGuideDialog(
             show = show,
             onDone = flow::guideDone,
-            onDismissFinished = { guideComposed = false },
+            onDismissFinished = { if (!show) guideComposed = false },
         )
     }
 }

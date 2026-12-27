@@ -5,9 +5,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class StartupLoginTest {
-    @Test fun waitsForLocalAccountThenShowsLoginWhenSignedOut() {
+    @Test fun waitsForLocalAccountThenGoesHomeWhenSignedOut() {
         assertEquals(StartupLoginRoute.LOADING, startupLoginRoute(false, AccountSessionStatus.RESTORING, false))
-        assertEquals(StartupLoginRoute.LOGIN, startupLoginRoute(false, AccountSessionStatus.SIGNED_OUT, false))
+        assertEquals(StartupLoginRoute.HOME, startupLoginRoute(false, AccountSessionStatus.SIGNED_OUT, false))
+        assertEquals(StartupLoginRoute.HOME, startupLoginRoute(false, AccountSessionStatus.NEEDS_VERIFICATION, false))
     }
 
     @Test fun savedAccountDoesNotWaitForNetworkVerification() {

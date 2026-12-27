@@ -1255,31 +1255,22 @@ internal fun AboutSoftwareSection(modifier: Modifier = Modifier) {
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
-        // sync8 E：重新查看首次启动的声明（FullPageStatement 整页）与新手引导（OverlayGuideDialog）。
-        var showStatement by remember { mutableStateOf(false) }
+        // rebrand2（用户 2026-12-27）：删掉「用户声明」入口，只留新手引导。
+        // 引导关闭动画没走完就再点时，旧的 onDismissFinished 不能把刚重新打开的对话框拆掉（之前「点不开」的原因）。
         var showGuide by remember { mutableStateOf(false) }
         var guideComposed by remember { mutableStateOf(false) }
         SettingsGroup(title = "使用帮助") {
             item {
                 ArrowPreference(
-                    title = StatementCopy.FULL_TITLE,
-                    summary = "第三方开源客户端说明与数据说明",
-                    modifier = Modifier.testTag("about_statement"),
-                    onClick = { showStatement = true },
-                )
-            }
-            item {
-                ArrowPreference(
                     title = "新手引导",
                     summary = "长按倍速、离线缓存、后台播放等用法",
                     modifier = Modifier.testTag("about_guide"),
-                    onClick = { showGuide = true; guideComposed = true },
+                    onClick = { guideComposed = true; showGuide = true },
                 )
             }
         }
-        if (showStatement) FullStatementPage(onClose = { showStatement = false })
         if (guideComposed) AppGuideDialog(show = showGuide, onDone = { showGuide = false },
-            onDismissFinished = { guideComposed = false })
+            onDismissFinished = { if (!showGuide) guideComposed = false })
         SettingsGroup(title = stringResource(R.string.settings_about_open_source)) {
             item {
                 ArrowPreference(

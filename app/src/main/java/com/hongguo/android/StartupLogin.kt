@@ -10,7 +10,8 @@ internal fun startupLoginRoute(completed: Boolean, session: AccountSessionStatus
         session == AccountSessionStatus.WEBSITE_ONLY -> StartupLoginRoute.HOME
     // The repository starts in RESTORING without a profile until the local store is read.
     session == AccountSessionStatus.RESTORING -> StartupLoginRoute.LOADING
-    else -> StartupLoginRoute.LOGIN
+    // rebrand2（用户 2026-12-27）：首启不再弹登录页，未登录也直接进首页；登录只从「我的」进。
+    else -> StartupLoginRoute.HOME
 }
 
 internal class StartupLoginPreferences(context: Context) {

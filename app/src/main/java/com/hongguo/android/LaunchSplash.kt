@@ -86,8 +86,14 @@ internal object SplashMotion {
     const val DURATION = 1.3f
     /** 播完后首页数据迟迟不来时，最多再等这么久就淡出（首页自己有加载态）。 */
     const val MAX_WAIT_AFTER = 1.5f
-    /** 淡出：同一族临界阻尼弹簧。 */
-    const val EXIT_RESPONSE = 0.35f
+    /** 淡出：同一族临界阻尼弹簧。rebrand2 放慢（用户：开屏太快）。 */
+    const val EXIT_RESPONSE = 0.5f
+    /** rebrand2：整段按 1/PACE 放慢（1.3s → 约 2.1s），曲线形状不变。 */
+    const val PACE = 0.62f
+    /** rebrand2：成形后图标与「叠幕」静止停留这么久（真实秒）再淡出。 */
+    const val HOLD = 0.45f
+    /** rebrand2：冷启动头几帧常掉帧，跳过它们再起表，免得动画前半段被吞掉。 */
+    const val WARMUP_FRAMES = 3
 
     /** SVG/CSS 的高斯 σ → Android 模糊半径（Skia：σ = 0.57735·r + 0.5）。 */
     fun sigmaToRadius(sigmaPx: Float): Float = if (sigmaPx <= 0.5f) 0f else (sigmaPx - 0.5f) / 0.57735f
@@ -112,16 +118,18 @@ internal fun LaunchSplashOverlay(dark: Boolean, contentReady: Boolean, onFinishe
     val ready by rememberUpdatedState(contentReady)
     val finish by rememberUpdatedState(onFinished)
     LaunchedEffect(Unit) {
+        repeat(SplashMotion.WARMUP_FRAMES) { withFrameNanos { } }
         val start = withFrameNanos { it }
+        val realDuration = SplashMotion.DURATION / SplashMotion.PACE + SplashMotion.HOLD
         var exitStart = -1f
         while (true) {
             val now = withFrameNanos { it }
-            val t = (now - start) / 1e9f
-            time.floatValue = t
-            if (exitStart < 0f && t >= SplashMotion.DURATION &&
-                (ready || t >= SplashMotion.DURATION + SplashMotion.MAX_WAIT_AFTER)) exitStart = t
+            val real = (now - start) / 1e9f
+            time.floatValue = (real * SplashMotion.PACE).coerceAtMost(SplashMotion.DURATION)
+            if (exitStart < 0f && real >= realDuration &&
+                (ready || real >= realDuration + SplashMotion.MAX_WAIT_AFTER)) exitStart = real
             if (exitStart >= 0f) {
-                val p = SplashMotion.spring(t, exitStart, SplashMotion.EXIT_RESPONSE)
+                val p = SplashMotion.spring(real, exitStart, SplashMotion.EXIT_RESPONSE)
                 exit.floatValue = p
                 if (p >= 0.995f) break
             }

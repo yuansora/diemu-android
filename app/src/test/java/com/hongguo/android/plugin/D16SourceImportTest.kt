@@ -47,9 +47,10 @@ class D16SourceImportTest {
         val decoded = SourceImport.decodeConfig(fakeTvbox(jar = 141, cms = 19)) as DecodedConfig.Sites
         val c = decoded.candidates
         assertEquals(160, c.size)
-        assertEquals(19, c.count { it.supported })
-        assertEquals(141, c.count { it.unsupported?.contains("爬虫插件") == true })
-        val cms = c.first { it.supported }
+        // d17：jar 爬虫站点（csp_ + 配置里有 spider）也可勾选了。
+        assertEquals(160, c.count { it.supported })
+        assertEquals(141, c.count { it.isSpider && it.format == VodFormat.SPIDER })
+        val cms = c.first { it.supported && !it.isSpider }
         assertEquals("采集站0", cms.name)
         assertEquals(1, cms.type)
         assertEquals("爬虫站0", c.first().name)

@@ -54,7 +54,9 @@ class D17SpiderEngineTest {
         assertEquals("ext-value", (s as FakeSpider).ext)
         assertEquals("fake", s.siteKey)
         // 落盘的插件文件是只读的（Android 14 动态加载要求）。
-        assertFalse(opened.single().canWrite())
+        // （按权限位判断：单测以 root 跑时 canWrite() 恒为 true。）
+        val perms = Files.getPosixFilePermissions(opened.single().toPath())
+        assertFalse(perms.contains(java.nio.file.attribute.PosixFilePermission.OWNER_WRITE))
     }
 
     @Test fun md5MismatchIsRejected() {

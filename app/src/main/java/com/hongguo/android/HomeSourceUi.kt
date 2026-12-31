@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -143,9 +144,13 @@ internal fun HomeSourceHost(model: HongguoViewModel, content: @Composable (HomeS
     val holder = rememberSaveableStateHolder()
     val chip: @Composable (Color) -> Unit = { tint -> HomeSourceChip(state.currentName, state.current.kind, tint, state.current) { sheet = true } }
     CompositionLocalProvider(LocalHomeSourceChip provides chip) {
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
         Crossfade(targetState = state.current, animationSpec = AppMotion.fadeSpec(), label = "homeSource",
             modifier = Modifier.fillMaxSize().testTag("home_source_host")) { source ->
             holder.SaveableStateProvider(source.encode()) { content(source) }
+        }
+        // d22 元旦彩蛋：0:00 时轮播区域（首页上半）升起柔光粒子；只画不收触摸。
+        if (BuildConfig.DIEMU_BRAND) NewYearParticles(Modifier.fillMaxWidth().fillMaxHeight(.56f))
         }
     }
     androidx.compose.runtime.SideEffect { HomeSheetState.open = sheet }
@@ -164,7 +169,9 @@ internal fun HomeSourceChip(name: String, kind: HomeSourceKind, tint: Color, sou
     ) {
         SourceIcon(source, kind, 28.dp, 16.dp)
         Spacer(Modifier.width(8.dp))
-        Text(name, color = tint, style = COUITheme.textStyles.bodyL.copy(fontWeight = FontWeight.SemiBold), maxLines = 1,
+        // d22 元旦彩蛋：12-31 23:59:50 起胶囊里的源名换成倒计时。
+        val countdown = if (BuildConfig.DIEMU_BRAND) NewYearEgg.countdown.value else null
+        Text(if (countdown != null) "新年倒计时 $countdown" else name, color = tint, style = COUITheme.textStyles.bodyL.copy(fontWeight = FontWeight.SemiBold), maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         Icon(COUIIcons.ExpandMore, "切换主页源", tint = tint, modifier = Modifier.padding(start = 2.dp).size(18.dp))
     }

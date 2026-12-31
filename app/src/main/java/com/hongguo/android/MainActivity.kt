@@ -135,6 +135,8 @@ class MainActivity : ComponentActivity() {
         val onboardingFlow = OnboardingFlow(OnboardingPreferences(getSharedPreferences(StartupLoginPreferences.FILE, MODE_PRIVATE)))
         splashActive.value = LaunchSplash.shouldPlay(savedInstanceState)
         val splashDark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        // d22 元旦彩蛋：元旦当天第一次冷启动，开屏胶片走一格（只在播开屏时；每天一次；关动画时跳过）。
+        val newYearYears = if (splashActive.value && BuildConfig.DIEMU_BRAND) NewYearEgg.consumeSplash(this) else null
         setContent {
             // 叠幕首启：记录导入在后台跑（和开屏并行）；导入结束前只画开屏，不建 ViewModel、不读片单 / 设置。
             val importReady by LegacyLibraryImport.ready
@@ -827,7 +829,14 @@ class MainActivity : ComponentActivity() {
             } // LocalThemeAccent
             } // importReady
             if (splashActive.value) LaunchSplashOverlay(dark = splashDark, contentReady = importReady && homeReady.value,
-                onFinished = { splashActive.value = false })
+                newYear = newYearYears, onFinished = { splashActive.value = false })
+            // d22 元旦彩蛋：关于软件里长按图标重播那一格；跨年时钟（倒计时 / 0 点粒子）。
+            if (BuildConfig.DIEMU_BRAND) {
+                NewYearEgg.Clock(this@MainActivity)
+                if (NewYearEgg.replay.value && !splashActive.value) LaunchSplashOverlay(dark = splashDark, contentReady = true,
+                    newYear = NewYearEggLogic.years(java.time.LocalDate.now().let { if (NewYearEggLogic.isHoliday(it)) it else it.plusYears(1).withDayOfYear(1) }),
+                    onFinished = { NewYearEgg.replay.value = false })
+            }
             } // splash Box
         }
     }

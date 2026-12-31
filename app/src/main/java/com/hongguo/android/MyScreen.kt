@@ -99,6 +99,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -1293,7 +1294,10 @@ internal fun AboutSoftwareSection(modifier: Modifier = Modifier) {
             appName = stringResource(R.string.settings_about_app_name),
             // d13：版本只在这里出现一处（0.01 beta N），Build 号放进下面「软件版本」行。
             appVersion = BuildConfig.VERSION_NAME,
-            icon = { androidx.compose.foundation.Image(painterResource(R.drawable.ic_logo), null, Modifier.fillMaxSize()) },
+            // d22 元旦彩蛋：长按图标重播开屏胶片走格（任何一天都可，也是预览包的强制触发方式；关动画时不播）。
+            icon = { androidx.compose.foundation.Image(painterResource(R.drawable.ic_logo), null, Modifier.fillMaxSize()
+                .pointerInput(Unit) { androidx.compose.foundation.gestures.detectTapGestures(onLongPress = { NewYearEgg.requestReplay(context) }) }
+                .testTag("about_logo")) },
             modifier = Modifier.padding(top = 8.dp).testTag("about_app_info"),
         ) else Column(
             modifier = Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 20.dp).testTag("about_app_info"),

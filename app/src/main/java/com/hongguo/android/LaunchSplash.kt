@@ -94,6 +94,9 @@ internal object SplashMotion {
     const val HOLD = 0.45f
     /** rebrand2：冷启动头几帧常掉帧，跳过它们再起表，免得动画前半段被吞掉。 */
     const val WARMUP_FRAMES = 3
+    /** d22 元旦：胶片走一格多占的真实秒数，和走格弹簧的 response（临界阻尼，无回弹）。 */
+    const val NEW_YEAR_EXTRA = 1.0f
+    const val NEW_YEAR_RESPONSE = 0.55f
 
     /** SVG/CSS 的高斯 σ → Android 模糊半径（Skia：σ = 0.57735·r + 0.5）。 */
     fun sigmaToRadius(sigmaPx: Float): Float = if (sigmaPx <= 0.5f) 0f else (sigmaPx - 0.5f) / 0.57735f
@@ -112,7 +115,8 @@ private val SplashDarkText = Color(0xFFE7E9F0)
  * 淡出结束回调 [onFinished]。动画只在绘制阶段读时间，不触发重组，不阻塞主线程。
  */
 @Composable
-internal fun LaunchSplashOverlay(dark: Boolean, contentReady: Boolean, onFinished: () -> Unit) {
+internal fun LaunchSplashOverlay(dark: Boolean, contentReady: Boolean, newYear: Pair<Int, Int>? = null, onFinished: () -> Unit) {
+    val advance = remember { mutableFloatStateOf(0f) }
     val time = remember { mutableFloatStateOf(0f) }
     val exit = remember { mutableFloatStateOf(0f) }
     val ready by rememberUpdatedState(contentReady)
@@ -120,12 +124,15 @@ internal fun LaunchSplashOverlay(dark: Boolean, contentReady: Boolean, onFinishe
     LaunchedEffect(Unit) {
         repeat(SplashMotion.WARMUP_FRAMES) { withFrameNanos { } }
         val start = withFrameNanos { it }
-        val realDuration = SplashMotion.DURATION / SplashMotion.PACE + SplashMotion.HOLD
+        val baseDuration = SplashMotion.DURATION / SplashMotion.PACE + SplashMotion.HOLD
+        // d22 元旦：成形停留后胶片再走一格（约 1 秒），之后照常收起。
+        val realDuration = if (newYear != null) baseDuration + SplashMotion.NEW_YEAR_EXTRA else baseDuration
         var exitStart = -1f
         while (true) {
             val now = withFrameNanos { it }
             val real = (now - start) / 1e9f
             time.floatValue = (real * SplashMotion.PACE).coerceAtMost(SplashMotion.DURATION)
+            if (newYear != null) advance.floatValue = SplashMotion.spring(real, baseDuration, SplashMotion.NEW_YEAR_RESPONSE)
             if (exitStart < 0f && real >= realDuration &&
                 (ready || real >= realDuration + SplashMotion.MAX_WAIT_AFTER)) exitStart = real
             if (exitStart >= 0f) {
@@ -164,6 +171,12 @@ internal fun LaunchSplashOverlay(dark: Boolean, contentReady: Boolean, onFinishe
                     renderEffect = if (r > 0f) BlurEffect(r, r) else null
                 },
             )
+            if (newYear != null) {
+                Spacer(Modifier.height(18.dp))
+                HongguoTheme(dark = dark, applyToWindow = false) {
+                    NewYearFilmFrame(newYear, dark, appear = { SplashMotion.spring(time.floatValue, 0.7f, 0.55f) }, advance = { advance.floatValue })
+                }
+            }
         }
     }
 }
@@ -330,5 +343,65 @@ private fun DrawScope.drawGlass(t: Float, u: Float, p: GlassPaints) {
                 nc.drawRoundRect(RectF(x * u, y * u, (x + 3.2f) * u, (y + 4.6f) * u), 1.1f * u, 1.1f * u, p.hole)
             }
         }
+    }
+}
+
+
+/**
+ * d22 元旦：开屏下方的一格胶片。走格前显示旧年；走格时旧年那格变暗并向上滑出，新年那格带暖色漏光从下方滑入，
+ * 漏光在走到一半时最亮、到位后收成一层淡暖色。颜色取 COUI 主题（labelPrimary / orange / divider）。
+ */
+@Composable
+private fun NewYearFilmFrame(years: Pair<Int, Int>, dark: Boolean, appear: () -> Float, advance: () -> Float) {
+    val colors = io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme
+    val textColor = if (dark) SplashDarkText else SplashLightText
+    val leak = colors.orange
+    val edge = colors.divider
+    val style = TextStyle(fontSize = 20.sp, letterSpacing = 4.sp, fontWeight = FontWeight.Medium, color = textColor)
+    Box(
+        Modifier.size(width = 132.dp, height = 52.dp)
+            .graphicsLayer { alpha = appear(); clip = true; shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp) }
+            .testTag("newyear_film_frame"),
+        contentAlignment = Alignment.Center,
+    ) {
+        // 片框与齿孔
+        Canvas(Modifier.fillMaxSize()) {
+            val p = advance()
+            val hole = 3.dp.toPx(); val gap = 9.dp.toPx(); val inset = 5.dp.toPx()
+            // 齿孔随片子一起走一格
+            val shift = (p * size.height) % gap
+            var y = -gap + shift
+            while (y < size.height + gap) {
+                drawRoundRect(edge, Offset(inset, y), androidx.compose.ui.geometry.Size(hole, hole * 1.4f),
+                    androidx.compose.ui.geometry.CornerRadius(hole / 3f))
+                drawRoundRect(edge, Offset(size.width - inset - hole, y), androidx.compose.ui.geometry.Size(hole, hole * 1.4f),
+                    androidx.compose.ui.geometry.CornerRadius(hole / 3f))
+                y += gap
+            }
+            // 暖色漏光：走到一半最亮，到位后留一层淡淡的暖
+            val glow = (kotlin.math.sin(p * PI.toFloat()) * .55f + p * .18f).coerceIn(0f, 1f)
+            if (glow > 0.01f) drawCircle(
+                androidx.compose.ui.graphics.Brush.radialGradient(
+                    listOf(leak.copy(alpha = glow), leak.copy(alpha = glow * .3f), Color.Transparent),
+                    center = Offset(size.width * .78f, size.height * (1.1f - p * .6f)), radius = size.width * .7f),
+                radius = size.width, center = Offset(size.width * .5f, size.height * .5f),
+            )
+        }
+        BasicText(
+            years.first.toString(), style = style,
+            modifier = Modifier.graphicsLayer {
+                val p = advance()
+                translationY = -p * size.height * 1.6f
+                alpha = 1f - p * .85f
+            },
+        )
+        BasicText(
+            years.second.toString(), style = style,
+            modifier = Modifier.graphicsLayer {
+                val p = advance()
+                translationY = (1f - p) * size.height * 1.6f
+                alpha = p
+            },
+        )
     }
 }

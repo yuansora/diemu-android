@@ -78,7 +78,13 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.delay
 
 /** 插件播放器：沿用红果的 ExoPlayer 构建（createVideoPlayer：解码器回退、音频属性、耳机拔出暂停）。 */
-internal fun createPluginPlayer(context: Context): ExoPlayer = createVideoPlayer(context, DefaultLoadControl())
+// d19（用户 17:09「播放速度也要提升」）：起播缓冲 1s、卡顿后恢复 2s，其余沿用默认。
+@OptIn(UnstableApi::class)
+internal fun createPluginPlayer(context: Context): ExoPlayer = createVideoPlayer(context,
+    DefaultLoadControl.Builder()
+        .setBufferDurationsMs(15_000, 50_000, 1_000, 2_000)
+        .setPrioritizeTimeOverSizeThresholds(true)
+        .build())
 
 /** 按地址起播；带规则 / M3U 的 UA 与 Referer，HLS 显式标 m3u8（Media3 HLS 模块）。 */
 @OptIn(UnstableApi::class)
@@ -92,8 +98,8 @@ internal fun ExoPlayer.playUrl(context: Context, url: String, userAgent: String,
     val http = DefaultHttpDataSource.Factory()
         .setUserAgent(ua.ifBlank { KazumiRuleEngine.DEFAULT_USER_AGENT })
         .setAllowCrossProtocolRedirects(true)
-        .setConnectTimeoutMs(15_000)
-        .setReadTimeoutMs(20_000)
+        .setConnectTimeoutMs(8_000)
+        .setReadTimeoutMs(15_000)
         .setDefaultRequestProperties(extra)
     val item = MediaItem.Builder().setUri(url).apply {
         val path = url.substringBefore('?').lowercase()
@@ -117,9 +123,10 @@ internal fun PluginVideoSurface(player: ExoPlayer?, modifier: Modifier = Modifie
                 setKeepContentOnPlayerReset(true)
                 keepScreenOn = true
                 this.player = player
+                EpisodeCovers.surface = java.lang.ref.WeakReference(this)
             }
         },
-        update = { view -> if (view.player !== player) view.player = player },
+        update = { view -> if (view.player !== player) view.player = player; EpisodeCovers.surface = java.lang.ref.WeakReference(view) },
         onRelease = { it.player = null },
         modifier = modifier,
     )
@@ -270,11 +277,13 @@ internal fun PluginPlayerFrame(
     /** d10：解析 / 换集中（只横屏模式用：统一的 COUI 转圈，不再叠播放三角）。 */
     loading: Boolean = false,
     loadingText: String? = null,
+    /** d19：顶部轻提示（如「线路1 不可用，已切到线路3」），为空时淡出。 */
+    hint: String? = null,
 ) {
     if (landscapeOnly) {
         // d10：退出时先把屏幕转回竖屏、转好了再关页面，详情页不会以横屏布局闪一帧。
         val exit = { fullScreen.exitToPortraitThen(onBack) }
-        PluginLandscapePlayer(title, subtitle, player, playback, onBack = exit, loading = loading, loadingText = loadingText,
+        PluginLandscapePlayer(title, subtitle, player, playback, onBack = exit, loading = loading, loadingText = loadingText, hint = hint,
             modifier = modifier, centerOverlay = centerOverlay, topActions = topActions, hidden = hidden,
             panelVisible = panelVisible, onDismissPanel = onDismissPanel, panel = panel)
         return

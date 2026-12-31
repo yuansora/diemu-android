@@ -76,7 +76,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
 /** d8 首页轮播的一页（照 CapyPlayer 录屏 0:05–0:10：铺到状态栏下的大图 + 片名 + 年份行）。 */
-internal data class CinemaSlide(val key: String, val title: String, val meta: String, val image: String)
+internal data class CinemaSlide(val key: String, val title: String, val meta: String, val image: String,
+    /** d19（推荐页照卡皮巴拉）：评分行（各家「名 ★分」，有几家给几家）与两行简介；为空不占位，其他首页不受影响。 */
+    val ratings: List<Pair<String, String>> = emptyList(), val summary: String = "")
 
 /**
  * d11「取色别的页面不会随轮播图变化」：全局取色种子 = 轮播当前页（与首页底色同一个 currentPage，整页与底栏 / 其他页同步变）。
@@ -352,6 +354,13 @@ internal fun CinemaCarousel(
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (slide.meta.isNotBlank()) Text(slide.meta, color = colors.labelSecondary, style = COUITheme.textStyles.bodyS,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (slide.ratings.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        slide.ratings.forEach { (name, score) ->
+                            Text("$name ★ $score", color = colors.labelPrimary, style = COUITheme.textStyles.bodyXS.copy(fontWeight = FontWeight.SemiBold), maxLines = 1)
+                        }
+                    }
+                    if (slide.summary.isNotBlank()) Text(slide.summary, color = colors.labelSecondary, style = COUITheme.textStyles.bodyXS,
+                        textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

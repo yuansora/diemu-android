@@ -118,6 +118,7 @@ internal fun PluginLandscapePlayer(
     panelVisible: Boolean,
     onDismissPanel: () -> Unit,
     panel: @Composable ColumnScope.() -> Unit,
+    hint: String? = null,
 ) {
     var cleanScreen by remember { mutableStateOf(false) }
     var locked by remember { mutableStateOf(false) }
@@ -304,7 +305,7 @@ internal fun PluginLandscapePlayer(
                 LaunchedEffect(loading) { while (loading) { delay(1_000); seconds++ } }
                 val text = when {
                     !loading -> "正在缓冲"
-                    seconds >= 6 && loadingText != null -> "仍在解析（${seconds}s / ${SniffTimeoutMs / 1000}s）"
+                    seconds >= 6 && loadingText != null -> "$loadingText（${seconds}s）"
                     else -> loadingText ?: "正在加载"
                 }
                 Text(text, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelOnColor.copy(alpha = .85f))
@@ -312,6 +313,15 @@ internal fun PluginLandscapePlayer(
         }
         // 错误等（由调用方给），不和转圈同时出现。
         if (!showSpinner) centerOverlay()
+
+        // d19：自动换线路的轻提示（顶部居中，同倍速胶囊的 OSD 样式），约 2.6 秒后淡出。
+        var lastHint by remember { mutableStateOf("") }
+        if (hint != null) lastHint = hint
+        AnimatedVisibility(hint != null && !holding, Modifier.align(Alignment.TopCenter).padding(top = 24.dp), enter = fadeIn(ChromeFade), exit = fadeOut(ChromeFade)) {
+            PlayerOsdPill(Modifier.testTag("plugin_player_road_hint")) {
+                Text(lastHint, style = PlayerOsdCaptionStyle, color = COUITheme.colorScheme.labelOnColor)
+            }
+        }
 
         // 长按倍速胶囊（顶部居中，同红果）。
         AnimatedVisibility(holding, Modifier.align(Alignment.TopCenter).padding(top = 24.dp), enter = fadeIn(ChromeFade), exit = fadeOut(ChromeFade)) {

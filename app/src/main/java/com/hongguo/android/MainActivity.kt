@@ -517,7 +517,10 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                 }
                                             }
-                                            AppTab.CATEGORY -> if (currentHomeSource.kind == com.hongguo.android.plugin.HomeSourceKind.RECOMMEND) {
+                                            // d19：叠幕的这个 tab 换成「观看」页，原「发现」页不再有入口。
+                                            AppTab.CATEGORY -> if (BuildConfig.DIEMU_BRAND) {
+                                                WatchTabScreen(state, model)
+                                            } else if (currentHomeSource.kind == com.hongguo.android.plugin.HomeSourceKind.RECOMMEND) {
                                                 com.hongguo.android.plugin.RecommendDiscover(model, currentHomeSource.id)
                                             } else if (contentMode == com.hongguo.android.plugin.ContentMode.VOD) {
                                                 com.hongguo.android.plugin.VodDiscoverScreen(model)
@@ -600,6 +603,7 @@ class MainActivity : ComponentActivity() {
                                             AppTab.VOD_CATEGORY -> com.hongguo.android.plugin.VodCategoryScreen(model)
                                             AppTab.VOD_DETAIL -> com.hongguo.android.plugin.VodDetailScreen(model)
                                             AppTab.REC_DETAIL -> com.hongguo.android.plugin.RecommendDetailScreen(model)
+                                            AppTab.REC_LIST -> com.hongguo.android.plugin.RecommendListScreen(model)
                                             AppTab.VOD_PLAYER -> com.hongguo.android.plugin.VodPlayerScreen(model)
                                             AppTab.ANIME_SEARCH -> com.hongguo.android.plugin.AnimeBrowseScreen(model, com.hongguo.android.plugin.PluginPageKind.Results)
                                         }

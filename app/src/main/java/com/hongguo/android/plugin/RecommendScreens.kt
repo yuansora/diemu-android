@@ -1,6 +1,14 @@
 package com.hongguo.android.plugin
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -89,10 +97,23 @@ internal fun RecommendHome(model: HongguoViewModel, providerId: String) {
     val slideItems = remember(first, providerId) {
         com.hongguo.android.sessionShuffled(first.filter { it.cover.isNotBlank() }.take(12), "rec_$providerId").take(8)
     }
-    val slides = remember(slideItems) { slideItems.map { CinemaSlide(it.id, it.title, it.metaLine(), it.cover) } }
+    val details by rec.details.collectAsStateWithLifecycle()
+    val sections = remember(homes, sources, ready) { if (ready) recSections(homes, sources) else emptyList() }
+    // d19：轮播下方「年份 · 类型」、各家评分、两行简介（简介按当前页懒取一次详情，取不到就不显示）。
+    val slides = remember(slideItems, details, homes) {
+        slideItems.map { item ->
+            val d = details["${item.providerId}:${item.id}"]
+            CinemaSlide(item.id, item.title,
+                listOfNotNull(item.year.ifBlank { null }, (d?.genres?.takeIf { it.isNotEmpty() } ?: item.genres).take(3).joinToString(" ").ifBlank { null }).joinToString(" · "),
+                item.cover,
+                ratings = recRatings(item, homes).map { (name, score) -> name to "%.1f".format(score) },
+                summary = d?.summary?.ifBlank { null } ?: item.summary)
+        }
+    }
     val list = rememberLazyListState()
     val pager = rememberPagerState { slides.size }
     val tone = cinemaPageTone(slides.getOrNull(pager.currentPage)?.image)
+    LaunchedEffect(pager.settledPage, slideItems) { slideItems.getOrNull(pager.settledPage)?.let(rec::ensureDetail) }
     com.hongguo.android.CarouselTintSeed(slides, pager)
     val height = rememberCinemaCarouselHeight()
     val open: (RecItem) -> Unit = { rec.selected = it; model.openPluginShared(AppTab.REC_DETAIL, it.cover) }
@@ -116,26 +137,41 @@ internal fun RecommendHome(model: HongguoViewModel, providerId: String) {
                 slideModifier = { com.hongguo.android.sharedContainerSourceModifier(pluginSharedKey(AppTab.REC_DETAIL)) })
         }
         when {
-            ui.loading && ui.rows.isEmpty() -> item(key = "loading") { RecLoading("正在读取推荐…") }
+            ui.loading && ui.rows.isEmpty() -> item(key = "skeleton") { RecSkeleton() }
             ui.error != null && ui.rows.isEmpty() -> item(key = "error") {
                 Box(Modifier.fillParentMaxHeight(0.6f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     PromptText("推荐暂时不可用，稍后再来看看。")
                 }
             }
         }
-        ui.rows.forEachIndexed { index, row ->
-            if (row.items.isEmpty()) return@forEachIndexed
-            item(key = "row_${row.key}") {
+        // d19（照卡皮巴拉播放器录屏的分区顺序）：趋势排名 → 热门剧集 / 电影 / 动画 / 国产剧 → 全球口碑 → 追番日历 → 综艺 → 按分类浏览。
+        // 取不到数据的分区整块不出；数据还在读时先给两行骨架。
+        sections.forEach { section ->
+            item(key = "sec_${section.key}") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("rec_row")) {
-                    CinemaSectionHeader(row.title, count = row.items.size, onMore = if (index == 0) null else ({ model.selectTab(AppTab.CATEGORY) }))
-                    CinemaRow(row.items, key = { "${row.key}_${it.id}" }) { _, item ->
-                        CinemaPosterCard(item.title, item.metaLine().ifBlank { item.subtitle }, item.cover, onClick = { open(item) },
-                            modifier = Modifier.testTag("rec_item"))
+                    CinemaSectionHeader(section.title, onMore = if (section.style == RecSectionStyle.CATEGORIES) null else ({
+                        rec.selectedSection = section; model.selectTab(AppTab.REC_LIST) }))
+                    when (section.style) {
+                        RecSectionStyle.RANKED -> CinemaRow(section.items, key = { "${section.key}_${it.providerId}_${it.id}" }) { i, item ->
+                            RecRankedCard(i + 1, item, onClick = { open(item) })
+                        }
+                        RecSectionStyle.WIDE -> CinemaRow(section.items, key = { "${section.key}_${it.providerId}_${it.id}" }) { _, item ->
+                            RecWideCard(item, onClick = { open(item) })
+                        }
+                        RecSectionStyle.FEATURE -> CinemaRow(section.items, key = { "${section.key}_${it.providerId}_${it.id}" }) { _, item ->
+                            RecWideCard(item, onClick = { open(item) }, width = 300.dp, showSummary = false)
+                        }
+                        RecSectionStyle.CALENDAR -> RecCalendar(section, open)
+                        RecSectionStyle.CATEGORIES -> CinemaRow(section.categories, key = { "cat_${it.first}" }) { _, (genre, items) ->
+                            com.hongguo.android.CinemaCategoryCard(genre, items.firstOrNull { it.backdrop.isNotBlank() }?.backdrop ?: items.first().cover,
+                                onClick = { rec.selectedSection = RecSection("cat_$genre", genre, RecSectionStyle.WIDE, items); model.selectTab(AppTab.REC_LIST) },
+                                width = 160.dp, subtitle = "${items.size} 部", modifier = Modifier.testTag("rec_category"))
+                        }
                     }
                 }
             }
         }
-        if (credit.isNotBlank() && ui.rows.isNotEmpty()) item(key = "credit") {
+        if (credit.isNotBlank() && sections.isNotEmpty()) item(key = "credit") {
             Text(credit, Modifier.padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin), style = COUITheme.textStyles.bodyXS,
                 color = COUITheme.colorScheme.labelTertiary)
         }
@@ -220,7 +256,8 @@ internal fun groupRecSearch(resource: List<RecSearchHit>, recommend: List<RecSea
     return groups.filter { g -> g.any { it.playable } } + groups.filter { g -> g.none { it.playable } }
 }
 
-private const val UnifiedSearchTimeoutMs = 12_000L
+// d19：单源 6s（jar 8s）超时后静默跳过，整体加载状态最多 9 秒。
+private const val UnifiedSearchTimeoutMs = 9_000L
 
 /**
  * d18（用户「推荐要只有一个 然后里面啥都可以搜到」）：在「推荐」里搜索 = Bangumi / 豆瓣 / TVmaze 三家推荐数据
@@ -248,6 +285,7 @@ internal fun UnifiedRecommendSearch(query: String, model: HongguoViewModel, sour
     val hasRules = rules.any { it.enabled }
     val hasSites = sites.any { it.enabled && !it.isAggregate && it.searchable }
     var timedOut by remember(keyword) { mutableStateOf(false) }
+    LaunchedEffect(Unit) { vod.prewarmSpiders() }
     LaunchedEffect(keyword) {
         if (keyword.isBlank()) return@LaunchedEffect
         recSources.forEach { rec.search(it.id, keyword) }
@@ -364,6 +402,12 @@ internal fun RecommendDetailScreen(model: HongguoViewModel) {
     val vodUi by vod.lookup.collectAsStateWithLifecycle()
     val animeHistory by plugins.animeHistory.collectAsStateWithLifecycle()
     val keyword = item.title.trim()
+    // d19：简介 / 类型 / 演员阵容来自对应推荐源的详情接口（取不到就不显示）；评分行 = 已读到的各家评分。
+    val details by vod.recommend.details.collectAsStateWithLifecycle()
+    val recHomes by vod.recommend.home.collectAsStateWithLifecycle()
+    LaunchedEffect(item) { vod.recommend.ensureDetail(item) }
+    val detail = details["${item.providerId}:${item.id}"]
+    val ratings = remember(item, recHomes) { recRatings(item, recHomes) }
     val hasSources = rules.any { it.enabled } || sites.any { it.enabled && !it.isAggregate && it.searchable }
     // 一打开就查（同一部作品回到这页不重查）。
     LaunchedEffect(item) {
@@ -372,7 +416,7 @@ internal fun RecommendDetailScreen(model: HongguoViewModel) {
         if (vod.lookup.value.query != keyword) vod.lookupVod(keyword, item.year)
     }
     var timedOut by remember(item) { mutableStateOf(false) }
-    LaunchedEffect(item) { kotlinx.coroutines.delay(20_000); timedOut = true }
+    LaunchedEffect(item) { vod.prewarmSpiders(); kotlinx.coroutines.delay(12_000); timedOut = true }
     val animeSources = if (animeUi.title == keyword) animeUi.sources else emptyList()
     val vodSources = if (vodUi.query == keyword) vodUi.sources else emptyList()
     // 找到了的源（动漫规则在前，影视接口在后）；没找到 / 失败的静默不列。
@@ -408,21 +452,21 @@ internal fun RecommendDetailScreen(model: HongguoViewModel) {
     PluginCinemaDetail(
         title = item.title,
         image = item.cover,
-        meta = listOf(item.year, item.score.takeIf { it > 0 }?.let { "评分 %.1f".format(it) }.orEmpty(),
-            current?.second?.takeIf { it.ready }?.let { "全 ${it.episodeCount} 集" } ?: provider?.typeLabel.orEmpty()),
-        secondary = current?.second?.let { "播放源：${it.ruleName}" } ?: item.subtitle.ifBlank { null },
+        meta = listOf(item.year, (detail?.genres?.takeIf { it.isNotEmpty() } ?: item.genres).take(3).joinToString(" "),
+            current?.second?.takeIf { it.ready }?.let { "全 ${it.episodeCount} 集" }.orEmpty()),
+        secondary = ratings.joinToString("   ") { (name, score) -> "$name ★ %.1f".format(score) }.ifBlank { null },
         playLabel = when {
             !hasSources -> "先去源管理添加你的源"
             episodes.isNotEmpty() && animeResume != null -> "续播 ${animeResume.episodeName}"
-            episodes.isNotEmpty() -> "播放 ${episodes.first().name}"
-            searching -> "正在你的源里查找…"
-            else -> "我的源里没有"
+            episodes.isNotEmpty() -> "播放"
+            searching -> "搜索中…"
+            else -> "暂无可播放资源"
         },
         playEnabled = episodes.isNotEmpty() || !hasSources,
         playLoading = episodes.isEmpty() && searching,
         onPlay = { if (!hasSources) model.selectTab(AppTab.SOURCE_MANAGER) else play((animeResume?.episode ?: 0).coerceIn(0, (episodes.size - 1).coerceAtLeast(0))) },
         onBack = { model.closePluginPage(AppTab.REC_DETAIL) },
-        summary = item.summary.ifBlank { null },
+        summary = detail?.summary?.ifBlank { null } ?: item.summary.ifBlank { null },
         roads = roads.map { it.name },
         selectedRoad = safeRoad,
         onRoad = { road = it },
@@ -430,21 +474,26 @@ internal fun RecommendDetailScreen(model: HongguoViewModel) {
         currentEpisode = animeResume?.episode,
         onEpisode = { play(it) },
         modifier = Modifier.testTag("rec_detail"),
+        year = item.year,
+        tvmazeId = item.id.takeIf { item.providerId == "tvmaze" },
         actions = {
             com.hongguo.android.CinemaRoundAction(COUIIcons.Search, "换关键词", onClick = changeKeyword)
         },
         beforeEpisodes = {
             if (hasSources) item(key = "sources") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CinemaSectionHeader("播放源", count = found.size.takeIf { !searching && it > 0 })
+                    // d19（照卡皮巴拉录屏）：「资源」区块——一打开就自动搜，搜索中 → 结果卡 / 暂无可播放资源。
+                    CinemaSectionHeader("资源", count = found.size.takeIf { !searching && it > 0 })
                     when {
-                        // 查找中、还一个都没找到：骨架卡（同播放源卡尺寸，结果到了原地换成真卡）。
-                        found.isEmpty() && searching -> CinemaRow(listOf(0, 1), key = { "skeleton_$it" }) { _, _ ->
-                            AnimeSourceCard(AnimeSourceState("正在查找", loading = true), selected = false) {}
+                        found.isEmpty() && searching -> Row(Modifier.padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin).testTag("rec_res_searching"),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(COUIIcons.Search, null, tint = COUITheme.colorScheme.labelSecondary, modifier = Modifier.size(18.dp))
+                            Text("搜索中…", style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                            CircularProgressIndicator(size = 14.dp, strokeWidth = 2.dp)
                         }
                         found.isEmpty() -> Column(Modifier.padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin),
                             verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            PromptText("你已添加的源里没有“$keyword”。")
+                            PromptText("暂无可播放资源 · 你已添加的源里没有“$keyword”")
                             SmallAction("换关键词", changeKeyword)
                         }
                         found.size == 1 -> Box(Modifier.padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin)) {
@@ -459,6 +508,27 @@ internal fun RecommendDetailScreen(model: HongguoViewModel) {
             }
         },
         extra = {
+            // d19：演员阵容（豆瓣演职员 / TVmaze 演员 / Bangumi 角色与声优），有数据才显示。
+            val cast = detail?.cast.orEmpty()
+            if (cast.isNotEmpty()) item(key = "cast") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CinemaSectionHeader("演员阵容", count = cast.size)
+                    CinemaRow(cast, key = { "cast_${it.name}_${it.role}" }) { _, p ->
+                        Column(Modifier.width(76.dp).testTag("rec_cast"), horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(Modifier.size(64.dp).clip(androidx.compose.foundation.shape.CircleShape).background(COUITheme.colorScheme.container4)) {
+                                val request = com.hongguo.android.rememberCrossfadeRequest(p.avatar)
+                                if (request != null) coil.compose.AsyncImage(request, p.name, Modifier.fillMaxSize(),
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                            }
+                            Text(p.name, style = com.hongguo.android.ui.DiemuMaterial.CardSub, color = COUITheme.colorScheme.labelPrimary,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                            if (p.role.isNotBlank()) Text(p.role, style = COUITheme.textStyles.bodyXS.copy(fontSize = 10.sp), color = COUITheme.colorScheme.labelSecondary,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        }
+                    }
+                }
+            }
             if (noneFound && found.isNotEmpty()) item(key = "none_ready") {
                 Box(Modifier.padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin)) { SmallAction("换关键词", changeKeyword) }
             }
@@ -468,4 +538,136 @@ internal fun RecommendDetailScreen(model: HongguoViewModel) {
             }
         },
     )
+}
+
+
+// ---------------- d19 推荐页卡片 ----------------
+
+private fun RecItem.wideImage(): String = backdrop.ifBlank { cover }
+
+/** 16:9 横图卡的图（有剧照用剧照，否则竖版海报顶部对齐裁切）。图晚到淡入，不阻塞文字。 */
+@Composable
+private fun RecWideImage(item: RecItem, onClick: () -> Unit) {
+    com.hongguo.android.ui.DiemuImageCard(onClick = onClick) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(COUITheme.colorScheme.container4)) {
+            val request = com.hongguo.android.rememberCrossfadeRequest(item.wideImage())
+            if (request != null) coil.compose.AsyncImage(request, item.title, Modifier.fillMaxSize(),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop, alignment = Alignment.TopCenter)
+        }
+    }
+}
+
+/** 「热门剧集趋势 / 热门电影趋势」：16:9 横图 + 卡下左侧大号排名数字 + 标题 / 年份。 */
+@Composable
+private fun RecRankedCard(rank: Int, item: RecItem, onClick: () -> Unit) {
+    Column(Modifier.width(240.dp).testTag("rec_ranked"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        RecWideImage(item, onClick)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("$rank", style = COUITheme.textStyles.headlineL.copy(fontSize = 34.sp, lineHeight = 36.sp, fontWeight = FontWeight.Black),
+                color = COUITheme.colorScheme.labelPrimary)
+            Column(Modifier.weight(1f)) {
+                Text(item.title, style = com.hongguo.android.ui.DiemuMaterial.CardTitle, color = COUITheme.colorScheme.labelPrimary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (item.year.isNotBlank()) Text(item.year, style = com.hongguo.android.ui.DiemuMaterial.CardSub, color = COUITheme.colorScheme.labelSecondary)
+            }
+        }
+    }
+}
+
+/** 「热门剧集 / 电影 / 动画 / 国产剧 / 全球口碑」：16:9 横图 + 标题、年份 ★评分、两行简介（没有简介用 地区 · 类型）。 */
+@Composable
+private fun RecWideCard(item: RecItem, onClick: () -> Unit, width: androidx.compose.ui.unit.Dp = 240.dp, showSummary: Boolean = true) {
+    Column(Modifier.width(width).testTag("rec_item"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        RecWideImage(item, onClick)
+        Text(item.title, Modifier.padding(top = 2.dp), style = com.hongguo.android.ui.DiemuMaterial.CardTitle, color = COUITheme.colorScheme.labelPrimary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val meta = item.metaLine()
+        if (meta.isNotBlank()) Text(meta, style = com.hongguo.android.ui.DiemuMaterial.CardSub, color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
+        if (showSummary) {
+            val text = item.summary.ifBlank { item.subtitle.split('/').map { it.trim() }.take(2).filter { it.isNotEmpty() }.joinToString(" · ") }
+            Text(text, style = com.hongguo.android.ui.DiemuMaterial.CardSub, color = COUITheme.colorScheme.labelTertiary,
+                maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** 追番日历：周几胶囊（今天在前）+ 当天的番（左侧小海报 + 名称 + 评分）横滑。 */
+@Composable
+private fun RecCalendar(section: RecSection, open: (RecItem) -> Unit) {
+    var day by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
+    val safe = day.coerceIn(0, (section.days.size - 1).coerceAtLeast(0))
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        io.github.suqi8.coui.kmp.basic.ChipTabRow(tabs = section.days.map { it.title.substringAfter(" · ").ifBlank { it.title } },
+            selectedTabIndex = safe, onTabSelected = { day = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin).testTag("rec_calendar_days"),
+            horizontalPadding = 0.dp)
+        val items = section.days.getOrNull(safe)?.items.orEmpty()
+        CinemaRow(items, key = { "cal_${safe}_${it.id}" }) { _, item ->
+            com.hongguo.android.ui.DiemuCard(onClick = { open(item) }, padding = PaddingValues(8.dp),
+                modifier = Modifier.width(220.dp).testTag("rec_calendar_item")) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    com.hongguo.android.Cover(item.cover, Modifier.width(44.dp).aspectRatio(2f / 3f), androidx.compose.ui.layout.ContentScale.Crop)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(item.title, style = com.hongguo.android.ui.DiemuMaterial.CardTitle, color = COUITheme.colorScheme.labelPrimary,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        val meta = item.metaLine()
+                        if (meta.isNotBlank()) Text(meta, style = com.hongguo.android.ui.DiemuMaterial.CardSub, color = COUITheme.colorScheme.labelSecondary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 推荐数据读取中的骨架：两行 16:9 灰块（同卡片尺寸，数据到了原地换成真卡）。 */
+@Composable
+private fun RecSkeleton() {
+    Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
+        repeat(2) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin).width(120.dp).height(18.dp)
+                    .clip(RoundedCornerShape(6.dp)).background(COUITheme.colorScheme.container4))
+                CinemaRow(listOf(0, 1, 2), key = { it }) { _, _ ->
+                    Column(Modifier.width(240.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(com.hongguo.android.ui.DiemuMaterial.CardRadius))
+                            .background(COUITheme.colorScheme.container4))
+                        Box(Modifier.width(140.dp).height(12.dp).clip(RoundedCornerShape(4.dp)).background(COUITheme.colorScheme.container4))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** d19：分区标题「>」进的完整列表（三列；趋势 / 横图分区一样用竖版海报网格，方便一屏看更多）。 */
+@Composable
+internal fun RecommendListScreen(model: HongguoViewModel) {
+    val context = LocalContext.current
+    val rec = remember(context) { VodRepository.get(context).recommend }
+    val section = remember { rec.selectedSection }
+    androidx.compose.runtime.CompositionLocalProvider(LocalPluginSharedKey provides pluginSharedKey(AppTab.REC_DETAIL)) {
+        CouiPageScaffold(title = section?.title ?: "推荐", modifier = Modifier.fillMaxSize().testTag("rec_list"),
+            onBack = { model.closePluginPage(AppTab.REC_LIST) }) { scope ->
+            val items = section?.items.orEmpty()
+            CouiLazyColumn(Modifier.fillMaxSize(), contentPadding = scope.contentPadding.mergedWith(PaddingValues(start = com.hongguo.android.ui.DiemuMaterial.PageMargin,
+                end = com.hongguo.android.ui.DiemuMaterial.PageMargin, bottom = 16.dp)).plusNavClearance(),
+                verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (items.isEmpty()) item(key = "empty") { PromptText("暂无内容") }
+                items.chunked(3).forEachIndexed { i, chunk ->
+                    item(key = "g_$i") {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            chunk.forEach { item ->
+                                Box(Modifier.weight(1f)) {
+                                    CinemaPosterCard(item.title, item.metaLine().ifBlank { item.subtitle }, item.cover,
+                                        onClick = { rec.selected = item; model.openPluginShared(AppTab.REC_DETAIL, item.cover) },
+                                        width = androidx.compose.ui.unit.Dp.Unspecified, modifier = Modifier.fillMaxWidth().testTag("rec_list_item"))
+                                }
+                            }
+                            repeat(3 - chunk.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

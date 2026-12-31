@@ -60,6 +60,7 @@ import io.github.suqi8.coui.kmp.icon.extended.Add
 import io.github.suqi8.coui.kmp.icon.extended.Favorites
 import io.github.suqi8.coui.kmp.icon.extended.Close
 import io.github.suqi8.coui.kmp.icon.extended.Edit
+import io.github.suqi8.coui.kmp.icon.extended.More
 import io.github.suqi8.coui.kmp.icon.extended.ExpandMore
 import io.github.suqi8.coui.kmp.icon.extended.Image
 import io.github.suqi8.coui.kmp.icon.extended.Layers
@@ -175,6 +176,27 @@ internal fun HomePageManagerSheet(show: Boolean, state: HomeSourceState, model: 
     val context = LocalContext.current
     var showModules by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<HomeSourceEntry?>(null) }
+    var deleting by remember { mutableStateOf<HomeSourceEntry?>(null) }
+    io.github.suqi8.coui.kmp.overlay.OverlayDialog(
+        show = deleting != null,
+        title = deleting?.let { "删除「${it.name}」？" },
+        summary = "只删除这个资源（及它的设置），观看记录保留。",
+        onDismissRequest = { deleting = null },
+    ) {
+        io.github.suqi8.coui.kmp.layout.DialogButtonBar(
+            negative = io.github.suqi8.coui.kmp.layout.DialogButtonBarAction("取消") { deleting = null },
+            positive = io.github.suqi8.coui.kmp.layout.DialogButtonBarAction("删除") {
+                deleting?.let { e ->
+                    when (e.source.kind) {
+                        HomeSourceKind.VOD -> com.hongguo.android.plugin.VodRepository.get(context).deleteSite(e.source.id)
+                        HomeSourceKind.ANIME -> com.hongguo.android.plugin.PluginRepository.get(context).deleteRule(e.source.id)
+                        else -> Unit
+                    }
+                }
+                deleting = null
+            },
+        )
+    }
     OverlayBottomSheet(
         show = show,
         title = "页面管理",
@@ -214,9 +236,34 @@ internal fun HomePageManagerSheet(show: Boolean, state: HomeSourceState, model: 
                             Text("${entry.typeLabel} · ${if (selected) "当前主页" else formatLastVisit(entry.lastVisit, now)}",
                                 style = DiemuMaterial.CardSub, color = COUITheme.colorScheme.labelSecondary, maxLines = 1)
                         }
-                        // d15：每个资源都能改名称、换图标（同一张 COUI 面板里打开「自定义资源」）。
-                        IconButton(onClick = { editing = entry }, modifier = Modifier.testTag("page_manager_source_edit")) {
-                            Icon(COUIIcons.Edit, "自定义名称和图标", tint = COUITheme.colorScheme.labelSecondary)
+                        // d19（照卡皮巴拉录屏资源卡「…」菜单，只放已有能力）：编辑（名称）、更换图标（同一张「自定义资源」面板）、
+                        // 设为首页、删除（只有用户自己加的影视接口 / 动漫规则可删，先确认）。原来的编辑钮并进这里。
+                        Box {
+                            var menuOpen by remember { mutableStateOf(false) }
+                            IconButton(onClick = { menuOpen = true }, modifier = Modifier.testTag("page_manager_source_edit")) {
+                                Icon(COUIIcons.More, "更多", tint = COUITheme.colorScheme.labelSecondary)
+                            }
+                            val deletable = !selected && (entry.source.kind == HomeSourceKind.VOD || entry.source.kind == HomeSourceKind.ANIME)
+                            val labels = listOfNotNull("编辑", "更换图标", if (!selected) "设为首页" else null, if (deletable) "删除" else null)
+                            io.github.suqi8.coui.kmp.overlay.OverlayListPopup(show = menuOpen, alignment = io.github.suqi8.coui.kmp.basic.PopupPositionProvider.Align.TopEnd,
+                                onDismissRequest = { menuOpen = false }) {
+                                io.github.suqi8.coui.kmp.basic.ListPopupColumn {
+                                    labels.forEachIndexed { index, label ->
+                                        io.github.suqi8.coui.kmp.basic.DropdownImpl(
+                                            item = io.github.suqi8.coui.kmp.basic.DropdownItem(text = label),
+                                            optionSize = labels.size, isSelected = false, index = index,
+                                            onSelectedIndexChange = { i ->
+                                                menuOpen = false
+                                                when (labels[i]) {
+                                                    "编辑", "更换图标" -> editing = entry
+                                                    "设为首页" -> { switchHomeSource(context, entry.source); onDismiss() }
+                                                    "删除" -> deleting = entry
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
                         }
                         if (selected && entry.source.kind != HomeSourceKind.RECOMMEND) IconButton(
                             onClick = {

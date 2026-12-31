@@ -16,6 +16,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -76,7 +77,9 @@ sealed class AddOutcome {
     data class Choose(val plan: ImportPlan) : AddOutcome()
 }
 
-data class VodPlayRequest(val item: VodItem, val roads: List<AnimeRoad>, val road: Int, val episode: Int, val resumeMs: Long = 0L)
+data class VodPlayRequest(val item: VodItem, val roads: List<AnimeRoad>, val road: Int, val episode: Int, val resumeMs: Long = 0L,
+    /** d19：见 AnimePlayRequest.token / pinned。 */
+    val token: Long = System.nanoTime(), val pinned: Boolean = false)
 
 /**
  * d8：「影视」内容模式的仓库（单例）。网络复用 [PluginRepository.http]（同一 Cookie / 超时设置），
@@ -272,6 +275,9 @@ class VodRepository private constructor(private val app: Context) {
         _configs.update { list -> list.filterNot { it.origin == plan.origin } + VodConfig(plan.origin, plan.name, plan.candidates, plan.notes) }
         persistSites(); persistConfigs()
         loadHome(force = true)
+        // d19：新加的站点后台体检，确定不能用的移除；配置里不支持的类型也计入移除并说明（只在首次导入时）。
+        val unsupported = if (plan.existing) emptyList() else plan.candidates.filter { !it.supported }.map { HealthLine(it.name, it.unsupported ?: "暂不支持") }
+        if (added.isNotEmpty() || unsupported.isNotEmpty()) scope.launch { healthCheck(added, unsupported) }
         val removed = before.count { it.origin == plan.origin && !it.isAggregate && it.api !in selected }
         val aggName = aggregateName.trim().ifEmpty { plan.name }
         buildString {
@@ -279,6 +285,27 @@ class VodRepository private constructor(private val app: Context) {
             if (plan.existing && added.isNotEmpty()) append("，新增 ${added.size} 个")
             if (plan.existing && removed > 0) append("，移除 $removed 个")
         }
+    }
+
+    /** d19：体检这次新加的站点；确定不能用的从站点和聚合里移除，结果交给源管理页弹出告知。 */
+    private suspend fun healthCheck(added: List<VodSite>, unsupported: List<HealthLine>) {
+        val verdicts = SourceHealth.run(added) { site ->
+            if (site.isSpider) SourceHealth.checkSpider(app, site) else SourceHealth.checkVod(plugin.http, site)
+        }
+        val dead = added.zip(verdicts).filter { it.second is Health.Dead }
+        val flaky = added.zip(verdicts).filter { it.second is Health.Flaky }
+        if (dead.isNotEmpty()) {
+            val ids = dead.map { it.first.id }.toSet()
+            _sites.update { list -> list.filterNot { it.id in ids }.map { s ->
+                if (s.isAggregate) s.copy(members = s.members.filterNot { it in ids }) else s } }
+            persistSites()
+            loadHome(force = true)
+        }
+        SourceHealth.publish(HealthReport(
+            imported = added.size - dead.size,
+            removed = unsupported + dead.map { HealthLine(it.first.name, (it.second as Health.Dead).reason) },
+            flaky = flaky.map { HealthLine(it.first.name, (it.second as Health.Flaky).reason) },
+        ))
     }
 
     private fun aggregateIdOf(origin: String) = "agg_" + idOf("agg#$origin")
@@ -333,7 +360,44 @@ class VodRepository private constructor(private val app: Context) {
         return parsed.copy(page = page, pageCount = if (parsed.items.isEmpty()) page else parsed.pageCount.coerceAtLeast(page))
     }
 
+    /** d19：带缓存（10 分钟，搜索页与推荐详情查找共享）/ 单源超时（6s，jar 8s）/ 并发上限 / 源健康记录的搜索。 */
     private suspend fun searchOf(site: VodSite, keyword: String): VodPage {
+        val key = "v|${site.id}|$keyword"
+        SearchSpeed.cached<VodPage>(key)?.let { (page, stale) ->
+            if (stale) scope.launch { runCatching { searchTimed(site, keyword) } }
+            return page
+        }
+        return searchTimed(site, keyword)
+    }
+
+    private suspend fun searchTimed(site: VodSite, keyword: String): VodPage {
+        val start = System.currentTimeMillis()
+        val limit = if (site.isSpider) SearchSpeed.SpiderTimeoutMs else SearchSpeed.SourceTimeoutMs
+        try {
+            val page = SearchSpeed.requests.withPermit {
+                if (site.isSpider) SearchSpeed.spiders.withPermit { withTimeout(limit) { searchRaw(site, keyword) } }
+                else withTimeout(limit) { searchRaw(site, keyword) }
+            }
+            SearchSpeed.record("v|${site.id}", System.currentTimeMillis() - start, true)
+            SearchSpeed.put("v|${site.id}|$keyword", page)
+            return page
+        } catch (e: TimeoutCancellationException) {
+            SearchSpeed.record("v|${site.id}", System.currentTimeMillis() - start, false)
+            throw java.io.IOException("搜索超时（${limit / 1000} 秒）")
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            SearchSpeed.record("v|${site.id}", System.currentTimeMillis() - start, false)
+            throw e
+        }
+    }
+
+    /** d19：进搜索页 / 推荐详情时后台拉起插件进程、初始化已启用的 jar 爬虫（最多 2 个同时）。 */
+    fun prewarmSpiders() {
+        _sites.value.filter { it.enabled && it.isSpider }.forEach { site ->
+            scope.launch { SearchSpeed.spiders.withPermit { com.hongguo.android.plugin.spider.SpiderClient.warm(app, site.spiderSpec) } }
+        }
+    }
+
+    private suspend fun searchRaw(site: VodSite, keyword: String): VodPage {
         if (!site.isSpider) return fetchPage(site, searchUrlOf(site, keyword))
         if (!site.searchable) throw IllegalArgumentException("这个站点不支持搜索")
         return VodParser.parsePage(spider(site, com.hongguo.android.plugin.spider.SpiderEngine.OP_SEARCH,
@@ -420,7 +484,8 @@ class VodRepository private constructor(private val app: Context) {
     fun lookupVod(title: String, year: String) {
         lookupJobs.forEach { it.cancel() }
         val keyword = title.trim()
-        val targets = _sites.value.filter { it.enabled && !it.isAggregate && it.searchable }
+        val targets = SearchSpeed.ordered(_sites.value.filter { it.enabled && !it.isAggregate && it.searchable &&
+            (!SearchSpeed.skipped("v|${it.id}") || SearchSpeed.cached<VodPage>("v|${it.id}|${title.trim()}") != null) }) { "v|${it.id}" }
         _lookup.value = VodLookupUi(keyword, targets.map { VodLookupSource(it.id, it.name) })
         if (keyword.isEmpty()) return
         fun publish(next: VodLookupSource) = _lookup.update { ui ->
@@ -575,14 +640,14 @@ class VodRepository private constructor(private val app: Context) {
         val only = onlySite?.let(::siteOf)
         if (only != null && only.isAggregate) {
             // d16 聚合搜索：各接口并发，结果逐个到达逐个合并去重；单个接口超时 / 失败静默跳过。
-            val members = membersOf(only).filter { it.searchable }
+            val members = SearchSpeed.ordered(membersOf(only).filter { it.searchable && !SearchSpeed.skipped("v|${it.id}") }) { "v|${it.id}" }
             _search.value = VodSearchUi(keyword, mapOf(only.id to VodRowState()))
             val raw = ArrayList<VodItem>()
             var pending = members.size
             if (members.isEmpty()) { _search.value = VodSearchUi(keyword, mapOf(only.id to VodRowState(loading = false))); return }
             searchJobs = members.map { m ->
                 scope.launch {
-                    val items = runCatching { withTimeout(MemberTimeout) { searchOf(m, keyword).items } }.getOrNull().orEmpty()
+                    val items = runCatching { searchOf(m, keyword).items }.getOrNull().orEmpty()
                     val merged = synchronized(raw) { raw += items; pending--; dedup(raw) to pending }
                     _search.update { if (it.query == keyword) it.copy(results = it.results + (only.id to VodRowState(
                         loading = merged.first.isEmpty() && merged.second > 0, items = merged.first))) else it }
@@ -590,8 +655,8 @@ class VodRepository private constructor(private val app: Context) {
             }
             return
         }
-        val targets = _sites.value.filter { !it.isAggregate && (it.enabled || it.id == onlySite) && (onlySite == null || it.id == onlySite) &&
-            (it.searchable || it.id == onlySite) }
+        val targets = SearchSpeed.ordered(_sites.value.filter { !it.isAggregate && (it.enabled || it.id == onlySite) && (onlySite == null || it.id == onlySite) &&
+            (it.searchable || it.id == onlySite) && (onlySite != null || !SearchSpeed.skipped("v|${it.id}")) }) { "v|${it.id}" }
         _search.value = VodSearchUi(keyword, targets.associate { it.id to VodRowState() })
         searchJobs = targets.map { site ->
             scope.launch {
@@ -655,13 +720,31 @@ class VodRepository private constructor(private val app: Context) {
         val current = _play.value ?: return
         val count = current.roads.getOrNull(current.road)?.episodes?.size ?: return
         if (episode !in 0 until count) return
-        _play.value = current.copy(episode = episode, resumeMs = 0L)
+        _play.value = current.copy(episode = episode, resumeMs = 0L, token = System.nanoTime(), pinned = false)
     }
 
     fun switchRoad(road: Int) {
         val current = _play.value ?: return
         if (road !in current.roads.indices) return
-        _play.value = current.copy(road = road, episode = current.episode.coerceAtMost(current.roads[road].episodes.size - 1), resumeMs = 0L)
+        _play.value = current.copy(road = road, episode = current.episode.coerceAtMost(current.roads[road].episodes.size - 1), resumeMs = 0L,
+            token = System.nanoTime(), pinned = true)
+    }
+
+    /** d19：自动选 / 换线路胜出后改到那条线路（不换 token）。 */
+    fun setRoadSilently(road: Int, episode: Int, resumeMs: Long) {
+        val current = _play.value ?: return
+        if (road !in current.roads.indices) return
+        _play.value = current.copy(road = road, episode = episode, resumeMs = resumeMs)
+    }
+
+    /** d19：直链可达检查（取前 2 字节，6 秒内有响应就算可达）。线路竞速里用来挑最快响应的那条。 */
+    suspend fun probeMedia(url: String, headers: Map<String, String>): Boolean = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        try {
+            val client = plugin.http.newBuilder().callTimeout(6, java.util.concurrent.TimeUnit.SECONDS).build()
+            val b = okhttp3.Request.Builder().url(url).header("Range", "bytes=0-1")
+            headers.forEach { (k, v) -> b.header(k, v) }
+            client.newCall(b.build()).execute().use { it.code < 400 || it.code == 416 }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { false }
     }
 
     fun recordProgress(request: VodPlayRequest, positionMs: Long, durationMs: Long) {

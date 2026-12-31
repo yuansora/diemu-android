@@ -93,6 +93,18 @@ object SpiderClient {
         }
     }
 
+    /** d19：预热——拉起插件进程并初始化这个爬虫（已初始化过就不再做）。失败静默（真正调用时会再报原因）。 */
+    suspend fun warm(context: Context, site: SpiderSiteSpec) {
+        runCatching { prepare(context, site) }
+    }
+
+    /** d19：初始化一个爬虫（下载 + 校验 + 加载 + init），失败抛出带原因的 [SpiderLoadException]（添加源时体检用）。 */
+    suspend fun prepare(context: Context, site: SpiderSiteSpec) {
+        if (site.uid in prepared) return
+        send(context, site, SpiderEngine.OP_PREPARE, JSONObject(), PrepareTimeoutMs)
+        prepared += site.uid
+    }
+
     /** 调用插件；返回插件给的 JSON 文本，失败抛出带中文原因的 [SpiderLoadException]。 */
     suspend fun call(context: Context, site: SpiderSiteSpec, op: String, args: JSONObject = JSONObject()): String {
         if (op != SpiderEngine.OP_PREPARE && site.uid !in prepared) {

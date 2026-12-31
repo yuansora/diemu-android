@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package com.hongguo.android.plugin
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+
+/*
+ * d19（用户 2026-12-31 16:50 录屏：线路1 解析满 20 秒才报「没有解析到视频地址…需要换线路」，得自己去换。
+ * 「这里应该自己自动切换线路啥的 而且一开始就一个自动选择最优线路 不用用户自己选择」）：
+ * 点播放后同一集在几条线路上并发解析，谁先拿到可播放地址就用谁；当前线路解析失败 / 超时 / 播放出错 / 卡死，
+ * 无缝切到下一条，播放器只给一句轻提示；全部线路都失败才出失败态。该作品上次成功的线路下次优先。
+ */
+
+/** 同一时间最多并发解析几条线路（动漫是几个隐藏 WebView，不宜太多）。 */
+internal const val RoadRaceParallel = 3
+
+/** 单条线路解析上限：还有别的线路可试时 8 秒；只有这一条线路时放宽到 15 秒（没得换，多等一会儿）。 */
+internal fun roadSniffTimeoutMs(candidateCount: Int): Long = if (candidateCount > 1) 8_000L else 15_000L
+
+/** 选集名归一化：「第01集」「01」「EP1」→「1」；没有数字就用去空白的原名。纯函数。 */
+internal fun episodeMatchKey(name: String): String {
+    val digits = Regex("\\d+").findAll(name).map { it.value.trimStart('0').ifEmpty { "0" } }.toList()
+    return if (digits.isNotEmpty()) digits.joinToString(".") else name.filterNot(Char::isWhitespace)
+}
+
+/**
+ * 某一集在各线路上的候选（线路下标 to 该线路里的集下标）。顺序：手动指定的线路（[pinned]）→ 记住的线路 → 当前线路 → 其余按原顺序。
+ * 别的线路按集名匹配（数字归一），匹配不到再按同一下标；该线路没有这一集就不列。纯函数。
+ */
+internal fun roadCandidates(roads: List<AnimeRoad>, road: Int, episode: Int, remembered: Int?, pinned: Boolean): List<Pair<Int, Int>> {
+    val base = roads.getOrNull(road)?.episodes?.getOrNull(episode) ?: return emptyList()
+    val key = episodeMatchKey(base.name)
+    val order = buildList {
+        add(road)
+        if (!pinned && remembered != null && remembered in roads.indices) add(0, remembered)
+        roads.indices.forEach { add(it) }
+    }.distinct()
+    return order.mapNotNull { r ->
+        if (r == road) return@mapNotNull r to episode
+        val eps = roads[r].episodes
+        val byName = eps.indexOfFirst { episodeMatchKey(it.name) == key }
+        val idx = if (byName >= 0) byName else episode.takeIf { it < eps.size && eps.size == roads[road].episodes.size } ?: -1
+        if (idx >= 0) r to idx else null
+    }
+}
+
+/** 一集的线路竞速状态（Compose 状态，失败 / 胜出都会触发重组）。 */
+internal class RoadRace(val candidates: List<Pair<Int, Int>>) {
+    var failed by mutableStateOf(emptySet<Int>())
+    var winner by mutableStateOf<Int?>(null)
+    /** 播放中途出错 / 卡死被换掉的线路（用于轻提示「线路1 不可用，已切到线路3」）。 */
+    var switchedFrom by mutableStateOf<Int?>(null)
+
+    /** 正在解析的线路：还没有胜出者时，未失败的前 [RoadRaceParallel] 条。 */
+    fun probing(): List<Pair<Int, Int>> = if (winner != null) emptyList() else candidates.filter { it.first !in failed }.take(RoadRaceParallel)
+    val exhausted: Boolean get() = winner == null && candidates.all { it.first in failed }
+    val hasMore: Boolean get() = candidates.any { it.first !in failed && it.first != winner }
+
+    fun fail(road: Int) { failed = failed + road }
+
+    /** 返回 true = 这条线路胜出（之前没人胜出）。 */
+    fun win(road: Int): Boolean { if (winner != null || road in failed) return false; winner = road; return true }
+
+    /** 正在播放的线路出错 / 卡死：记失败，重新竞速其余线路。还有可试的返回 true。 */
+    fun dropWinner(): Boolean {
+        val w = winner ?: return false
+        failed = failed + w
+        switchedFrom = w
+        winner = null
+        return candidates.any { it.first !in failed }
+    }
+}
+
+/** 每部作品上次成功播放的线路（按线路名记，线路顺序变了也找得回来）。 */
+internal object RoadMemory {
+    private const val FILE = "diemu_road_memory"
+    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+    fun get(context: Context, key: String, roads: List<AnimeRoad>): Int? {
+        val name = prefs(context).getString(key, null) ?: return null
+        return roads.indexOfFirst { it.name == name }.takeIf { it >= 0 }
+    }
+    fun put(context: Context, key: String, roadName: String) {
+        if (roadName.isBlank()) return
+        prefs(context).edit().putString(key, roadName).apply()
+    }
+}

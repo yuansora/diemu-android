@@ -93,6 +93,22 @@ internal fun SourceManagerScreen(onBack: () -> Unit) {
     }
 
     SettingsPage(title = "源管理", onBack = onBack, tag = "source_manager") {
+        // d19：添加源后的后台体检进度（不挡操作）与结果告知。
+        val healthProgress by SourceHealth.progress.collectAsStateWithLifecycle()
+        val healthReport by SourceHealth.report.collectAsStateWithLifecycle()
+        healthProgress?.let { p ->
+            SettingsGroup(title = "正在检查新添加的源") {
+                item {
+                    BasicComponent(
+                        title = "已检查 ${p.done} / ${p.total}",
+                        summary = "确定播放不了的会自动移除，检查完告诉你",
+                        endActions = { CircularProgressIndicator(modifier = Modifier.size(20.dp)) },
+                        modifier = Modifier.testTag("source_health_progress"),
+                    )
+                }
+            }
+        }
+        SourceHealthDialog(healthReport) { SourceHealth.dismissReport() }
         // d8：影视（苹果CMS JSON 接口 / TVBox 配置里的苹果CMS 站点），只解析用户自己填的地址。
         SettingsGroup(
             title = "影视接口",
@@ -531,6 +547,38 @@ private fun ImportPlanSheet(
             ) {
                 Text(if (plan.existing) "保存" else "启用 ${selected.size} 个站点", color = COUITheme.colorScheme.onPrimary, style = COUITheme.textStyles.buttonM)
             }
+        }
+    }
+}
+
+
+/** d19：添加源体检结果——「已导入 N 个，自动移除 M 个」，可展开逐条看「源名 · 原因」；暂时连不上的单列（已保留）。 */
+@Composable
+private fun SourceHealthDialog(report: HealthReport?, onDismiss: () -> Unit) {
+    var expanded by rememberSaveable(report) { mutableStateOf(false) }
+    OverlayDialog(
+        show = report != null,
+        title = report?.title,
+        summary = report?.flaky?.takeIf { it.isNotEmpty() }?.let { "暂时连不上 ${it.size} 个，已保留" },
+        onDismissRequest = onDismiss,
+    ) {
+        val r = report ?: return@OverlayDialog
+        Column(Modifier.fillMaxWidth().testTag("source_health_dialog"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (r.removed.isNotEmpty() || r.flaky.isNotEmpty()) {
+                TextButton(if (expanded) "收起明细" else "查看明细", onClick = { expanded = !expanded },
+                    modifier = Modifier.fillMaxWidth().testTag("source_health_expand"))
+            }
+            androidx.compose.animation.AnimatedVisibility(expanded) {
+                Column(Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (r.removed.isNotEmpty()) Text("已移除", style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary)
+                    r.removed.forEach { Text("${it.name} · ${it.reason}", style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelPrimary) }
+                    if (r.flaky.isNotEmpty()) Text("暂时连不上（已保留）", style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelSecondary,
+                        modifier = Modifier.padding(top = 8.dp))
+                    r.flaky.forEach { Text("${it.name} · ${it.reason}", style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelPrimary) }
+                }
+            }
+            DialogButtonBar(negative = null, positive = DialogButtonBarAction("知道了") { onDismiss() }, neutral = null)
         }
     }
 }

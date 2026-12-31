@@ -21,6 +21,7 @@ import io.github.suqi8.coui.kmp.icon.extended.Contacts
 import io.github.suqi8.coui.kmp.icon.extended.GridView
 import io.github.suqi8.coui.kmp.icon.extended.Home
 import io.github.suqi8.coui.kmp.icon.extended.Playlist
+import io.github.suqi8.coui.kmp.icon.extended.Recent
 import io.github.suqi8.coui.kmp.icon.extended.Search
 import java.util.Locale
 
@@ -86,7 +87,9 @@ internal fun AppNavigation(
 
 private val appNavTabs = listOf(
     AppNavTab(AppTab.HOME, "首页", COUIIcons.Home, COUIIcons.Home),
-    AppNavTab(AppTab.CATEGORY, "发现", COUIIcons.GridView, COUIIcons.GridView),
+    // d19（用户 16:47「那个发现栏没啥用改成观看栏」）：叠幕第二个 tab 是「观看」（继续观看 / 收藏 / 追更 / 统计），位置不变。
+    if (BuildConfig.DIEMU_BRAND) AppNavTab(AppTab.CATEGORY, "观看", COUIIcons.Recent, COUIIcons.Recent)
+    else AppNavTab(AppTab.CATEGORY, "发现", COUIIcons.GridView, COUIIcons.GridView),
     AppNavTab(AppTab.FAVORITES, "片单", COUIIcons.Playlist, COUIIcons.Playlist),
     AppNavTab(AppTab.MINE, "我的", COUIIcons.Contacts, COUIIcons.Contacts),
 )

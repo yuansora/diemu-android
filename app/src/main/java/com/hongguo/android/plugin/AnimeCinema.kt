@@ -273,6 +273,7 @@ internal fun AnimeDetailScreen(model: HongguoViewModel) {
         currentEpisode = resume?.episode,
         onEpisode = { play(it) },
         modifier = Modifier.testTag("anime_detail"),
+        year = subject?.airDate?.take(4).orEmpty(),
         actions = {
             CinemaRoundAction(COUIIcons.Reset, "从头播放", onClick = { play(0) }, enabled = episodes.isNotEmpty())
             CinemaRoundAction(COUIIcons.Search, "换关键词", onClick = {

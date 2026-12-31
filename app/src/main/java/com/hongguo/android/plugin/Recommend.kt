@@ -37,7 +37,21 @@ data class RecItem(
     val summary: String = "",
     /** 动漫 / 影视：「在我的源里查找」优先搜哪类源。 */
     val anime: Boolean = false,
+    /** d19：横版剧照（豆瓣榜单条目自带；没有就用竖版海报裁切）。 */
+    val backdrop: String = "",
+    /** d19：类型（豆瓣 card_subtitle 第三段 / TVmaze genres / Bangumi 平台）。 */
+    val genres: List<String> = emptyList(),
+    /** d19：豆瓣条目类型 movie / tv（取详情与演员用）。 */
+    val mediaType: String = "",
 )
+
+/** d19：推荐详情补充（简介、类型、演员 / 角色）。都来自对应推荐源的真实接口，取不到就空。 */
+data class RecPerson(val name: String, val role: String, val avatar: String)
+data class RecDetail(val summary: String = "", val genres: List<String> = emptyList(), val cast: List<RecPerson> = emptyList())
+
+/** 豆瓣 card_subtitle「2026 / 美国 英国 / 奇幻 冒险 / 导演 / 演员」→ 类型（第三段）。纯函数。 */
+fun doubanGenres(cardSubtitle: String): List<String> =
+    cardSubtitle.split('/').map { it.trim() }.getOrNull(2)?.split(' ')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
 
 /** 推荐首页的一行。 */
 data class RecRow(val key: String, val title: String, val items: List<RecItem>)
@@ -76,7 +90,8 @@ object BangumiRecommend : RecommendProvider {
     override val credit = "番剧信息来自 Bangumi 番组计划"
     private val headers = mapOf("User-Agent" to BangumiClient.UserAgent, "Accept" to "application/json")
 
-    fun fromSubject(s: BangumiSubject) = RecItem(id, s.id.toString(), s.title, s.cover, s.score, s.airDate.take(4), s.platform, s.summary, anime = true)
+    fun fromSubject(s: BangumiSubject) = RecItem(id, s.id.toString(), s.title, s.cover, s.score, s.airDate.take(4), s.platform, s.summary, anime = true,
+        genres = listOf("动画"))
 
     override fun rows(http: OkHttpClient): List<RecRow> {
         val days = BangumiParser.parseCalendar(http.getText("https://api.bgm.tv/calendar", headers))
@@ -85,6 +100,20 @@ object BangumiRecommend : RecommendProvider {
             val items = d.items.filter { it.cover.isNotBlank() }.map(::fromSubject)
             if (items.isEmpty()) null else RecRow("bgm_${d.weekday}", if (i == 0) "今日放送 · ${d.label}" else d.label, items)
         }
+    }
+
+    fun detail(http: OkHttpClient, item: RecItem): RecDetail {
+        val text = http.getText("https://api.bgm.tv/v0/subjects/${item.id}/characters", headers)
+        val array = JSONArray(text.trim())
+        val cast = (0 until array.length()).mapNotNull { i ->
+            val o = array.optJSONObject(i) ?: return@mapNotNull null
+            val name = o.optString("name").trim().ifEmpty { return@mapNotNull null }
+            val actor = o.optJSONArray("actors")?.optJSONObject(0)?.optString("name")?.trim().orEmpty()
+            val img = o.optJSONObject("images")?.let { it.optString("grid").ifBlank { it.optString("small") } }.orEmpty()
+            RecPerson(name, listOf(o.optString("relation").trim(), actor.takeIf { it.isNotEmpty() }?.let { "CV $it" }.orEmpty())
+                .filter { it.isNotEmpty() }.joinToString(" · "), img)
+        }.take(20)
+        return RecDetail(summary = item.summary, cast = cast)
     }
 
     override fun search(http: OkHttpClient, keyword: String): List<RecItem> {
@@ -112,7 +141,9 @@ object DoubanRecommend : RecommendProvider {
     )
 
     fun parseHot(text: String): List<RecItem> {
-        val items = JSONObject(text.trim()).optJSONArray("items") ?: return emptyList()
+        val root = JSONObject(text.trim())
+        // d19：榜单（subject_collection）条目同样字段，另带横版剧照 photos。
+        val items = root.optJSONArray("items") ?: root.optJSONArray("subject_collection_items") ?: return emptyList()
         return (0 until items.length()).mapNotNull { i ->
             val o = items.optJSONObject(i) ?: return@mapNotNull null
             val title = o.optString("title").trim()
@@ -120,9 +151,12 @@ object DoubanRecommend : RecommendProvider {
             if (title.isEmpty() || id.isEmpty()) return@mapNotNull null
             val pic = o.optJSONObject("pic")?.let { it.optString("large").ifBlank { it.optString("normal") } }.orEmpty()
             val sub = o.optString("card_subtitle").trim()
-            RecItem(this.id, id, title, pic, o.optJSONObject("rating")?.optDouble("value", 0.0)?.takeIf { !it.isNaN() } ?: 0.0,
+            val photo = o.optJSONArray("photos")?.optString(0)?.trim().orEmpty()
+            RecItem(this.id, id, title, pic.ifBlank { o.optString("cover_url").trim() },
+                o.optJSONObject("rating")?.optDouble("value", 0.0)?.takeIf { !it.isNaN() } ?: 0.0,
                 year = sub.substringBefore('/').trim().takeIf { it.length == 4 && it.all(Char::isDigit) }.orEmpty(),
-                subtitle = sub.substringAfter('/', "").trim(), anime = sub.contains("动画"))
+                subtitle = sub.substringAfter('/', "").trim(), anime = sub.contains("动画"),
+                backdrop = photo, genres = doubanGenres(sub), mediaType = o.optString("type").trim().ifEmpty { "tv" })
         }
     }
 
@@ -139,17 +173,46 @@ object DoubanRecommend : RecommendProvider {
             val sub = t.optString("card_subtitle").trim()
             RecItem(this.id, id, title, t.optString("cover_url").trim(),
                 t.optJSONObject("rating")?.optDouble("value", 0.0)?.takeIf { !it.isNaN() } ?: 0.0,
-                year = t.optString("year").trim(), subtitle = sub, anime = sub.contains("动画"))
+                year = t.optString("year").trim(), subtitle = sub, anime = sub.contains("动画"),
+                genres = doubanGenres(sub), mediaType = type)
         }
     }
 
+    /**
+     * d19（推荐页照卡皮巴拉录屏分区）：热门电影 / 热门剧集各取 30（前 10 做「趋势」），另加国产剧、全球口碑剧集榜、综艺。
+     * 前两行必须成功；后几行各自失败就不出那一行（不让一行失败拖垮整家）。被限流照旧整家停用。
+     */
     override fun rows(http: OkHttpClient): List<RecRow> {
-        val movie = parseHot(http.getText("$Base/subject/recent_hot/movie?start=0&limit=20", headers))
-        val tv = parseHot(http.getText("$Base/subject/recent_hot/tv?start=0&limit=20", headers))
+        val movie = parseHot(http.getText("$Base/subject/recent_hot/movie?start=0&limit=30", headers))
+        val tv = parseHot(http.getText("$Base/subject/recent_hot/tv?start=0&limit=30", headers))
+        fun optional(url: String): List<RecItem> = try { parseHot(http.getText(url, headers)) }
+            catch (e: RateLimited) { throw e } catch (e: Exception) { emptyList() }
+        val domestic = optional("$Base/subject/recent_hot/tv?start=0&limit=20&category=tv&type=tv_domestic")
+        val global = optional("$Base/subject_collection/tv_global_best_weekly/items?start=0&count=20")
+        val show = optional("$Base/subject/recent_hot/tv?start=0&limit=20&category=show&type=show")
         return listOfNotNull(
             movie.takeIf { it.isNotEmpty() }?.let { RecRow("db_movie", "热门电影", it) },
             tv.takeIf { it.isNotEmpty() }?.let { RecRow("db_tv", "热门剧集", it) },
+            domestic.takeIf { it.isNotEmpty() }?.let { RecRow("db_domestic", "热门国产剧", it) },
+            global.takeIf { it.isNotEmpty() }?.let { RecRow("db_global", "全球口碑剧集", it) },
+            show.takeIf { it.isNotEmpty() }?.let { RecRow("db_show", "热门综艺", it) },
         )
+    }
+
+    fun detail(http: OkHttpClient, item: RecItem): RecDetail {
+        val type = item.mediaType.ifBlank { "tv" }
+        val o = JSONObject(http.getText("$Base/$type/${item.id}", headers).trim())
+        val genres = o.optJSONArray("genres")?.let { g -> (0 until g.length()).map { g.optString(it) }.filter { it.isNotBlank() } }.orEmpty()
+        val cast = try {
+            val c = JSONObject(http.getText("$Base/$type/${item.id}/credits", headers).trim()).optJSONArray("items")
+            if (c == null) emptyList() else (0 until c.length()).mapNotNull { i ->
+                val p = c.optJSONObject(i) ?: return@mapNotNull null
+                val name = p.optString("name").trim().ifEmpty { return@mapNotNull null }
+                RecPerson(name, p.optString("simple_character").ifBlank { p.optString("character") }.trim(),
+                    p.optJSONObject("avatar")?.let { it.optString("normal").ifBlank { it.optString("large") } }.orEmpty())
+            }.take(20)
+        } catch (e: RateLimited) { throw e } catch (e: Exception) { emptyList() }
+        return RecDetail(summary = o.optString("intro").trim(), genres = genres, cast = cast)
     }
 
     override fun search(http: OkHttpClient, keyword: String): List<RecItem> =
@@ -176,7 +239,7 @@ object TvMazeRecommend : RecommendProvider {
             o.optJSONObject("rating")?.optDouble("average", 0.0)?.takeIf { !it.isNaN() } ?: 0.0,
             year = premiered.take(4), subtitle = (listOfNotNull(o.optString("type").takeIf { it.isNotBlank() && it != "null" }) + genres.take(2)).joinToString(" "),
             summary = VodParser.stripHtml(o.optString("summary").takeIf { it != "null" }.orEmpty()),
-            anime = genres.any { it.equals("Anime", true) })
+            anime = genres.any { it.equals("Anime", true) }, genres = genres)
     }
 
     /** 当天节目单 → 去重后的剧（有海报的在前）。 */
@@ -205,6 +268,19 @@ object TvMazeRecommend : RecommendProvider {
     }
 
     override fun search(http: OkHttpClient, keyword: String): List<RecItem> = parseSearch(http.getText("$Base/search/shows?q=${enc(keyword)}"))
+
+    fun detail(http: OkHttpClient, item: RecItem): RecDetail {
+        val array = JSONArray(http.getText("$Base/shows/${item.id}/cast").trim())
+        val cast = (0 until array.length()).mapNotNull { i ->
+            val o = array.optJSONObject(i) ?: return@mapNotNull null
+            val person = o.optJSONObject("person") ?: return@mapNotNull null
+            val name = person.optString("name").trim().ifEmpty { return@mapNotNull null }
+            val img = (o.optJSONObject("character")?.optJSONObject("image") ?: person.optJSONObject("image"))?.optString("medium").orEmpty()
+                .let { if (it.startsWith("http://")) "https://" + it.removePrefix("http://") else it }
+            RecPerson(name, o.optJSONObject("character")?.optString("name")?.trim().orEmpty(), img)
+        }.take(20)
+        return RecDetail(summary = item.summary, genres = item.genres, cast = cast)
+    }
 }
 
 val RecommendProviders: List<RecommendProvider> = listOf(BangumiRecommend, DoubanRecommend, TvMazeRecommend)
@@ -272,6 +348,33 @@ class RecommendRepository(private val http: OkHttpClient) {
     private val loadingHome = HashSet<String>()
 
     var selected: RecItem? = null
+    /** d19：分区标题「>」打开的完整列表。 */
+    var selectedSection: RecSection? = null
+
+    private val _details = MutableStateFlow<Map<String, RecDetail>>(emptyMap())
+    /** d19：推荐详情补充（简介 / 类型 / 演员），按「源:id」缓存本次启动。 */
+    val details: StateFlow<Map<String, RecDetail>> = _details.asStateFlow()
+    private val loadingDetails = HashSet<String>()
+
+    fun ensureDetail(item: RecItem) {
+        val key = "${item.providerId}:${item.id}"
+        if (_details.value.containsKey(key) || item.providerId in _blocked.value) return
+        synchronized(loadingDetails) { if (!loadingDetails.add(key)) return }
+        scope.launch {
+            val d = try {
+                when (item.providerId) {
+                    DoubanRecommend.id -> DoubanRecommend.detail(http, item)
+                    TvMazeRecommend.id -> TvMazeRecommend.detail(http, item)
+                    BangumiRecommend.id -> BangumiRecommend.detail(http, item)
+                    else -> RecDetail()
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (e: RateLimited) { _blocked.update { it + item.providerId }; RecDetail() }
+            catch (e: Exception) { null }
+            if (d != null) _details.update { it + (key to d) }
+            synchronized(loadingDetails) { loadingDetails.remove(key) }
+        }
+    }
 
     fun loadHome(providerId: String, force: Boolean = false) {
         val p = recommendProvider(providerId) ?: return
@@ -307,4 +410,72 @@ class RecommendRepository(private val http: OkHttpClient) {
             _search.update { if (it[providerId]?.query == k) it + (providerId to next) else it }
         }
     }
+}
+
+
+// ---------------- d19：推荐首页分区（照卡皮巴拉播放器录屏的顺序） ----------------
+
+enum class RecSectionStyle { RANKED, WIDE, CALENDAR, FEATURE, CATEGORIES }
+
+/** 推荐首页的一个分区。[days] 只有追番日历用（周一…周日），[categories] 只有「按分类浏览」用（类型 → 作品）。 */
+data class RecSection(
+    val key: String,
+    val title: String,
+    val style: RecSectionStyle,
+    val items: List<RecItem>,
+    val days: List<RecRow> = emptyList(),
+    val categories: List<Pair<String, List<RecItem>>> = emptyList(),
+)
+
+private fun normTitle(t: String) = t.lowercase().filter { it.isLetterOrDigit() }
+
+/**
+ * 分区：热门剧集趋势 / 热门电影趋势（豆瓣前 10，排名卡）→ 热门剧集（豆瓣 11–30；豆瓣不可用时 TVmaze）/ 热门电影（豆瓣 11–30）
+ * / 热门动画（Bangumi 本季放送按评分）/ 热门国产剧 → 全球口碑剧集 → 追番日历（Bangumi 每日放送）→ 热门综艺 → 按分类浏览
+ * （已读到的作品按类型归组，至少 4 部才成一类）。取不到数据的分区不出。纯函数。
+ */
+fun recSections(homes: Map<String, RecHomeUi>, sources: List<RecommendProvider>): List<RecSection> {
+    val ids = sources.map { it.id }.toSet()
+    fun rows(p: String) = if (p in ids) homes[p]?.rows.orEmpty() else emptyList()
+    val db = rows(DoubanRecommend.id).associateBy { it.key }
+    val bgm = rows(BangumiRecommend.id)
+    val tm = rows(TvMazeRecommend.id)
+    val tv = db["db_tv"]?.items.orEmpty()
+    val movie = db["db_movie"]?.items.orEmpty()
+    val anime = bgm.flatMap { it.items }.distinctBy { it.id }.sortedByDescending { it.score }.take(30)
+    val tvMaze = tm.flatMap { it.items }.distinctBy { it.id }.take(30)
+    val out = ArrayList<RecSection>()
+    fun add(key: String, title: String, style: RecSectionStyle, items: List<RecItem>) {
+        if (items.isNotEmpty()) out += RecSection(key, title, style, items)
+    }
+    add("trend_tv", "热门剧集趋势", RecSectionStyle.RANKED, tv.take(10))
+    add("trend_movie", "热门电影趋势", RecSectionStyle.RANKED, movie.take(10))
+    add("hot_tv", "热门剧集", RecSectionStyle.WIDE, tv.drop(10).ifEmpty { tvMaze })
+    add("hot_movie", "热门电影", RecSectionStyle.WIDE, movie.drop(10))
+    add("hot_anime", "热门动画", RecSectionStyle.WIDE, anime)
+    add("hot_domestic", "热门国产剧", RecSectionStyle.WIDE, db["db_domestic"]?.items.orEmpty())
+    add("global", "全球口碑剧集", RecSectionStyle.WIDE, db["db_global"]?.items.orEmpty())
+    if (bgm.isNotEmpty()) out += RecSection("calendar", "追番日历", RecSectionStyle.CALENDAR, bgm.flatMap { it.items }.distinctBy { it.id }, days = bgm)
+    add("variety", "热门综艺", RecSectionStyle.FEATURE, db["db_show"]?.items.orEmpty())
+    val all = (tv + movie + db["db_domestic"]?.items.orEmpty() + db["db_global"]?.items.orEmpty() + db["db_show"]?.items.orEmpty() + anime + tvMaze)
+        .distinctBy { "${it.providerId}:${it.id}" }
+    val byGenre = LinkedHashMap<String, MutableList<RecItem>>()
+    all.forEach { item -> item.genres.forEach { g -> byGenre.getOrPut(g) { ArrayList() }.add(item) } }
+    val categories = byGenre.entries.filter { it.value.size >= 4 }.sortedByDescending { it.value.size }.take(10).map { it.key to it.value.toList() }
+    if (categories.isNotEmpty()) out += RecSection("categories", "按分类浏览", RecSectionStyle.CATEGORIES, emptyList(), categories = categories)
+    return out
+}
+
+/** 某作品在已读到的各家数据里的评分（同名同年才算同一部），有几家给几家，不造数据。纯函数。 */
+fun recRatings(item: RecItem, homes: Map<String, RecHomeUi>): List<Pair<String, Double>> {
+    val key = normTitle(item.title)
+    val out = LinkedHashMap<String, Double>()
+    if (item.score > 0) out[item.providerId] = item.score
+    homes.forEach { (pid, ui) ->
+        if (pid in out) return@forEach
+        ui.rows.asSequence().flatMap { it.items }.firstOrNull {
+            normTitle(it.title) == key && it.score > 0 && (item.year.isBlank() || it.year.isBlank() || it.year == item.year)
+        }?.let { out[pid] = it.score }
+    }
+    return out.map { (pid, score) -> (recommendProvider(pid)?.name ?: pid) to score }
 }

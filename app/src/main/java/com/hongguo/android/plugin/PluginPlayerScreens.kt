@@ -101,34 +101,61 @@ internal fun AnimePlayerScreen(model: HongguoViewModel) {
     val req = request
     val rule = req?.let { repo.ruleOf(it.item.ruleName) }
     val episode = req?.roads?.getOrNull(req.road)?.episodes?.getOrNull(req.episode)
+    // d19：看到 10% / 30 秒时截一帧作这一集的封面（详情页选集用；详情标题可能是 Bangumi 名或搜索名，都记上）。
+    if (req != null && episode != null) EpisodeFrameCapture(player,
+        listOf(req.item.name) + repo.animeSubject.value.takeIf { su -> su.sources.any { it.item?.ruleName == req.item.ruleName && it.item?.src == req.item.src } }
+            ?.let { listOf(it.title, it.subject?.title.orEmpty()) }.orEmpty(), episode.name)
     if (req == null || rule == null || episode == null) {
         Box(Modifier.fillMaxSize()) { PromptText("没有正在播放的剧集") }
         return
     }
-    val episodeKey = "${req.item.src}#${req.road}#${req.episode}"
+    // d19：以「这次播放请求」为键（换集 / 重新播放才变）；自动换线路改的是 req.road，不让整页重来。
+    val episodeKey = "${req.item.src}#${req.token}"
     var attempt by remember { mutableIntStateOf(0) }
     var panelOpen by remember { mutableStateOf(false) }
-    var sniffing by remember(episodeKey, attempt) { mutableStateOf(true) }
+    val memoryKey = "a:" + animeHistoryId(req.item.ruleName, req.item.src)
+    val race = remember(episodeKey, attempt) {
+        RoadRace(roadCandidates(req.roads, req.road, req.episode, RoadMemory.get(context, memoryKey, req.roads), req.pinned))
+    }
     var resolved by remember(episodeKey, attempt) { mutableStateOf<String?>(null) }
-    var sniffError by remember(episodeKey, attempt) { mutableStateOf<String?>(null) }
+    var hint by remember { mutableStateOf<String?>(null) }
+    val sniffing = race.winner == null && !race.exhausted
+    val sniffError = if (race.exhausted) (if (race.candidates.size > 1) "所有线路都没有解析到视频地址（规则可能已失效）"
+        else "没有解析到视频地址（规则可能已失效）") else null
+    val roadName = { r: Int -> req.roads.getOrNull(r)?.name ?: "线路${r + 1}" }
     LaunchedEffect(episodeKey, attempt) {
         playback.error = null
         player.stop()
         player.clearMediaItems()
     }
-    // 进度：播放中每 5 秒记一次；换集 / 离开时再记一次。
-    val currentReq by rememberUpdatedState(req)
-    LaunchedEffect(episodeKey) {
-        while (true) {
-            delay(5_000)
-            if (player.isPlaying) repo.recordAnimeProgress(currentReq, player.currentPosition, player.duration.coerceAtLeast(0))
+    // 播放出错，或缓冲卡住 12 秒没前进：换下一条线路（从当前进度接着播）。
+    val failOver = {
+        val pos = player.currentPosition.coerceAtLeast(0)
+        if (race.dropWinner()) {
+            playback.error = null
+            player.stop(); player.clearMediaItems()
+            resolved = null
+            repo.setAnimeRoadSilently(req.road, req.episode, pos)
         }
     }
-    DisposableEffect(episodeKey) {
-        onDispose {
-            if (player.currentMediaItem != null && player.currentPosition > 0) {
-                repo.recordAnimeProgress(req, player.currentPosition, player.duration.coerceAtLeast(0))
-            }
+    LaunchedEffect(playback.error, race.winner) { if (playback.error != null && race.winner != null && race.hasMore) failOver() }
+    LaunchedEffect(playback.buffering, race.winner) {
+        if (playback.buffering && race.winner != null) {
+            val at = player.currentPosition
+            delay(12_000)
+            if (playback.buffering && player.currentPosition == at && race.hasMore) failOver()
+        }
+    }
+    LaunchedEffect(hint) { if (hint != null) { delay(2_600); hint = null } }
+    val onRoadFound = { road: Int, ep: Int, url: String ->
+        if (race.win(road)) {
+            resolved = url
+            val from = race.switchedFrom
+            if (from != null) hint = "${roadName(from)} 不可用，已切到${roadName(road)}"
+            val resume = if (road == req.road && ep == req.episode) req.resumeMs else req.resumeMs
+            if (road != req.road || ep != req.episode) repo.setAnimeRoadSilently(road, ep, resume)
+            RoadMemory.put(context, memoryKey, req.roads[road].name)
+            player.playUrl(context, url, rule.userAgent, rule.referer, resume)
         }
     }
     val roadEpisodes = req.roads[req.road].episodes
@@ -158,36 +185,32 @@ internal fun AnimePlayerScreen(model: HongguoViewModel) {
         onBack = close,
         modifier = Modifier.testTag("anime_player"),
         hidden = {
-            // 换集 / 重试时整个 WebView 重建（以集与重试次数为键），工厂里才会加载新的剧集页。
-            if (sniffing) androidx.compose.runtime.key(episodeKey, attempt) {
-                VideoSourceSniffer(
-                    pageUrl = episode.url,
-                    rule = rule,
-                    onFound = { url ->
-                        if (sniffing) {
-                            sniffing = false
-                            resolved = url
-                            player.playUrl(context, url, rule.userAgent, rule.referer, req.resumeMs)
-                        }
-                    },
-                    onTimeout = { if (sniffing) { sniffing = false; sniffError = "没有解析到视频地址（规则可能已失效，或需要换线路）" } },
-                    timeoutMs = SniffTimeoutMs,
-                )
+            // d19：同一集在前几条线路上并发嗅探（每条一个隐藏 WebView，以线路为键），先拿到地址的胜出，其余随之撤掉；
+            // 某条超时就记失败、补上下一条。换集 / 重试时以集与重试次数为键整组重建。
+            val timeout = roadSniffTimeoutMs(race.candidates.size)
+            race.probing().forEach { (road, ep) ->
+                val page = req.roads.getOrNull(road)?.episodes?.getOrNull(ep)?.url
+                if (page != null) androidx.compose.runtime.key(episodeKey, attempt, road) {
+                    VideoSourceSniffer(
+                        pageUrl = page,
+                        rule = rule,
+                        onFound = { url -> onRoadFound(road, ep, url) },
+                        onTimeout = { if (race.winner == null) race.fail(road) },
+                        timeoutMs = timeout,
+                    )
+                }
             }
         },
         centerOverlay = {
-            val nextRoad = (req.road + 1).takeIf { it < req.roads.size }
-            val switchRoad = { r: Int -> repo.playAnime(req.item, req.roads, r, req.episode.coerceAtMost(req.roads[r].episodes.size - 1)) }
+            // d19：失败页只在所有线路都试过之后出现；线路由程序自动换，不再放「换线路」按钮。
             when {
                 sniffing -> Unit // d10：转圈由横屏播放器统一画
-                sniffError != null -> PlayerCenterMessage(sniffError!!) {
+                sniffError != null -> PlayerCenterMessage(sniffError) {
                     OverlayButton("重试") { attempt++ }
-                    if (nextRoad != null) OverlayButton("换线路") { switchRoad(nextRoad) }
                     OverlayButton("返回详情") { close() }
                 }
-                playback.error != null -> PlayerCenterMessage(playback.error!!) {
-                    OverlayButton("重新解析") { attempt++ }
-                    if (nextRoad != null) OverlayButton("换线路") { switchRoad(nextRoad) }
+                playback.error != null && !race.hasMore -> PlayerCenterMessage(playback.error!!) {
+                    OverlayButton("重试") { attempt++ }
                     OverlayButton("返回详情") { close() }
                 }
                 playback.buffering -> Unit
@@ -195,13 +218,14 @@ internal fun AnimePlayerScreen(model: HongguoViewModel) {
         },
         landscapeOnly = true,
         loading = sniffing,
-        loadingText = if (sniffing) "正在解析视频地址…" else null,
+        loadingText = if (sniffing) (if (race.switchedFrom != null) "正在切换线路…" else "正在选择最优线路…") else null,
+        hint = hint,
         panelVisible = panelOpen,
         onDismissPanel = { panelOpen = false },
         panel = {
             CouiLazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(vertical = 8.dp)) {
                 animeEpisodeItems(req.roads, req.road, highlight = req.episode,
-                    onRoad = { road -> repo.playAnime(req.item, req.roads, road, 0) }) { index -> repo.switchEpisode(index); panelOpen = false }
+                    onRoad = { road -> repo.playAnime(req.item, req.roads, road, 0, pinned = true) }) { index -> repo.switchEpisode(index); panelOpen = false }
             }
         },
         topActions = {
@@ -233,7 +257,7 @@ internal fun AnimePlayerScreen(model: HongguoViewModel) {
                     }
                 }
                 animeEpisodeItems(req.roads, req.road, highlight = req.episode,
-                    onRoad = { road -> repo.playAnime(req.item, req.roads, road, 0) }) { index -> repo.switchEpisode(index) }
+                    onRoad = { road -> repo.playAnime(req.item, req.roads, road, 0, pinned = true) }) { index -> repo.switchEpisode(index) }
             }
         },
     )

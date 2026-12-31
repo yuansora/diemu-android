@@ -52,7 +52,8 @@ class Sync17PosterReworkTest {
         assertTrue(code.contains("val spec = AppMotion.selectColorSpec()"))
         assertTrue(code.contains("?: appColors.backgroundWithCard"))
         // 子树始终包同一个 COUITheme，不因颜色到达而重建。
-        assertEquals(1, Regex("COUITheme\\(colors = colors\\)").findAll(code).count())
+        // d21 的 plainPage 分支（推荐详情白底）各自只包一层，所以整个文件有 2 处调用点。
+        assertEquals(2, Regex("COUITheme\\(colors = colors\\)").findAll(code).count())
     }
 
     @Test

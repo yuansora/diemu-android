@@ -99,6 +99,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -1296,7 +1297,7 @@ internal fun AboutSoftwareSection(modifier: Modifier = Modifier) {
             appVersion = BuildConfig.VERSION_NAME,
             // d22 元旦彩蛋：长按图标重播开屏胶片走格（任何一天都可，也是预览包的强制触发方式；关动画时不播）。
             icon = { androidx.compose.foundation.Image(painterResource(R.drawable.ic_logo), null, Modifier.fillMaxSize()
-                .pointerInput(Unit) { androidx.compose.foundation.gestures.detectTapGestures(onLongPress = { NewYearEgg.requestReplay(context) }) }
+                .pointerInput(Unit) { detectTapGestures(onLongPress = { NewYearEgg.requestReplay(context) }) }
                 .testTag("about_logo")) },
             modifier = Modifier.padding(top = 8.dp).testTag("about_app_info"),
         ) else Column(

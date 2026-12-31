@@ -186,6 +186,6 @@ class BangumiClient(private val http: OkHttpClient) {
 
     companion object {
         private const val Base = "https://api.bgm.tv"
-        const val UserAgent = "NHXXHNWAN/diemu-android (https://github.com/NHXXHNWAN/hongguo-android-COUI)"
+        const val UserAgent = "yuansora/diemu-android (https://github.com/yuansora/diemu-android)"
     }
 }

@@ -1,7 +1,7 @@
 ﻿param(
     [Parameter(Mandatory = $true)][string]$Apk,
     [string]$OutputDirectory = '../dist',
-    [string]$Repository = 'NHXXHNWAN/hongguo-android-COUI',
+    [string]$Repository = 'yuansora/diemu-android',
     [Parameter(Mandatory = $true)][string]$SigningFingerprintFile,
     [Parameter(Mandatory = $true)][string]$ReleaseNotesFile
 )

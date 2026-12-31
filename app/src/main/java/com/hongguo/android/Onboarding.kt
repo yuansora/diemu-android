@@ -105,7 +105,7 @@ internal class OnboardingFlow(private val store: OnboardingStore) {
     val active: Boolean get() = step != OnboardingStep.DONE
 }
 
-internal const val OPEN_SOURCE_URL = "https://github.com/NHXXHNWAN/hongguo-android-COUI"
+internal const val OPEN_SOURCE_URL = "https://github.com/yuansora/diemu-android"
 
 internal object StatementCopy {
     val APP_NAME: String = BuildConfig.APP_DISPLAY_NAME

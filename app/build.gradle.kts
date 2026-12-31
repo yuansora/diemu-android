@@ -20,11 +20,11 @@ android {
         applicationId = "com.hongguo.android"
         minSdk = 33
         targetSdk = 36
-        // 上游同步至 da69d7b（v0.9.3-beta.4 + #94）后的 COUI 版本；versionCode 必须高于上一版才能覆盖安装（sync1 = 62，COUI 第二十二轮 sync2 = 63，第二十三轮 sync3 = 64，第二十四轮 sync4 = 65，第二十五轮 sync5 = 66，第二十六轮 sync6 = 67，第二十七轮 sync7 = 68，第二十八轮 sync8 = 69，第二十九轮 sync9 = 70，第三十轮 sync10 = 71，第三十一轮 sync11 = 72，第三十二轮 sync12 = 73，第三十三轮 sync13 = 74，第三十四轮 sync14 = 75，第三十五轮 sync15 = 76，第三十六轮 sync16 = 77，第三十七轮 sync17 = 78，改名叠幕 rebrand1 = 79，rebrand2 = 80，rebrand2-d7 = 81，d8 = 83，d9 = 84，d10 = 85，d11 = 86，d12 = 87，d13 = 88，d14 = 89，d15 = 90，d16 = 91，d17 = 92，d18 = 93，d19 = 94，d20 = 95，d21 = 96，d22 = 97；82 留给 Hark 可能出的 d8 包）。
+        // 上游同步至 da69d7b（v0.9.3-beta.4 + #94）后的 COUI 版本；versionCode 必须高于上一版才能覆盖安装（sync1 = 62，COUI 第二十二轮 sync2 = 63，第二十三轮 sync3 = 64，第二十四轮 sync4 = 65，第二十五轮 sync5 = 66，第二十六轮 sync6 = 67，第二十七轮 sync7 = 68，第二十八轮 sync8 = 69，第二十九轮 sync9 = 70，第三十轮 sync10 = 71，第三十一轮 sync11 = 72，第三十二轮 sync12 = 73，第三十三轮 sync13 = 74，第三十四轮 sync14 = 75，第三十五轮 sync15 = 76，第三十六轮 sync16 = 77，第三十七轮 sync17 = 78，改名叠幕 rebrand1 = 79，rebrand2 = 80，rebrand2-d7 = 81，d8 = 83，d9 = 84，d10 = 85，d11 = 86，d12 = 87，d13 = 88，d14 = 89，d15 = 90，d16 = 91，d17 = 92，d18 = 93，d19 = 94，d20 = 95，d21 = 96，d22 = 97；97/98/99 已被测试版占用，叠幕正式版从 100 起）。
         versionCode = providers.gradleProperty("appVersionCode").orElse("97").get().toInt()
         versionName = providers.gradleProperty("appVersionName").orElse("0.9.3-beta.4-COUI").get()
-        buildConfigField("String", "UPDATE_REPOSITORY", "\"NHXXHNWAN/hongguo-android-COUI\"")
-        buildConfigField("String", "UPDATE_MANIFEST_URL", "\"https://github.com/NHXXHNWAN/hongguo-android-COUI/releases/latest/download/update.json\"")
+        buildConfigField("String", "UPDATE_REPOSITORY", "\"yuansora/diemu-android\"")
+        buildConfigField("String", "UPDATE_MANIFEST_URL", "\"https://github.com/yuansora/diemu-android/releases/latest/download/update.json\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // beta 10（用户 20:51 / 20:52 同意）：Sentry 崩溃 / ANR / 解析失败上报。DSN 只放本机 local.properties（已被 git 忽略），
         // 不进源码；没填就是空串，App 里整个不初始化。
@@ -62,9 +62,28 @@ android {
             buildConfigField("boolean", "HONGGUO_UPDATES", "false")
             // d12：叠幕品牌（我的/关于/空状态等不再出现红果 logo 与「红果账号」文案）。
             buildConfigField("boolean", "DIEMU_BRAND", "true")
-            // d13（用户 15:03「改版本号为0.01 …版本号后加上 beta N 的后缀」）：叠幕自己的版本号，测试版每轮 N+1。
-            // versionCode 仍按轮次递增（不能降，否则无法覆盖安装）。
-            versionName = providers.gradleProperty("diemuVersionName").orElse("0.01 beta 10").get()
+            // d13（用户 15:03「改版本号为0.01 …版本号后加上 beta N 的后缀」）：叠幕自己的版本号。
+            // 用户 2027-01-01 规则：推送到 GitHub 就是正式版，去掉 beta；小改动 +0.0.1（如 0.0.11、0.0.12），大改动 +0.1。
+            // versionCode 不能降，否则无法覆盖安装；97/98/99 已被测试版占用，叠幕正式版从 100 起。
+            versionCode = providers.gradleProperty("diemuVersionCode").orElse("100").get().toInt()
+            versionName = providers.gradleProperty("diemuVersionName").orElse("0.0.12").get()
+        }
+    }
+    // 正式签名：keystore 文件只由环境变量 HONGGUO_KEYSTORE_FILE 指定（GitHub Actions 从唯一的 secret
+    // HONGGUO_KEYSTORE_BASE64 解码到临时目录，见 .github/workflows/release.yml），keystore 本身不进仓库。
+    // 钥匙库 / 钥匙密码按维护者的选择设为固定公开值，不是机密；保护靠的是 keystore 文件不公开。
+    // 没设这个变量时 release 回落到本机 debug 签名，PR、fork 和本地构建也能编过——但这种包不能发布
+    // （工作流会校验证书指纹）。
+    val releaseKeystoreFile = providers.environmentVariable("HONGGUO_KEYSTORE_FILE").orNull
+    val hasReleaseSigning = !releaseKeystoreFile.isNullOrEmpty()
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseKeystoreFile!!)
+                storePassword = "hongguo-release"
+                keyAlias = "hongguo"
+                keyPassword = "hongguo-release"
+            }
         }
     }
     buildTypes {
@@ -75,6 +94,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            signingConfig = signingConfigs.getByName(if (hasReleaseSigning) "release" else "debug")
         }
         debug {
             applicationIdSuffix = ".uipreview"

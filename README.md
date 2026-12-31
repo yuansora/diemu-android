@@ -1,40 +1,63 @@
-# 红果独立版 · COUI
+# 叠幕
 
-> 已同步上游 [OOIUa/hongguo-android](https://github.com/OOIUa/hongguo-android) 至 `da69d7b`（v0.9.3-beta.4 + #94 观看热力图）：逻辑与新功能取上游，界面保留本 fork 的 COUI。
+叠幕（Diemu）是一个第三方开源 Android 影视 / 短剧客户端，界面用 [suqi8/COUI](https://github.com/suqi8/coui) 按 ColorOS 的风格做，重视顺滑的动效和真机手感。
 
-> **签名变更**：从 0.9.3-beta.4-COUI 起换用新的正式签名。0.8.8-COUI 及更早版本的用户需要先卸载旧版再安装（会清除本机应用数据），之后的版本都能覆盖升级。
+> 叠幕原名「红果独立版 · COUI」（hongguo-android-COUI），是 [OOIUa/hongguo-android](https://github.com/OOIUa/hongguo-android) 的 fork。改名后包名为 `com.diemu.android`。叠幕与红果短剧平台及其运营方没有任何关系。
 
-**hongguo-android-COUI** 是 [hongguo-android](https://github.com/OOIUa/hongguo-android) 的 Android fork，基于上游 v0.8.7（现已同步到上游 v0.9.3-beta.4 之后的 da69d7b），使用 [COUI 2.1.0](https://github.com/suqi8/coui)。这个 fork 优先打磨日常找剧、切页、续播和横竖屏观看的体验，让控件、动效和视觉风格一致，再逐步加入适合日常使用的小功能。
+## 关于内容来源
 
-## 目前的体验
+**叠幕不内置任何片源、规则、规则仓库、直播列表或 EPG 地址。** 所有资源都由用户自己导入、自己负责。应用只负责解析和播放用户添加的内容：
 
-- 提供「内容卡片」「暖白杂志」「沉浸暗场」三种页面布局，可搭配浅色、深色或跟随系统。新安装默认使用内容卡片布局，可在「我的 → 软件设置 → 外观设置」调整。
-- 手机使用 COUI 悬浮底栏，列表可以从胶囊后面滚过；宽屏主页面使用 COUI 侧栏。顶栏在支持背景模糊的页面取样页面内容，回退时使用清晰的主题底色。
-- 播放页统一控件圆角和图标比例，保留选集、清晰度、倍速、弹幕、横屏锁定和系统画中画。
-- 后续功能包括可管理的搜索历史、片单整理、字幕和弹幕偏好、无障碍及大屏适配，详见[路线图](docs/ROADMAP.md)。
+- 支持导入 Kazumi 规则、苹果CMS（JSON / XML）接口、TVBox 配置（含多仓、多站点选择与聚合搜索去重）。
+- 「推荐」页用公开的元数据接口（如 Bangumi、TVmaze、B 站番剧榜单）展示条目信息和海报，不提供播放地址。搜索会在用户自己添加的资源里查找。
+- 遇到验证码页面会交给用户自己处理，不会自动破解。
 
-## 下载与本地构建
+请只导入你有权使用的内容。
 
-在 [本 fork 的 Releases](https://github.com/NHXXHNWAN/hongguo-android-COUI/releases) 查看已发布版本。手机、平板需要 Android 13（API 33）及以上；TV 界面随通用包构建，维持上游交互。
+## 主要特性
 
-在 Windows 安装 JDK 21 和 Android SDK 37 后，从仓库根目录构建：
+- COUI 界面：悬浮底栏、设置页照 ColorOS 17 设置布局、统一材质和 16dp 边距。
+- 全局海报取色：主题色跟随首页轮播当前海报，所有页面同步变化，深色模式同样适配。
+- 「观看」页：继续观看、收藏、追更、观看统计；按「作品 + 集号」记进度，换线路或换源能接着播。
+- 换源对集与搜索纠错：「第十集 / EP10」「第二季 / S2」、简繁、拼音首字母等写法能互相匹配。
+- 可自定义的首页卡片（编辑页面）。
+- 崩溃上报（Sentry，可在设置里关闭）：只上报源类型、阶段、耗时和域名，不上报网址、搜索词和账号。
 
-```powershell
-.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest
+## 下载
+
+测试版和正式版见本仓库的 [Releases](https://github.com/yuansora/diemu-android/releases)。需要 Android 13（API 33）及以上。
+
+从旧版「红果独立版 · COUI」迁移：先覆盖安装最后一版红果独立版（桥接版），再安装叠幕，首次打开会自动导入观看记录、追剧进度、收藏、片单和设置（登录状态需要重新登录）。
+
+## 本地构建
+
+需要 JDK 21 和 Android SDK 37。在仓库根目录：
+
+```bash
+./gradlew :app:assembleDiemuDebug :app:testDiemuDebugUnitTest
 ```
 
-APK 输出到 `app/build/outputs/apk/debug/`。COUI fork 的正式更新指向自己的发布仓库，见[发布流程](RELEASING.md)。[更新日志](CHANGELOG.md)汇总了七次界面预览。[移植记录](PORTING_NOTES.md)保留历史实现和取舍；上游原版用法见 [v0.8.7 文档](https://github.com/OOIUa/hongguo-android/tree/v0.8.7)。
+APK 输出在 `app/build/outputs/apk/diemu/`。仓库同时保留 `hongguo` 和 `diemu` 两个 flavor。发布流程见 [RELEASING.md](RELEASING.md)，更新记录见 [CHANGELOG.md](CHANGELOG.md)。
 
-## Star History
+崩溃上报的 DSN 等本机配置只放在 `local.properties`，不进仓库。
 
-<a href="https://www.star-history.com/#NHXXHNWAN/hongguo-android-COUI&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=NHXXHNWAN/hongguo-android-COUI&type=Date&theme=dark" />
-    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=NHXXHNWAN/hongguo-android-COUI&type=Date" />
-    <img alt="hongguo-android-COUI Star History" src="https://api.star-history.com/svg?repos=NHXXHNWAN/hongguo-android-COUI&type=Date" />
-  </picture>
-</a>
+## 致谢
 
-## 致谢与许可
+叠幕基于以下项目修改，或参考了它们的实现，感谢各位维护者：
 
-感谢上游项目和 [COUI](https://github.com/suqi8/coui) 的维护者。源码按 [GPL-3.0-only](LICENSE) 提供；第三方许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- [OOIUa/hongguo-android](https://github.com/OOIUa/hongguo-android)：原项目，叠幕 fork 自它（GPL-3.0-only）
+- [sunnysky123/hongguo-web](https://github.com/sunnysky123/hongguo-web)：协议与媒体核心（MIT，许可文本在 `app/src/main/assets/licenses/hongguo-web-MIT.txt`）
+- [jackotom/hongguo-drama](https://github.com/jackotom/hongguo-drama)：PureSign / Sm3 / WebSource 的实现来源（GPL-3.0）
+- [tsukiyo-zero/hongguoTV](https://github.com/tsukiyo-zero/hongguoTV)：账号协议、评论接口参考（GPL-3.0-only）
+- [charlie901208/HGTV](https://github.com/charlie901208/HGTV)：账号设备与登录参考（GPL-3.0-only）
+- [pan8664716/HGTV](https://github.com/pan8664716/HGTV)：账号接口与解析参考（GPL-3.0-only）
+- [Amor5207/lvguo-core](https://github.com/Amor5207/lvguo-core)：分集请求与评论字段参考（GPL-3.0）
+- [suqi8/coui](https://github.com/suqi8/coui)：ColorOS 风格 Compose 组件库
+- [Predidit/Kazumi](https://github.com/Predidit/Kazumi)：规则格式与解析行为参考，叠幕用 Kotlin 重新实现，未复制 Dart 代码（GPL-3.0）
+- [jsoup](https://jsoup.org/)：HTML 解析（MIT，许可文本在 `app/src/main/assets/licenses/jsoup-MIT.txt`）
+- [Bangumi 番组计划 API](https://github.com/bangumi/api)、[TVmaze API](https://www.tvmaze.com/api)：「推荐」页的条目元数据与海报
+- AndroidX Media3 / ExoPlayer、Coil、OkHttp、Gson、Sentry Android SDK 等开源库（各自许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）
+
+## 许可
+
+叠幕按 [GPL-3.0-only](LICENSE) 开源。第三方来源和许可的完整说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

@@ -77,17 +77,50 @@ internal fun DiemuTintSettings(state: HongguoUiState, model: HongguoViewModel) {
     }
 }
 
+/** d21（用户 2026-12-31 18:16，录发布视频要干净画面）：外观 → 显示，文字项。 */
+@Composable
+internal fun DiemuDisplaySettings() {
+    SettingsGroup(title = "显示", footer = "开启后整个 App 不显示状态栏，从屏幕顶部下滑可临时呼出。") {
+        item {
+            SwitchPreference(
+                title = "隐藏状态栏",
+                checked = DiemuPrefs.hideStatusBar,
+                modifier = Modifier.testTag("hide_status_bar"),
+                onCheckedChange = DiemuPrefs::updateHideStatusBar,
+            )
+        }
+    }
+}
+
+/** d21：推荐里外文标题 / 简介的设备端翻译（ML Kit），默认关。 */
+@Composable
+internal fun DiemuTranslateSettings() {
+    SettingsGroup(title = "翻译", footer = "开启后首次使用会从 Google 下载英译中、日译中两个离线模型（每个约 30 MB，仅 Wi‑Fi 下载）；之后在本机翻译，不上传内容。模型下载不了时保持原文。") {
+        item {
+            SwitchPreference(
+                title = "外文标题翻译成中文",
+                summary = "推荐里没有中文名的作品，用本机翻译显示中文标题和简介",
+                checked = DiemuPrefs.translate,
+                modifier = Modifier.testTag("translate_switch"),
+                onCheckedChange = DiemuPrefs::updateTranslate,
+            )
+        }
+    }
+}
+
 @Composable
 internal fun DiemuHomeSettings(model: HongguoViewModel) {
-    var showModules by remember { mutableStateOf(false) }
+    // d21（用户「首页模块不要改成这种 要的是capy那种」）：开关列表 sheet 删掉，入口直接进当前主页的「编辑页面」。
+    val homeState = rememberHomeSourceState()
+    val pageKey = homeState.current.encode()
     SettingsGroup(title = "首页") {
         item {
             ArrowPreference(
                 title = "首页模块",
-                summary = "显示哪些、按什么顺序",
-                endActions = { SettingsValueText("${DiemuPrefs.homeLayout.visible.size} / ${HomeModule.entries.size}") },
+                summary = "编辑当前主页的组件、顺序和视图",
+                endActions = { SettingsValueText(homeState.currentName) },
                 modifier = Modifier.testTag("home_modules"),
-                onClick = { showModules = true },
+                onClick = { openPageEditor(model, pageKey) },
             )
         }
         // d11：「默认启动页」与「内容模式」合成「主页源」——首页只有一个，显示主页源的内容，冷启动直接打开它。
@@ -130,88 +163,6 @@ internal fun DiemuHomeSettings(model: HongguoViewModel) {
             )
         }
     }
-    HomeModulesSheet(showModules) { showModules = false }
-}
-
-/** 首页模块：每行一个开关，长按右侧把手上下拖动排序（ColorOS 设置里「拖动排序」的手势）。 */
-@Composable
-internal fun HomeModulesSheet(show: Boolean, onDismiss: () -> Unit) {
-    OverlayBottomSheet(show = show, title = "首页模块", onDismissRequest = onDismiss, enableNestedScroll = false) {
-        val layout = DiemuPrefs.homeLayout
-        val rowHeight = 64.dp
-        val rowPx = with(LocalDensity.current) { rowHeight.toPx() }
-        var dragging by remember { mutableStateOf<HomeModule?>(null) }
-        var dragOffset by remember { mutableFloatStateOf(0f) }
-        val haptic = LocalHapticFeedback.current
-        Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-            Card(Modifier.fillMaxWidth()) {
-                Column {
-                    layout.order.forEach { module -> androidx.compose.runtime.key(module) {
-                        val isDragging = dragging == module
-                        val current by rememberUpdatedState(DiemuPrefs.homeLayout)
-                        Box(
-                            Modifier.fillMaxWidth().height(rowHeight)
-                                .zIndex(if (isDragging) 1f else 0f)
-                                .graphicsLayer {
-                                    translationY = if (isDragging) dragOffset else 0f
-                                    // d11 录屏 59/593cc4… 00:27–00:39：拖起的行原来没有底，文字透过去和下面的行叠在一起，阴影画在
-                                    // 透明矩形上成了白条。拖起时给它卡片实底 + 同圆角的阴影，轻微放大，像 COUI 列表的抬起态。
-                                    shadowElevation = if (isDragging) 6.dp.toPx() else 0f
-                                    shape = SquircleShape(DiemuMaterial.CardRadius)
-                                    scaleX = if (isDragging) 1.02f else 1f
-                                    scaleY = if (isDragging) 1.02f else 1f
-                                }
-                                .then(if (isDragging) Modifier.background(COUITheme.colorScheme.cardBackground, SquircleShape(DiemuMaterial.CardRadius)) else Modifier)
-                                .testTag("home_module_${module.key}"),
-                        ) {
-                            BasicComponent(
-                                title = module.label,
-                                cardListPosition = io.github.suqi8.coui.kmp.basic.CardListPosition.Middle,
-                                endActions = {
-                                    Switch(
-                                        checked = layout.isShown(module),
-                                        onCheckedChange = { DiemuPrefs.updateHomeLayout(current.toggled(module, it)) },
-                                    )
-                                    Box(
-                                        Modifier.padding(start = 12.dp).size(32.dp)
-                                            .pointerInput(module) {
-                                                detectDragGesturesAfterLongPress(
-                                                    onDragStart = {
-                                                        dragging = module; dragOffset = 0f
-                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    },
-                                                    onDragEnd = { dragging = null; dragOffset = 0f },
-                                                    onDragCancel = { dragging = null; dragOffset = 0f },
-                                                    onDrag = { change, amount ->
-                                                        change.consume()
-                                                        dragOffset += amount.y
-                                                        val steps = (dragOffset / rowPx).toInt()
-                                                        if (steps != 0) {
-                                                            // 读实时布局（不是上一次重组时的快照）：快速连拖时多次事件在一次重组之间到来，
-                                                            // 用旧快照会把行算回原位，松手后跳到第一位（录屏 00:35）。
-                                                            val live = DiemuPrefs.homeLayout
-                                                            val before = live.order.indexOf(module)
-                                                            val moved = live.moved(module, steps)
-                                                            val after = moved.order.indexOf(module)
-                                                            if (after != before) {
-                                                                DiemuPrefs.updateHomeLayout(moved)
-                                                                dragOffset -= (after - before) * rowPx
-                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                            }
-                                                        }
-                                                    },
-                                                )
-                                            },
-                                    ) { DragHandleGlyph() }
-                                },
-                            )
-                        }
-                    } }
-                }
-            }
-            PagerFooterPreference(summary = "长按右侧把手上下拖动可调整顺序，改完立即生效。", withExtraMarginBottom = false)
-        }
-    }
 }
 
 @Composable
@@ -226,5 +177,41 @@ private fun DragHandleGlyph() {
             val y = cy + i * gap
             drawLine(color, Offset(x0, y), Offset(x0 + w, y), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
         }
+    }
+}
+
+
+/** d21：「隐藏状态栏」开着时，任何页面切换 / 播放器开关 / 回到前台之后都把状态栏收起（下滑临时呼出）。 */
+@Composable
+internal fun HideStatusBarEffect(vararg keys: Any?) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    val hide = DiemuPrefs.hideStatusBar
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    fun apply() {
+        val window = (view.context as? android.app.Activity)?.window ?: return
+        val c = androidx.core.view.WindowCompat.getInsetsController(window, view)
+        if (hide) {
+            c.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            c.hide(androidx.core.view.WindowInsetsCompat.Type.statusBars())
+        }
+    }
+    // 关掉时只在「刚从开切到关」那一次放出状态栏，不干扰播放器自己隐藏系统栏。
+    val wasHidden = androidx.compose.runtime.remember { booleanArrayOf(false) }
+    androidx.compose.runtime.LaunchedEffect(hide) {
+        if (!hide && wasHidden[0]) (view.context as? android.app.Activity)?.window?.let {
+            androidx.core.view.WindowCompat.getInsetsController(it, view).show(androidx.core.view.WindowInsetsCompat.Type.statusBars())
+        }
+        wasHidden[0] = hide
+    }
+    androidx.compose.runtime.LaunchedEffect(hide, *keys) {
+        if (!hide) return@LaunchedEffect
+        apply()
+        // 主题的 LaunchedEffect 同一帧也会改系统栏，稍后再收一次。
+        kotlinx.coroutines.delay(350); if (hide) apply()
+    }
+    androidx.compose.runtime.DisposableEffect(lifecycle, hide) {
+        val o = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME && hide) apply() }
+        lifecycle.addObserver(o)
+        onDispose { lifecycle.removeObserver(o) }
     }
 }

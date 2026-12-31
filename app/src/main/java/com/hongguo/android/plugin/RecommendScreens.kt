@@ -1,5 +1,7 @@
 package com.hongguo.android.plugin
 
+import com.hongguo.android.pageEngine
+import com.hongguo.android.openPageEditor
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.unit.sp
@@ -117,13 +119,18 @@ internal fun RecommendHome(model: HongguoViewModel, providerId: String) {
     com.hongguo.android.CarouselTintSeed(slides, pager)
     val height = rememberCinemaCarouselHeight()
     val open: (RecItem) -> Unit = { rec.selected = it; model.openPluginShared(AppTab.REC_DETAIL, it.cover) }
+    val pageKey = RecommendHomeSource.encode()
+    val pageSlots = remember(sections) { sections.map { section -> recSectionSlot(section, open) { rec.selectedSection = it; model.selectTab(AppTab.REC_LIST) } } }
+    com.hongguo.android.RegisterPage(pageKey, provider?.name ?: "推荐", pageSlots)
+    val pageConfig = com.hongguo.android.pageConfigOf(pageKey, pageSlots)
+    val showCarousel = pageConfig.carousel && slides.isNotEmpty()
     androidx.compose.runtime.CompositionLocalProvider(LocalPluginSharedKey provides pluginSharedKey(AppTab.REC_DETAIL)) { CinemaHomePage(
         list = list,
         tone = tone,
         title = provider?.name ?: "推荐",
         pill = null,
         fadeDistance = height,
-        overImage = slides.isNotEmpty(),
+        overImage = showCarousel,
         modifier = Modifier.testTag("rec_home"),
         actions = { tint ->
             IconButton(onClick = { model.openPlayHistory() }, modifier = Modifier.testTag("rec_history")) {
@@ -131,7 +138,7 @@ internal fun RecommendHome(model: HongguoViewModel, providerId: String) {
             }
         },
     ) {
-        if (slides.isEmpty()) item(key = "spacer") { Spacer(Modifier.statusBarsPadding().height(56.dp)) }
+        if (!showCarousel) item(key = "spacer") { Spacer(Modifier.statusBarsPadding().height(56.dp)) }
         else item(key = "carousel") {
             CinemaCarousel(slides, pager, list, height, tone, onClick = { i -> slideItems.getOrNull(i)?.let(open) },
                 slideModifier = { com.hongguo.android.sharedContainerSourceModifier(pluginSharedKey(AppTab.REC_DETAIL)) })
@@ -145,32 +152,8 @@ internal fun RecommendHome(model: HongguoViewModel, providerId: String) {
             }
         }
         // d19（照卡皮巴拉播放器录屏的分区顺序）：趋势排名 → 热门剧集 / 电影 / 动画 / 国产剧 → 全球口碑 → 追番日历 → 综艺 → 按分类浏览。
-        // 取不到数据的分区整块不出；数据还在读时先给两行骨架。
-        sections.forEach { section ->
-            item(key = "sec_${section.key}") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("rec_row")) {
-                    CinemaSectionHeader(section.title, onMore = if (section.style == RecSectionStyle.CATEGORIES) null else ({
-                        rec.selectedSection = section; model.selectTab(AppTab.REC_LIST) }))
-                    when (section.style) {
-                        RecSectionStyle.RANKED -> CinemaRow(section.items, key = { "${section.key}_${it.providerId}_${it.id}" }) { i, item ->
-                            RecRankedCard(i + 1, item, onClick = { open(item) })
-                        }
-                        RecSectionStyle.WIDE -> CinemaRow(section.items, key = { "${section.key}_${it.providerId}_${it.id}" }) { _, item ->
-                            RecWideCard(item, onClick = { open(item) })
-                        }
-                        RecSectionStyle.FEATURE -> CinemaRow(section.items, key = { "${section.key}_${it.providerId}_${it.id}" }) { _, item ->
-                            RecWideCard(item, onClick = { open(item) }, width = 300.dp, showSummary = false)
-                        }
-                        RecSectionStyle.CALENDAR -> RecCalendar(section, open)
-                        RecSectionStyle.CATEGORIES -> CinemaRow(section.categories, key = { "cat_${it.first}" }) { _, (genre, items) ->
-                            com.hongguo.android.CinemaCategoryCard(genre, items.firstOrNull { it.backdrop.isNotBlank() }?.backdrop ?: items.first().cover,
-                                onClick = { rec.selectedSection = RecSection("cat_$genre", genre, RecSectionStyle.WIDE, items); model.selectTab(AppTab.REC_LIST) },
-                                width = 160.dp, subtitle = "${items.size} 部", modifier = Modifier.testTag("rec_category"))
-                        }
-                    }
-                }
-            }
-        }
+        // 取不到数据的分区整块不出。d21：分区交给页面编辑引擎（默认 = 原样式、原顺序；用户可换视图、排序、增删）。
+        if (sections.isNotEmpty()) pageEngine(pageConfig, pageSlots) { openPageEditor(model, pageKey) }
         if (credit.isNotBlank() && sections.isNotEmpty()) item(key = "credit") {
             Text(credit, Modifier.padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin), style = COUITheme.textStyles.bodyXS,
                 color = COUITheme.colorScheme.labelTertiary)
@@ -281,7 +264,7 @@ internal fun UnifiedRecommendSearch(query: String, model: HongguoViewModel, sour
     val bangumi = rememberBangumi()
     val meta by bangumi.meta.collectAsStateWithLifecycle()
     val keyword = query.trim()
-    val recSources = remember(blocked) { RecommendProviders.filter { it.id !in blocked } }
+    val recSources = remember(blocked) { RecommendProviders.filter { it.id !in blocked && it.id != BilibiliRecommend.id && it.id != AniListRecommend.id } }
     val hasRules = rules.any { it.enabled }
     val hasSites = sites.any { it.enabled && !it.isAggregate && it.searchable }
     var timedOut by remember(keyword) { mutableStateOf(false) }
@@ -476,6 +459,8 @@ internal fun RecommendDetailScreen(model: HongguoViewModel) {
         modifier = Modifier.testTag("rec_detail"),
         year = item.year,
         tvmazeId = item.id.takeIf { item.providerId == "tvmaze" },
+        // d21：推荐详情白底（照卡皮巴拉 0–25s：海报全宽向下渐隐成白）。
+        plainPage = true,
         actions = {
             com.hongguo.android.CinemaRoundAction(COUIIcons.Search, "换关键词", onClick = changeKeyword)
         },
@@ -665,6 +650,48 @@ internal fun RecommendListScreen(model: HongguoViewModel) {
                             }
                             repeat(3 - chunk.size) { Spacer(Modifier.weight(1f)) }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+/** d21：推荐分区 → 页面编辑引擎的数据块（默认渲染 = d19 的原样式）。 */
+private fun recSectionSlot(section: RecSection, open: (RecItem) -> Unit, openList: (RecSection) -> Unit): com.hongguo.android.PageSlot {
+    val providers = (section.items + section.categories.flatMap { it.second }).map { it.providerId }.distinct()
+        .mapNotNull { recommendProvider(it)?.name }.joinToString(" / ")
+    val cards = section.items.map { item ->
+        com.hongguo.android.PageCard("${item.providerId}_${item.id}", item.title, item.year, item.score, item.cover, item.backdrop,
+            item.summary, item.subtitle, onClick = { open(item) })
+    }
+    val onMore = if (section.style == RecSectionStyle.CATEGORIES) null else ({ openList(section) })
+    val kind = when {
+        section.items.isNotEmpty() && section.items.all { it.anime } -> "动画"
+        section.key.contains("movie") -> "电影"
+        else -> "剧集"
+    }
+    return com.hongguo.android.PageSlot(section.key, section.title, listOf(providers, section.title).filter { it.isNotBlank() }.joinToString(" · "),
+        cards, onMore = onMore, kind = kind) { prefix ->
+        item(key = prefix) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("rec_row")) {
+                CinemaSectionHeader(section.title, onMore = onMore)
+                when (section.style) {
+                    RecSectionStyle.RANKED -> CinemaRow(section.items, key = { "${section.key}_${it.providerId}_${it.id}" }) { i, item ->
+                        RecRankedCard(i + 1, item, onClick = { open(item) })
+                    }
+                    RecSectionStyle.WIDE -> CinemaRow(section.items, key = { "${section.key}_${it.providerId}_${it.id}" }) { _, item ->
+                        RecWideCard(item, onClick = { open(item) })
+                    }
+                    RecSectionStyle.FEATURE -> CinemaRow(section.items, key = { "${section.key}_${it.providerId}_${it.id}" }) { _, item ->
+                        RecWideCard(item, onClick = { open(item) }, width = 300.dp, showSummary = false)
+                    }
+                    RecSectionStyle.CALENDAR -> RecCalendar(section, open)
+                    RecSectionStyle.CATEGORIES -> CinemaRow(section.categories, key = { "cat_${it.first}" }) { _, (genre, items) ->
+                        com.hongguo.android.CinemaCategoryCard(genre, items.firstOrNull { it.backdrop.isNotBlank() }?.backdrop ?: items.first().cover,
+                            onClick = { openList(RecSection("cat_$genre", genre, RecSectionStyle.WIDE, items)) },
+                            width = 160.dp, subtitle = "${items.size} 部", modifier = Modifier.testTag("rec_category"))
                     }
                 }
             }

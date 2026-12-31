@@ -20,8 +20,8 @@ android {
         applicationId = "com.hongguo.android"
         minSdk = 33
         targetSdk = 36
-        // 上游同步至 da69d7b（v0.9.3-beta.4 + #94）后的 COUI 版本；versionCode 必须高于上一版才能覆盖安装（sync1 = 62，COUI 第二十二轮 sync2 = 63，第二十三轮 sync3 = 64，第二十四轮 sync4 = 65，第二十五轮 sync5 = 66，第二十六轮 sync6 = 67，第二十七轮 sync7 = 68，第二十八轮 sync8 = 69，第二十九轮 sync9 = 70，第三十轮 sync10 = 71，第三十一轮 sync11 = 72，第三十二轮 sync12 = 73，第三十三轮 sync13 = 74，第三十四轮 sync14 = 75，第三十五轮 sync15 = 76，第三十六轮 sync16 = 77，第三十七轮 sync17 = 78，改名叠幕 rebrand1 = 79，rebrand2 = 80，rebrand2-d7 = 81，d8 = 83，d9 = 84，d10 = 85，d11 = 86，d12 = 87，d13 = 88，d14 = 89，d15 = 90，d16 = 91，d17 = 92，d18 = 93，d19 = 94，d20 = 95；82 留给 Hark 可能出的 d8 包）。
-        versionCode = providers.gradleProperty("appVersionCode").orElse("95").get().toInt()
+        // 上游同步至 da69d7b（v0.9.3-beta.4 + #94）后的 COUI 版本；versionCode 必须高于上一版才能覆盖安装（sync1 = 62，COUI 第二十二轮 sync2 = 63，第二十三轮 sync3 = 64，第二十四轮 sync4 = 65，第二十五轮 sync5 = 66，第二十六轮 sync6 = 67，第二十七轮 sync7 = 68，第二十八轮 sync8 = 69，第二十九轮 sync9 = 70，第三十轮 sync10 = 71，第三十一轮 sync11 = 72，第三十二轮 sync12 = 73，第三十三轮 sync13 = 74，第三十四轮 sync14 = 75，第三十五轮 sync15 = 76，第三十六轮 sync16 = 77，第三十七轮 sync17 = 78，改名叠幕 rebrand1 = 79，rebrand2 = 80，rebrand2-d7 = 81，d8 = 83，d9 = 84，d10 = 85，d11 = 86，d12 = 87，d13 = 88，d14 = 89，d15 = 90，d16 = 91，d17 = 92，d18 = 93，d19 = 94，d20 = 95，d21 = 96；82 留给 Hark 可能出的 d8 包）。
+        versionCode = providers.gradleProperty("appVersionCode").orElse("96").get().toInt()
         versionName = providers.gradleProperty("appVersionName").orElse("0.9.3-beta.4-COUI").get()
         buildConfigField("String", "UPDATE_REPOSITORY", "\"NHXXHNWAN/hongguo-android-COUI\"")
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"https://github.com/NHXXHNWAN/hongguo-android-COUI/releases/latest/download/update.json\"")
@@ -59,7 +59,7 @@ android {
             buildConfigField("boolean", "DIEMU_BRAND", "true")
             // d13（用户 15:03「改版本号为0.01 …版本号后加上 beta N 的后缀」）：叠幕自己的版本号，测试版每轮 N+1。
             // versionCode 仍按轮次递增（不能降，否则无法覆盖安装）。
-            versionName = "0.01 beta 8"
+            versionName = "0.01 beta 9"
         }
     }
     buildTypes {
@@ -91,7 +91,7 @@ android {
     }
     buildFeatures { compose = true; buildConfig = true }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
-    testOptions { unitTests.isReturnDefaultValues = true }
+    testOptions { unitTests.isReturnDefaultValues = true; unitTests.isIncludeAndroidResources = true }
 }
 
 dependencies {
@@ -111,6 +111,8 @@ dependencies {
     // + 平台自带的 javax.xml.xpath（XPath 1.0）。
     implementation("androidx.media3:media3-exoplayer-hls:1.8.0")
     implementation("org.jsoup:jsoup:1.18.3")
+    // d21：推荐外文标题的本机翻译（可选，默认关；模型首次使用时从 Google 下载）。
+    implementation("com.google.mlkit:translate:17.0.3")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // d17：TVBox jar 爬虫插件普遍直接用宿主的 Gson。
@@ -140,6 +142,9 @@ dependencies {
     testImplementation("org.json:json:20240303")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
+    // d21：卡片视图截图对照（Robolectric 原生图形渲染 Compose，和卡皮巴拉参考帧并排自查）。
+    testImplementation("org.robolectric:robolectric:4.16")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test:rules:1.7.0")

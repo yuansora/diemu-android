@@ -1,5 +1,8 @@
 package com.hongguo.android.plugin
 
+import com.hongguo.android.pageEngine
+import com.hongguo.android.openPageEditor
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.Alignment
@@ -124,6 +127,68 @@ internal fun AnimeCinemaHome(model: HongguoViewModel, kind: PluginPageKind) {
     val list = rememberLazyListState()
     val tone = cinemaPageTone(null)
     val openSources = { model.selectTab(AppTab.SOURCE_MANAGER) }
+    val pageKey = HomeSource(HomeSourceKind.ANIME, ruleName).encode()
+    val pageSlots = remember(history, recents, meta, ruleName) { listOf(
+        com.hongguo.android.PageSlot("continue", "继续观看", "$shownName · 观看记录", history.take(12).map { entry ->
+            com.hongguo.android.PageCard(entry.id, entry.title, subtitle = entry.episodeName, poster = coverOf(entry.title),
+                progress = if (entry.durationMs > 0) entry.positionMs.toFloat() / entry.durationMs else 0f, onClick = {
+                    repo.openAnimeSubject(entry.title, meta[entry.title.trim()], AnimeSearchItem(entry.ruleName, entry.title, entry.src), entry.road)
+                    model.openPluginShared(AppTab.ANIME_DETAIL, coverOf(entry.title).ifBlank { null })
+                })
+        }, kind = "动画") { p ->
+            if (history.isNotEmpty()) item(key = p) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CinemaSectionHeader("继续观看", count = history.size)
+                CinemaRow(history.take(12), key = { it.id }) { _, entry ->
+                    CinemaContinueCard(
+                        title = entry.title,
+                        subtitle = entry.episodeName,
+                        cover = coverOf(entry.title),
+                        progress = if (entry.durationMs > 0) entry.positionMs.toFloat() / entry.durationMs else null,
+                        badge = if (entry.durationMs > 0) cinemaClock((entry.durationMs - entry.positionMs).coerceAtLeast(0)) else null,
+                        onClick = {
+                            repo.openAnimeSubject(entry.title, meta[entry.title.trim()],
+                                AnimeSearchItem(entry.ruleName, entry.title, entry.src), entry.road)
+                            model.openPluginShared(AppTab.ANIME_DETAIL, coverOf(entry.title).ifBlank { null })
+                        },
+                        modifier = Modifier.testTag("anime_continue"),
+                    )
+                }
+            }
+        }
+        },
+        com.hongguo.android.PageSlot("recent", "最近看过", "$shownName · 最近看过", recents.map { recent ->
+            val subject = meta[recent.title.trim()]
+            com.hongguo.android.PageCard(recent.key, recent.title, subject?.airDate?.take(4).orEmpty(), subject?.score ?: 0.0, poster = coverOf(recent.title),
+                summary = subject?.summary.orEmpty(), onClick = {
+                    com.hongguo.android.SearchRecents.record(recent)
+                    repo.openAnimeSubject(recent.title, subject, AnimeSearchItem(ruleName, recent.title, recent.id))
+                    model.openPluginShared(AppTab.ANIME_DETAIL, coverOf(recent.title).ifBlank { null })
+                })
+        }, kind = "动画") { p ->
+            if (recents.isNotEmpty()) item(key = p) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CinemaSectionHeader("最近看过", count = recents.size)
+                CinemaRow(recents, key = { it.key }) { _, recent ->
+                    val subject = meta[recent.title.trim()]
+                    CinemaPosterCard(
+                        title = recent.title,
+                        subtitle = subject?.let { s -> listOfNotNull(s.airDate.take(4).ifBlank { null }, s.score.takeIf { it > 0 }?.let { "★ %.1f".format(it) }).joinToString(" · ") },
+                        cover = coverOf(recent.title),
+                        onClick = {
+                            com.hongguo.android.SearchRecents.record(recent)
+                            repo.openAnimeSubject(recent.title, subject, AnimeSearchItem(ruleName, recent.title, recent.id))
+                            model.openPluginShared(AppTab.ANIME_DETAIL, coverOf(recent.title).ifBlank { null })
+                        },
+                        modifier = Modifier.testTag("anime_recent"),
+                    )
+                }
+            }
+        }
+        },
+    ) }
+    com.hongguo.android.RegisterPage(pageKey, shownName, pageSlots)
+    val pageConfig = com.hongguo.android.pageConfigOf(pageKey, pageSlots)
     androidx.compose.runtime.CompositionLocalProvider(LocalPluginSharedKey provides pluginSharedKey(AppTab.ANIME_DETAIL)) { CinemaHomePage(
         list = list,
         tone = tone,
@@ -161,45 +226,8 @@ internal fun AnimeCinemaHome(model: HongguoViewModel, kind: PluginPageKind) {
                 }
             }
         }
-        if (history.isNotEmpty()) item(key = "continue") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                CinemaSectionHeader("继续观看", count = history.size)
-                CinemaRow(history.take(12), key = { it.id }) { _, entry ->
-                    CinemaContinueCard(
-                        title = entry.title,
-                        subtitle = entry.episodeName,
-                        cover = coverOf(entry.title),
-                        progress = if (entry.durationMs > 0) entry.positionMs.toFloat() / entry.durationMs else null,
-                        badge = if (entry.durationMs > 0) cinemaClock((entry.durationMs - entry.positionMs).coerceAtLeast(0)) else null,
-                        onClick = {
-                            repo.openAnimeSubject(entry.title, meta[entry.title.trim()],
-                                AnimeSearchItem(entry.ruleName, entry.title, entry.src), entry.road)
-                            model.openPluginShared(AppTab.ANIME_DETAIL, coverOf(entry.title).ifBlank { null })
-                        },
-                        modifier = Modifier.testTag("anime_continue"),
-                    )
-                }
-            }
-        }
-        if (recents.isNotEmpty()) item(key = "recent") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                CinemaSectionHeader("最近看过", count = recents.size)
-                CinemaRow(recents, key = { it.key }) { _, recent ->
-                    val subject = meta[recent.title.trim()]
-                    CinemaPosterCard(
-                        title = recent.title,
-                        subtitle = subject?.let { s -> listOfNotNull(s.airDate.take(4).ifBlank { null }, s.score.takeIf { it > 0 }?.let { "★ %.1f".format(it) }).joinToString(" · ") },
-                        cover = coverOf(recent.title),
-                        onClick = {
-                            com.hongguo.android.SearchRecents.record(recent)
-                            repo.openAnimeSubject(recent.title, subject, AnimeSearchItem(ruleName, recent.title, recent.id))
-                            model.openPluginShared(AppTab.ANIME_DETAIL, coverOf(recent.title).ifBlank { null })
-                        },
-                        modifier = Modifier.testTag("anime_recent"),
-                    )
-                }
-            }
-        }
+        // d21：继续观看 / 最近看过交给页面编辑引擎（这条规则里真实看过的作品；默认 = 原样式）。
+        pageEngine(pageConfig, pageSlots) { openPageEditor(model, pageKey) }
         val hasWorks = history.isNotEmpty() || recents.isNotEmpty()
         item(key = "rule_note") {
             Box(Modifier.fillMaxWidth().padding(top = if (!hasWorks) 40.dp else 8.dp), contentAlignment = Alignment.Center) {

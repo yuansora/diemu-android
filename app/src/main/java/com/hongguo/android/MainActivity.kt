@@ -124,6 +124,7 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.TV_UI && TvMode.redirectFromPhoneIfNeeded(this)) return
         OfflineDownloadManager.get(this)
         DiemuPrefs.init(this)
+        MlTranslate.install()
         SourceCustom.init(this)
         SearchRecents.init(this)
         if (intent?.getBooleanExtra(OfflineDownloadService.EXTRA_OPEN_DOWNLOADS, false) == true) {
@@ -219,6 +220,8 @@ class MainActivity : ComponentActivity() {
             // 第二十七轮：主题色在最外层提供一次，嵌套的 HongguoTheme（播放器、沉浸暗场、宽屏）都继承。
             val themeAccentFamily = rememberThemeAccentFamily(state.themeAccent)
             CompositionLocalProvider(LocalThemeAccent provides themeAccentFamily, LocalPosterTintEnabled provides state.detailPosterTint) {
+            // d21「隐藏状态栏」：主题 / 播放器每次改系统栏后再收一次（播放器关闭时会整体 show 回来）。
+            HideStatusBarEffect(state.tab, state.playerOpen, showDetailPage)
             val statusBarPictureLight = !updateDarkWindow && !isWideLayout() && startupRoute == StartupLoginRoute.HOME &&
                 showDetailPage && detailPictureUnderBar && detailPictureLight
             HongguoTheme(layout, dark = dark, windowDark = dark || feedDark || updateDarkWindow, statusBarOverPicture = statusBarOverPicture,
@@ -604,6 +607,7 @@ class MainActivity : ComponentActivity() {
                                             AppTab.VOD_DETAIL -> com.hongguo.android.plugin.VodDetailScreen(model)
                                             AppTab.REC_DETAIL -> com.hongguo.android.plugin.RecommendDetailScreen(model)
                                             AppTab.REC_LIST -> com.hongguo.android.plugin.RecommendListScreen(model)
+                                            AppTab.PAGE_EDITOR -> PageEditorScreen(model)
                                             AppTab.VOD_PLAYER -> com.hongguo.android.plugin.VodPlayerScreen(model)
                                             AppTab.ANIME_SEARCH -> com.hongguo.android.plugin.AnimeBrowseScreen(model, com.hongguo.android.plugin.PluginPageKind.Results)
                                         }

@@ -88,12 +88,14 @@ enum class AppTab {
     REC_DETAIL,
     // d19：推荐分区的完整列表。
     REC_LIST,
+    // d21：页面编辑（卡皮巴拉式「编辑页面」）。
+    PAGE_EDITOR,
 }
 
 /** sync17-d7：插件源页面，返回目标记在 [HongguoViewModel] 的 pluginOrigins 里。 */
 fun AppTab.isPluginPage(): Boolean = when (this) {
     AppTab.SOURCE_MANAGER, AppTab.ANIME_HUB, AppTab.ANIME_DETAIL, AppTab.ANIME_PLAYER,
-    AppTab.VOD_HUB, AppTab.VOD_CATEGORY, AppTab.VOD_DETAIL, AppTab.VOD_PLAYER, AppTab.ANIME_SEARCH, AppTab.REC_DETAIL, AppTab.REC_LIST -> true
+    AppTab.VOD_HUB, AppTab.VOD_CATEGORY, AppTab.VOD_DETAIL, AppTab.VOD_PLAYER, AppTab.ANIME_SEARCH, AppTab.REC_DETAIL, AppTab.REC_LIST, AppTab.PAGE_EDITOR -> true
     else -> false
 }
 

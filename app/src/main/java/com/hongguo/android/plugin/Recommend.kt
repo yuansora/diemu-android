@@ -239,7 +239,7 @@ object TvMazeRecommend : RecommendProvider {
             o.optJSONObject("rating")?.optDouble("average", 0.0)?.takeIf { !it.isNaN() } ?: 0.0,
             year = premiered.take(4), subtitle = (listOfNotNull(o.optString("type").takeIf { it.isNotBlank() && it != "null" }) + genres.take(2)).joinToString(" "),
             summary = VodParser.stripHtml(o.optString("summary").takeIf { it != "null" }.orEmpty()),
-            anime = genres.any { it.equals("Anime", true) }, genres = genres)
+            anime = genres.any { it.equals("Anime", true) }, genres = genres.map(::zhGenre))
     }
 
     /** 当天节目单 → 去重后的剧（有海报的在前）。 */
@@ -283,7 +283,8 @@ object TvMazeRecommend : RecommendProvider {
     }
 }
 
-val RecommendProviders: List<RecommendProvider> = listOf(BangumiRecommend, DoubanRecommend, TvMazeRecommend)
+// d21：加 B 站榜单与 AniList 动画趋势（见 RecommendMore.kt）。
+val RecommendProviders: List<RecommendProvider> = listOf(BangumiRecommend, DoubanRecommend, TvMazeRecommend, BilibiliRecommend, AniListRecommend)
 
 /**
  * d18（用户 2026-12-31「推荐要只有一个 然后里面啥都可以搜到」）：页面管理里只有一个「推荐」。
@@ -360,6 +361,10 @@ data class RecSearchUi(val query: String = "", val loading: Boolean = false, val
 
 /** 推荐源仓库：每个 provider 首页按会话缓存；被限流的 provider 本次启动内标为不可用（页面管理里隐藏）。 */
 class RecommendRepository(private val http: OkHttpClient) {
+    companion object {
+        /** d21：外文条目翻译钩子（App 里装 ML Kit 实现；单测里为 null = 不翻译）。 */
+        @Volatile var titleTranslator: (suspend (List<RecRow>) -> List<RecRow>)? = null
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _home = MutableStateFlow<Map<String, RecHomeUi>>(emptyMap())
     val home: StateFlow<Map<String, RecHomeUi>> = _home.asStateFlow()
@@ -391,6 +396,8 @@ class RecommendRepository(private val http: OkHttpClient) {
                     DoubanRecommend.id -> DoubanRecommend.detail(http, item)
                     TvMazeRecommend.id -> TvMazeRecommend.detail(http, item)
                     BangumiRecommend.id -> BangumiRecommend.detail(http, item)
+                    BilibiliRecommend.id -> BilibiliRecommend.detail(http, item)
+                    AniListRecommend.id -> RecDetail(summary = item.summary, genres = item.genres)
                     else -> RecDetail()
                 }
             } catch (e: CancellationException) { throw e }
@@ -409,7 +416,7 @@ class RecommendRepository(private val http: OkHttpClient) {
         synchronized(loadingHome) { if (!loadingHome.add(providerId)) return }
         _home.update { it + (providerId to RecHomeUi(loading = true)) }
         scope.launch {
-            val next = try { RecHomeUi(loading = false, rows = p.rows(http)) }
+            val next = try { RecHomeUi(loading = false, rows = p.rows(http).let { rows -> titleTranslator?.let { t -> try { t(rows) } catch (e: CancellationException) { throw e } catch (e: Exception) { rows } } ?: rows }) }
             catch (e: CancellationException) { throw e }
             catch (e: RateLimited) { _blocked.update { it + providerId }; RecHomeUi(loading = false, error = "暂时不可用") }
             catch (e: Exception) { RecHomeUi(loading = false, error = "推荐加载失败（${e.message ?: "网络错误"}）") }
@@ -470,20 +477,28 @@ fun recSections(homes: Map<String, RecHomeUi>, sources: List<RecommendProvider>)
     val movie = zh(db["db_movie"]?.items.orEmpty())
     val anime = zh(bgm.flatMap { it.items }.distinctBy { it.id }).sortedByDescending { it.score }.take(30)
     val tvMaze = zh(tm.flatMap { it.items }.distinctBy { it.id }).take(30)
+    // d21：B 站榜单（中文标题）与 AniList 动画趋势（已换成 Bangumi 中文名）。
+    val bili = rows(BilibiliRecommend.id).associateBy { it.key }
+    fun b(key: String) = zh(bili[key]?.items.orEmpty())
+    val aniList = zh(rows(AniListRecommend.id).flatMap { it.items })
     val out = ArrayList<RecSection>()
     fun add(key: String, title: String, style: RecSectionStyle, items: List<RecItem>) {
         if (items.isNotEmpty()) out += RecSection(key, title, style, items)
     }
-    add("trend_tv", "热门剧集趋势", RecSectionStyle.RANKED, tv.take(10))
-    add("trend_movie", "热门电影趋势", RecSectionStyle.RANKED, movie.take(10))
+    add("trend_tv", "热门剧集趋势", RecSectionStyle.RANKED, tv.take(10).ifEmpty { b("bili_tv").take(10) })
+    add("trend_movie", "热门电影趋势", RecSectionStyle.RANKED, movie.take(10).ifEmpty { b("bili_movie").take(10) })
+    add("trend_anime", "全球动画趋势", RecSectionStyle.RANKED, aniList.take(10))
     add("hot_tv", "热门剧集", RecSectionStyle.WIDE, tv.drop(10).ifEmpty { tvMaze })
     add("hot_movie", "热门电影", RecSectionStyle.WIDE, movie.drop(10))
-    add("hot_anime", "热门动画", RecSectionStyle.WIDE, anime)
+    add("hot_anime", "热门动画", RecSectionStyle.WIDE, anime.ifEmpty { b("bili_anime") })
+    add("bili_anime", "番剧热播榜", RecSectionStyle.WIDE, b("bili_anime"))
+    add("hot_guochuang", "热门国创", RecSectionStyle.WIDE, b("bili_guochuang"))
     add("hot_domestic", "热门国产剧", RecSectionStyle.WIDE, zh(db["db_domestic"]?.items.orEmpty()))
     add("global", "全球口碑剧集", RecSectionStyle.WIDE, zh(db["db_global"]?.items.orEmpty()))
     if (bgm.isNotEmpty()) out += RecSection("calendar", "追番日历", RecSectionStyle.CALENDAR, zh(bgm.flatMap { it.items }.distinctBy { it.id }), days = bgm)
-    add("variety", "热门综艺", RecSectionStyle.FEATURE, zh(db["db_show"]?.items.orEmpty()))
-    val all = (tv + movie + zh(db["db_domestic"]?.items.orEmpty()) + zh(db["db_global"]?.items.orEmpty()) + zh(db["db_show"]?.items.orEmpty()) + anime + tvMaze)
+    add("variety", "热门综艺", RecSectionStyle.FEATURE, zh(db["db_show"]?.items.orEmpty()).ifEmpty { b("bili_show") })
+    val all = (tv + movie + zh(db["db_domestic"]?.items.orEmpty()) + zh(db["db_global"]?.items.orEmpty()) + zh(db["db_show"]?.items.orEmpty()) + anime + tvMaze +
+        b("bili_anime") + b("bili_guochuang") + b("bili_tv") + b("bili_movie") + aniList)
         .distinctBy { "${it.providerId}:${it.id}" }
     val byGenre = LinkedHashMap<String, MutableList<RecItem>>()
     all.forEach { item -> item.genres.forEach { g -> byGenre.getOrPut(g) { ArrayList() }.add(item) } }

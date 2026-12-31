@@ -174,7 +174,6 @@ internal fun HomeSourceChip(name: String, kind: HomeSourceKind, tint: Color, sou
 @Composable
 internal fun HomePageManagerSheet(show: Boolean, state: HomeSourceState, model: HongguoViewModel, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    var showModules by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<HomeSourceEntry?>(null) }
     var deleting by remember { mutableStateOf<HomeSourceEntry?>(null) }
     io.github.suqi8.coui.kmp.overlay.OverlayDialog(
@@ -285,7 +284,9 @@ internal fun HomePageManagerSheet(show: Boolean, state: HomeSourceState, model: 
             }
             Spacer(Modifier.size(DiemuMaterial.HeaderGap))
             PageManagerHeader("自定义组件", null)
-            PageManagerAction(COUIIcons.Tune, "首页模块", "短剧首页显示哪些、按什么顺序", Modifier.testTag("page_manager_modules")) { showModules = true }
+            PageManagerAction(COUIIcons.Tune, "编辑页面", "「${state.currentName}」的组件、顺序和视图", Modifier.testTag("page_manager_modules")) {
+                onDismiss(); openPageEditor(model, state.current.encode())
+            }
             Spacer(Modifier.size(DiemuMaterial.HeaderGap))
             PageManagerHeader("添加资源", null)
             PageManagerAction(COUIIcons.Add, "源管理", "添加你自己的影视接口或动漫规则", Modifier.testTag("page_manager_add")) {
@@ -293,7 +294,6 @@ internal fun HomePageManagerSheet(show: Boolean, state: HomeSourceState, model: 
             }
         }
     }
-    HomeModulesSheet(showModules) { showModules = false }
     SourceLookSheet(editing?.let { e -> (state.entries + state.recommend).firstOrNull { it.source == e.source } ?: e }, model) { editing = null }
 }
 

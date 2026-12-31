@@ -1,5 +1,8 @@
 package com.hongguo.android.plugin
 
+import com.hongguo.android.pageEngine
+import com.hongguo.android.openPageEditor
+
 import io.github.suqi8.coui.kmp.blur.TopAppBarGlow
 import io.github.suqi8.coui.kmp.icon.extended.Playlist
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
@@ -153,6 +156,63 @@ private fun VodHomePage(model: HongguoViewModel, kind: PluginPageKind) {
     val openSources = { model.selectTab(AppTab.SOURCE_MANAGER) }
     val open: (VodItem) -> Unit = { repo.openVod(it); model.openPluginShared(AppTab.VOD_DETAIL, it.pic) }
     val openCategory: (VodCategory) -> Unit = { repo.openCategory(it); model.selectTab(AppTab.VOD_CATEGORY) }
+    val pageKey = com.hongguo.android.plugin.HomeSource(HomeSourceKind.VOD, site?.id.orEmpty()).encode()
+    val siteName = site?.name ?: "影视"
+    val vodCard = { it: VodItem -> com.hongguo.android.PageCard(it.key, it.name, it.year, it.score.toDoubleOrNull() ?: 0.0, poster = it.pic,
+        summary = VodParser.stripHtml(it.content).trim(), subtitle = it.remarks, onClick = { open(it) }) }
+    val pageSlots = remember(history, home, site?.id) {
+        val continueSlot = com.hongguo.android.PageSlot("continue", "继续观看", "$siteName · 观看记录", history.take(12).map { entry ->
+            com.hongguo.android.PageCard(entry.id, entry.title, subtitle = entry.episodeName, poster = entry.pic,
+                progress = if (entry.durationMs > 0) entry.positionMs.toFloat() / entry.durationMs else 0f,
+                onClick = { repo.openVod(VodItem(entry.siteId, entry.vodId, entry.title, entry.pic), entry.road); model.openPluginShared(AppTab.VOD_DETAIL, entry.pic) })
+        }) { p ->
+            if (history.isNotEmpty()) item(key = p) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CinemaSectionHeader("继续观看", count = history.size)
+                    CinemaRow(history.take(12), key = { it.id }) { _, entry ->
+                        CinemaContinueCard(
+                            title = entry.title,
+                            subtitle = entry.episodeName,
+                            cover = entry.pic,
+                            progress = if (entry.durationMs > 0) entry.positionMs.toFloat() / entry.durationMs else null,
+                            badge = if (entry.durationMs > 0) cinemaClock((entry.durationMs - entry.positionMs).coerceAtLeast(0)) else null,
+                            onClick = { repo.openVod(VodItem(entry.siteId, entry.vodId, entry.title, entry.pic), entry.road); model.openPluginShared(AppTab.VOD_DETAIL, entry.pic) },
+                            modifier = Modifier.testTag("vod_continue"),
+                        )
+                    }
+                }
+            }
+        }
+        val categorySlot = com.hongguo.android.PageSlot("categories", "分类", "$siteName · 分类", emptyList()) { p ->
+            if (home.categories.isNotEmpty()) item(key = p) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CinemaSectionHeader("分类", count = home.categories.size, onMore = if (com.hongguo.android.BuildConfig.DIEMU_BRAND) null else ({ model.selectTab(AppTab.CATEGORY) }))
+                    CinemaRow(home.categories, key = { "c_${it.id}" }) { _, category ->
+                        CinemaCategoryCard(category.name, home.rows[category.id]?.items?.firstOrNull { it.pic.isNotBlank() }?.pic,
+                            onClick = { openCategory(category) }, width = 180.dp, modifier = Modifier.testTag("vod_category_${category.id}"))
+                    }
+                }
+            }
+        }
+        // d15：读完是 0 条或读取失败的分类整个不显示；读取中仍显示占位行。
+        val rowSlots = (listOf(VodCategory("", "最近更新")) + home.categories).mapNotNull { category ->
+            val row = home.rows[category.id] ?: return@mapNotNull null
+            com.hongguo.android.PageSlot("row_${category.id}", category.name, "$siteName · ${category.name}", row.items.map(vodCard),
+                onMore = if (category.id.isEmpty()) null else ({ openCategory(category) })) { p ->
+                if (!row.loading && (row.error != null || row.items.isEmpty())) return@PageSlot
+                item(key = p) {
+                    Box(Modifier.animateItem()) {
+                        VodPosterRow(category.name, row, onMore = if (category.id.isEmpty()) null else ({ openCategory(category) }), onOpen = open,
+                            onRetry = { repo.loadHome(force = true) })
+                    }
+                }
+            }
+        }
+        listOf(continueSlot, categorySlot) + rowSlots
+    }
+    com.hongguo.android.RegisterPage(pageKey, siteName, pageSlots)
+    val pageConfig = com.hongguo.android.pageConfigOf(pageKey, pageSlots)
+    val showCarousel = pageConfig.carousel && slides.isNotEmpty()
     androidx.compose.runtime.CompositionLocalProvider(LocalPluginSharedKey provides pluginSharedKey(AppTab.VOD_DETAIL)) { CinemaHomePage(
         list = list,
         tone = tone,
@@ -160,7 +220,7 @@ private fun VodHomePage(model: HongguoViewModel, kind: PluginPageKind) {
         pill = site?.name,
         fadeDistance = height,
         onPill = openSources,
-        overImage = slides.isNotEmpty(),
+        overImage = showCarousel,
         modifier = Modifier.testTag("vod_home"),
         actions = { tint ->
             // d10：分区首页不放返回键（系统返回照常）。
@@ -189,34 +249,10 @@ private fun VodHomePage(model: HongguoViewModel, kind: PluginPageKind) {
             }
             return@CinemaHomePage
         }
-        item(key = "carousel") {
+        if (!showCarousel) item(key = "spacer") { Spacer(Modifier.statusBarsPadding().height(52.dp)) }
+        else item(key = "carousel") {
             CinemaCarousel(slides, pager, list, height, tone, onClick = { i -> slideItems.getOrNull(i)?.let(open) },
                 slideModifier = { com.hongguo.android.sharedContainerSourceModifier(pluginSharedKey(AppTab.VOD_DETAIL)) })
-        }
-        if (history.isNotEmpty()) item(key = "continue") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                CinemaSectionHeader("继续观看", count = history.size)
-                CinemaRow(history.take(12), key = { it.id }) { _, entry ->
-                    CinemaContinueCard(
-                        title = entry.title,
-                        subtitle = entry.episodeName,
-                        cover = entry.pic,
-                        progress = if (entry.durationMs > 0) entry.positionMs.toFloat() / entry.durationMs else null,
-                        badge = if (entry.durationMs > 0) cinemaClock((entry.durationMs - entry.positionMs).coerceAtLeast(0)) else null,
-                        onClick = { repo.openVod(VodItem(entry.siteId, entry.vodId, entry.title, entry.pic), entry.road); model.openPluginShared(AppTab.VOD_DETAIL, entry.pic) },
-                        modifier = Modifier.testTag("vod_continue"),
-                    )
-                }
-            }
-        }
-        if (home.categories.isNotEmpty()) item(key = "categories") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                CinemaSectionHeader("分类", count = home.categories.size, onMore = if (com.hongguo.android.BuildConfig.DIEMU_BRAND) null else ({ model.selectTab(AppTab.CATEGORY) }))
-                CinemaRow(home.categories, key = { "c_${it.id}" }) { _, category ->
-                    CinemaCategoryCard(category.name, home.rows[category.id]?.items?.firstOrNull { it.pic.isNotBlank() }?.pic,
-                        onClick = { openCategory(category) }, width = 180.dp, modifier = Modifier.testTag("vod_category_${category.id}"))
-                }
-            }
         }
         when {
             home.loading -> item(key = "loading") { LoadingRow("正在读取「${site.name}」…") }
@@ -224,20 +260,8 @@ private fun VodHomePage(model: HongguoViewModel, kind: PluginPageKind) {
                 BasicCard { BasicComponent(title = "读取失败", summary = home.error, endActions = { SmallAction("重试") { repo.loadHome(force = true) } }) }
             }
         }
-        val shown = listOf(VodCategory("", "最近更新")) + home.categories
-        shown.forEach { category ->
-            val row = home.rows[category.id] ?: return@forEach
-            // d15（用户截图 1000026010：电影片 / 连续剧 / 综艺片只有标题 +「没有内容」，「如果源没有这些那就自己隐藏」）：
-            // 读完是 0 条或读取失败的分类整个不显示；读取中仍显示占位行。
-            if (!row.loading && (row.error != null || row.items.isEmpty())) return@forEach
-            item(key = "row_${category.id}") {
-                // 出现 / 消失淡入淡出、其余分区平移到位，不跳位。
-                Box(Modifier.animateItem()) {
-                    VodPosterRow(category.name, row, onMore = if (category.id.isEmpty()) null else ({ openCategory(category) }), onOpen = open,
-                        onRetry = { repo.loadHome(force = true) })
-                }
-            }
-        }
+        // d21：继续观看、分类、各分类行交给页面编辑引擎（默认 = 原顺序原样式；只用这个接口自己的真实内容）。
+        pageEngine(pageConfig, pageSlots) { openPageEditor(model, pageKey) }
     } }
 }
 
@@ -478,10 +502,11 @@ internal fun PluginCinemaDetail(
     beforeEpisodes: LazyListScope.() -> Unit = {},
     year: String = "",
     tvmazeId: String? = null,
+    plainPage: Boolean = false,
 ) {
     // d19：每集真实封面（TVmaze 单集图 / 看过的集本地截帧），拿不到再用作品海报。
     val episodeCover = rememberEpisodeCovers(title, year, episodes, tvmazeId)
-    PosterTintedTheme(coverUrl = image) {
+    PosterTintedTheme(coverUrl = image, plainPage = plainPage) {
         val colors = COUITheme.colorScheme
         val config = LocalConfiguration.current
         val width = config.screenWidthDp.dp

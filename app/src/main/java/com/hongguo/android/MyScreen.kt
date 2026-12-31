@@ -898,7 +898,9 @@ internal fun ThemeStyleScreen(state: HongguoUiState, model: HongguoViewModel, on
             }
         }
         DiemuTintSettings(state, model)
+        DiemuDisplaySettings()
         DiemuHomeSettings(model)
+        DiemuTranslateSettings()
         // d11：叠幕删掉了电视界面，「设备显示 → 界面模式」只在红果 flavor 出现。
         if (BuildConfig.TV_UI) SettingsGroup(title = stringResource(R.string.settings_display_device)) {
             item { DisplayModeSetting() }

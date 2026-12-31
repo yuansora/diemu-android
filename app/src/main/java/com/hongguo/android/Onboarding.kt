@@ -160,11 +160,25 @@ internal fun OnboardingHost(flow: OnboardingFlow, ready: Boolean = true) {
     val show = ready && flow.step == OnboardingStep.GUIDE
     var guideComposed by remember { mutableStateOf(show) }
     if (show) guideComposed = true
+    // d21：引导结束后问一次要不要开「外文标题翻译」（ML Kit 本机翻译，默认关；设置里随时可改）。
+    var offerTranslate by remember { mutableStateOf(false) }
     if (guideComposed) {
         AppGuideDialog(
             show = show,
-            onDone = flow::guideDone,
+            onDone = { flow.guideDone(); if (!DiemuPrefs.translate) offerTranslate = true },
             onDismissFinished = { if (!show) guideComposed = false },
+        )
+    }
+    io.github.suqi8.coui.kmp.overlay.OverlayDialog(
+        show = offerTranslate,
+        title = "外文标题翻译成中文？",
+        summary = "推荐里有些作品没有中文名。开启后用本机翻译显示中文标题和简介，首次需要下载英译中、日译中离线模型（每个约 30 MB，仅 Wi‑Fi）。之后可在「软件设置 → 外观 → 翻译」里改。",
+        onDismissRequest = { offerTranslate = false },
+        modifier = Modifier.testTag("translate_offer"),
+    ) {
+        io.github.suqi8.coui.kmp.layout.DialogButtonBar(
+            negative = io.github.suqi8.coui.kmp.layout.DialogButtonBarAction("暂不") { offerTranslate = false },
+            positive = io.github.suqi8.coui.kmp.layout.DialogButtonBarAction("开启") { DiemuPrefs.updateTranslate(true); offerTranslate = false },
         )
     }
 }

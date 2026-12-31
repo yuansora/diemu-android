@@ -445,8 +445,23 @@ internal fun PosterTintedTheme(
     continuous: Boolean = false,
     /** d13：continuous 时由哪个实例推进全局补间（只有 MainActivity 顶层那个为 true）。 */
     drive: Boolean = false,
+    /** d21（推荐详情照卡皮巴拉白底）：不取色，浅色模式页面纯白、深色模式用应用底色。 */
+    plainPage: Boolean = false,
     content: @Composable () -> Unit,
 ) {
+    if (plainPage) {
+        val app = COUITheme.colorScheme
+        val page = if (app.isDark) app.backgroundWithCard else Color.White
+        val colors = app.copy(backgroundWithCard = page, background = page, cardBackground = if (app.isDark) app.cardBackground else app.backgroundWithCard)
+        COUITheme(colors = colors) {
+            val themed = COUITheme.colorScheme
+            val palette = remember(themed) { couiHongguoPalette(themed) }
+            CompositionLocalProvider(LocalHongguoPalette provides palette) {
+                MaterialTheme(colorScheme = remember(palette, themed) { palette.couiBridgedColorScheme(themed) }, content = content)
+            }
+        }
+        return
+    }
     val override = LocalPosterSeedOverride.current
     val appColors = COUITheme.colorScheme
     val dark = appColors.isDark

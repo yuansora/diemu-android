@@ -23,7 +23,7 @@ class D18RecommendTest {
     }
 
     @Test fun blockedProviderHiddenFromSources() {
-        assertEquals(listOf("bangumi", "tvmaze"), recommendSourcesOf("all", setOf("douban")).map { it.id })
+        assertEquals(listOf("bangumi", "tvmaze", "bilibili", "anilist"), recommendSourcesOf("all", setOf("douban")).map { it.id })
     }
 
     @Test fun interleaveMixesRows() {

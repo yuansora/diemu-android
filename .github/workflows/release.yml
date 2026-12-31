@@ -1,10 +1,12 @@
 name: Release
 
-# 推送 v* tag（例如 v0.9.3-beta.4-COUI）或手动运行时，用仓库 secrets 里的正式签名构建 release APK，
+# 推送 v* tag（例如 v0.0.12，对应叠幕正式版）或手动运行时，用仓库 secrets 里的正式签名构建 diemu release APK，
 # 校验签名证书后创建 GitHub Release，并上传 APK、应用内更新用的 update.json 和 SHA256SUMS。
 # 唯一需要的 secret：HONGGUO_KEYSTORE_BASE64（release keystore 文件的 base64；钥匙密码与别名是写在
 # app/build.gradle.kts 里的固定公开值）。缺失就直接失败，绝不发出 debug 签名的包。
-# 版本说明取 docs/releases/<tag>.md（与 scripts/prepare-release.ps1 的 -ReleaseNotesFile 同一来源）。
+# 版本说明取 docs/releases/<tag>.md。
+# 版本号规则（用户 2027-01-01）：推送到 GitHub 就是正式版、去掉 beta 后缀；小改动 +0.0.1（0.0.11、0.0.12…），
+# 大改动 +0.1；versionCode 从 100 起只增不减。
 
 on:
   push:
@@ -65,7 +67,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@f236b35da9d031e13b1005234ebe4392ed54c580 # v5.0.0
       - name: Build signed release APK and run JVM tests
-        run: ./gradlew :app:assembleRelease :app:testDebugUnitTest --console=plain
+        run: ./gradlew :app:assembleDiemuRelease :app:testDiemuDebugUnitTest --console=plain
       - name: Verify APK and prepare release assets
         id: assets
         env:
@@ -75,11 +77,11 @@ jobs:
         run: |
           set -euo pipefail
           tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
-          apk=$(ls app/build/outputs/apk/release/*.apk | grep -v -- '-unsigned' | head -n 1 || true)
+          apk=$(ls app/build/outputs/apk/diemu/release/*.apk | grep -v -- '-unsigned' | head -n 1 || true)
           if [ -z "$apk" ]; then echo "::error::没有找到已签名的 release APK。"; exit 1; fi
 
           echo "APK: $apk"
-          meta="app/build/outputs/apk/release/output-metadata.json"
+          meta="app/build/outputs/apk/diemu/release/output-metadata.json"
           badging=$("$tools/aapt2" dump badging "$apk" 2>&1) || echo "::warning::aapt2 dump badging 返回非零，继续用已输出内容与 $meta 解析。"
           head -n 5 <<<"$badging" || true
           if grep -q "^application-debuggable" <<<"$badging"; then
@@ -97,14 +99,17 @@ jobs:
             min_sdk=$(grep -E "^\s*minSdk *= *[0-9]+" app/build.gradle.kts | head -n 1 | grep -oE "[0-9]+" || true)
           fi
           echo "applicationId=$application_id versionCode=$version_code versionName=$version_name minSdk=$min_sdk"
-          if [ "$application_id" != "com.hongguo.android" ]; then
-            echo "::error::应用 ID 不是 com.hongguo.android（实际：$application_id）。"; exit 1
+          if [ "$application_id" != "com.diemu.android" ]; then
+            echo "::error::应用 ID 不是 com.diemu.android（实际：$application_id）。"; exit 1
           fi
-          if ! grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?(-beta\.[1-9][0-9]*)?(-COUI)?$' <<<"$version_name"; then
-            echo "::error::版本名 $version_name 不符合 x.y.z[-beta.N][-COUI]。"; exit 1
+          if ! grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[1-9][0-9]*)?$' <<<"$version_name"; then
+            echo "::error::版本名 $version_name 不符合 x.y.z（正式版不带 beta）[-beta.N]。"; exit 1
           fi
           if [ -z "$version_code" ] || [ -z "$min_sdk" ]; then
             echo "::error::无法读取 versionCode / minSdk。"; exit 1
+          fi
+          if [ "$version_code" -lt 100 ]; then
+            echo "::error::versionCode $version_code 小于 100；97/98/99 已被测试版占用，叠幕正式版从 100 起。"; exit 1
           fi
 
           tag="v$version_name"
@@ -138,7 +143,7 @@ jobs:
           fi
 
           mkdir -p dist
-          apk_name="hongguo-android-$version_name.apk"
+          apk_name="diemu-android-$version_name.apk"
           cp "$apk" "dist/$apk_name"
           python3 - "$REPOSITORY" "$tag" "$apk_name" "$version_code" "$version_name" "$min_sdk" "$notes_file" <<'PY'
           import datetime, hashlib, json, os, sys
@@ -154,7 +159,7 @@ jobs:
               sys.exit("Release notes must be 1..32768 characters (the app's limit).")
           manifest = {
               "schemaVersion": 1,
-              "applicationId": "com.hongguo.android",
+              "applicationId": "com.diemu.android",
               "versionCode": int(code),
               "versionName": name,
               "apkUrl": f"https://github.com/{repository}/releases/download/{tag}/{apk_name}",

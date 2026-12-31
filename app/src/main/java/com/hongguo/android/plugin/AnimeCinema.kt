@@ -111,7 +111,16 @@ internal fun AnimeCinemaHome(model: HongguoViewModel, kind: PluginPageKind) {
         ?: rules.firstOrNull { it.enabled }?.rule?.name.orEmpty()
     val shownName = homeState.currentName.takeIf { homeState.current.kind == HomeSourceKind.ANIME } ?: ruleName
     val history = remember(allHistory, ruleName) { allHistory.filter { it.ruleName == ruleName } }
-    LaunchedEffect(history) { history.take(12).forEach { bangumi.ensure(it.title) } }
+    // d18（用户「在自己的动漫源里也要展示封面啊」）：这条规则里搜过并点开过的作品（含在「推荐」里搜到、来自这条规则的），
+    // 做成封面行「最近看过」。都是这条规则里真实存在的作品；封面先用规则自带图，没有再按片名用 Bangumi 补。
+    val recents = remember(com.hongguo.android.SearchRecents.items, ruleName) {
+        com.hongguo.android.SearchRecents.items.filter {
+            it.source == "anime:$ruleName" || (it.source.startsWith("recommend:") && it.extra == "anime:$ruleName")
+        }.distinctBy { it.title.trim() }
+    }
+    val ruleCovers = remember(recents) { recents.filter { it.cover.isNotBlank() }.associate { it.title.trim() to it.cover } }
+    fun coverOf(title: String): String = ruleCovers[title.trim()].orEmpty().ifBlank { meta[title.trim()]?.cover.orEmpty() }
+    LaunchedEffect(history, recents) { (history.map { it.title } + recents.map { it.title }).distinct().take(30).forEach { bangumi.ensure(it) } }
     val list = rememberLazyListState()
     val tone = cinemaPageTone(null)
     val openSources = { model.selectTab(AppTab.SOURCE_MANAGER) }
@@ -159,28 +168,48 @@ internal fun AnimeCinemaHome(model: HongguoViewModel, kind: PluginPageKind) {
                     CinemaContinueCard(
                         title = entry.title,
                         subtitle = entry.episodeName,
-                        cover = meta[entry.title.trim()]?.cover.orEmpty(),
+                        cover = coverOf(entry.title),
                         progress = if (entry.durationMs > 0) entry.positionMs.toFloat() / entry.durationMs else null,
                         badge = if (entry.durationMs > 0) cinemaClock((entry.durationMs - entry.positionMs).coerceAtLeast(0)) else null,
                         onClick = {
                             repo.openAnimeSubject(entry.title, meta[entry.title.trim()],
                                 AnimeSearchItem(entry.ruleName, entry.title, entry.src), entry.road)
-                            model.openPluginShared(AppTab.ANIME_DETAIL, meta[entry.title.trim()]?.cover)
+                            model.openPluginShared(AppTab.ANIME_DETAIL, coverOf(entry.title).ifBlank { null })
                         },
                         modifier = Modifier.testTag("anime_continue"),
                     )
                 }
             }
         }
+        if (recents.isNotEmpty()) item(key = "recent") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CinemaSectionHeader("最近看过", count = recents.size)
+                CinemaRow(recents, key = { it.key }) { _, recent ->
+                    val subject = meta[recent.title.trim()]
+                    CinemaPosterCard(
+                        title = recent.title,
+                        subtitle = subject?.let { s -> listOfNotNull(s.airDate.take(4).ifBlank { null }, s.score.takeIf { it > 0 }?.let { "★ %.1f".format(it) }).joinToString(" · ") },
+                        cover = coverOf(recent.title),
+                        onClick = {
+                            com.hongguo.android.SearchRecents.record(recent)
+                            repo.openAnimeSubject(recent.title, subject, AnimeSearchItem(ruleName, recent.title, recent.id))
+                            model.openPluginShared(AppTab.ANIME_DETAIL, coverOf(recent.title).ifBlank { null })
+                        },
+                        modifier = Modifier.testTag("anime_recent"),
+                    )
+                }
+            }
+        }
+        val hasWorks = history.isNotEmpty() || recents.isNotEmpty()
         item(key = "rule_note") {
-            Box(Modifier.fillMaxWidth().padding(top = if (history.isEmpty()) 40.dp else 8.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().padding(top = if (!hasWorks) 40.dp else 8.dp), contentAlignment = Alignment.Center) {
                 PluginEmptyState(
-                    if (history.isEmpty()) "「$shownName」只支持搜索" else "想看别的？搜一下",
-                    "Kazumi 规则只提供搜索，没有首页和分类内容。搜索片名即可在这条规则里找到播放源；想找新番可以切到页面管理里的「推荐 · Bangumi」。",
+                    if (!hasWorks) "「$shownName」只支持搜索" else "想看别的？搜一下",
+                    "Kazumi 规则只提供搜索，没有首页和分类内容。搜索片名即可在这条规则里找到播放源；想找新番可以切到页面管理里的「推荐」。",
                     onOpenSources = { model.selectTab(AppTab.SEARCH) })
             }
         }
-        if (history.isNotEmpty()) item(key = "credit") {
+        if (hasWorks) item(key = "credit") {
             Text("封面与评分来自 Bangumi 番组计划", Modifier.padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin), style = COUITheme.textStyles.bodyXS,
                 color = COUITheme.colorScheme.labelTertiary)
         }
@@ -287,7 +316,7 @@ internal fun AnimeDetailScreen(model: HongguoViewModel) {
 
 /** 一条规则的播放源卡：规则名、匹配到的标题、集数 / 线路数；搜索中、未找到、失败（点按重试）各有状态，结果到达时淡入。 */
 @Composable
-private fun AnimeSourceCard(source: AnimeSourceState, selected: Boolean, fill: Boolean = false, onClick: () -> Unit) {
+internal fun AnimeSourceCard(source: AnimeSourceState, selected: Boolean, fill: Boolean = false, onClick: () -> Unit) {
     val colors = COUITheme.colorScheme
     // d10 材质表：播放源卡 = 内容卡（原灰色实底小圆角、选中换淡蓝底），选中 = 统一主题色描边。
     com.hongguo.android.ui.DiemuCard(

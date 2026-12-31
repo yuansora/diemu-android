@@ -209,7 +209,50 @@ object TvMazeRecommend : RecommendProvider {
 
 val RecommendProviders: List<RecommendProvider> = listOf(BangumiRecommend, DoubanRecommend, TvMazeRecommend)
 
-fun recommendProvider(id: String): RecommendProvider? = RecommendProviders.firstOrNull { it.id == id }
+/**
+ * d18（用户 2026-12-31「推荐要只有一个 然后里面啥都可以搜到」）：页面管理里只有一个「推荐」。
+ * Bangumi / 豆瓣 / TVmaze 退成它的内部数据来源：首页各家的行混排，某家失败 / 被限流就静默不出它那几行；
+ * 在「推荐」里搜索 = 三家推荐数据 + 用户自己加的全部资源一起搜（见 RecommendScreens.kt 的 UnifiedRecommendSearch）。
+ * 它本身不请求网络，[rows] / [search] 不会被调用。
+ */
+object AllRecommend : RecommendProvider {
+    override val id = "all"
+    override val name = "推荐"
+    override val typeLabel = "动漫 · 电影 · 剧集"
+    override val credit = ""
+    override fun rows(http: OkHttpClient): List<RecRow> = emptyList()
+    override fun search(http: OkHttpClient, keyword: String): List<RecItem> = emptyList()
+}
+
+fun recommendProvider(id: String): RecommendProvider? =
+    if (id == AllRecommend.id) AllRecommend else RecommendProviders.firstOrNull { it.id == id }
+
+/** 某个推荐入口背后实际要请求的数据来源（「推荐」= 三家；老版本存下的单家 id 也按三家处理）。 */
+fun recommendSourcesOf(id: String, blocked: Set<String>): List<RecommendProvider> = RecommendProviders.filter { it.id !in blocked }
+
+/** 交错合并：每家第 1 行、每家第 2 行……（动漫 / 电影 / 剧集混排，不是一家排完再下一家）。纯函数。 */
+fun <T> interleave(lists: List<List<T>>): List<T> {
+    val out = ArrayList<T>()
+    val max = lists.maxOfOrNull { it.size } ?: 0
+    for (i in 0 until max) lists.forEach { l -> l.getOrNull(i)?.let(out::add) }
+    return out
+}
+
+/** 「推荐」首页：把各家的首页状态合成一份。全部失败才算出错；有一家还在读就是 loading。纯函数。 */
+fun mergeRecHomes(homes: Map<String, RecHomeUi>, sources: List<RecommendProvider>): RecHomeUi {
+    val uis = sources.map { homes[it.id] ?: RecHomeUi() }
+    val rows = interleave(uis.map { ui -> ui.rows.filter { it.items.isNotEmpty() } })
+    val loading = uis.any { it.loading }
+    return RecHomeUi(loading = loading, rows = rows, error = if (!loading && rows.isEmpty()) "暂时不可用" else null)
+}
+
+/** 轮播：各家第一行交错取有封面的作品。纯函数。 */
+fun mergedRecSlides(homes: Map<String, RecHomeUi>, sources: List<RecommendProvider>): List<RecItem> =
+    interleave(sources.map { p -> homes[p.id]?.rows?.firstOrNull { it.items.isNotEmpty() }?.items.orEmpty().filter { it.cover.isNotBlank() }.take(4) })
+
+/** 首页底部署名：实际出了内容的那几家。 */
+fun mergedRecCredit(homes: Map<String, RecHomeUi>, sources: List<RecommendProvider>): String =
+    sources.filter { p -> homes[p.id]?.rows?.any { it.items.isNotEmpty() } == true }.joinToString("；") { it.credit }
 
 data class RecHomeUi(val loading: Boolean = true, val rows: List<RecRow> = emptyList(), val error: String? = null)
 data class RecSearchUi(val query: String = "", val loading: Boolean = false, val items: List<RecItem> = emptyList(), val error: String? = null)

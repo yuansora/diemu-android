@@ -120,8 +120,7 @@ internal fun rememberHomeSourceState(): HomeSourceState {
         com.hongguo.android.plugin.recommendEntries(blocked, visits).map { e -> looks[e.source.encode()]?.name?.let { e.copy(name = it) } ?: e }
     }
     val current = remember(stored, entries, pluginsLoaded, vodLoaded, blocked) {
-        if (stored.kind == HomeSourceKind.RECOMMEND && stored.id in blocked) HomeSource.Drama
-        else resolveHomeSource(stored, entries, loaded = pluginsLoaded && vodLoaded)
+        resolveHomeSource(stored, entries, loaded = pluginsLoaded && vodLoaded)
     }
     return HomeSourceState(current, entries, recommend)
 }
@@ -234,7 +233,7 @@ internal fun HomePageManagerSheet(show: Boolean, state: HomeSourceState, model: 
             // d16：独立的「推荐」组（只推荐、不播放），与用户自己的资源分开。
             if (state.recommend.isNotEmpty()) {
                 Spacer(Modifier.size(DiemuMaterial.HeaderGap))
-                PageManagerHeader("推荐", state.recommend.size)
+                PageManagerHeader("推荐", null)
                 state.recommend.forEach { entry -> sourceRow(entry) }
             }
             Spacer(Modifier.size(DiemuMaterial.HeaderGap))

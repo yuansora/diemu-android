@@ -73,6 +73,8 @@ internal fun SourceManagerScreen(onBack: () -> Unit) {
     val vodSites by vod.sites.collectAsStateWithLifecycle()
     var addVod by rememberSaveable { mutableStateOf(false) }
     var vodDialog by rememberSaveable { mutableStateOf<String?>(null) }
+    var configDialog by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirmDeleteConfig by rememberSaveable { mutableStateOf(false) }
     val vodConfigs by vod.configs.collectAsStateWithLifecycle()
     // d16：多源配置的勾选面板（新导入 / 重新选择）。
     var plan by remember { mutableStateOf<ImportPlan?>(null) }
@@ -94,8 +96,8 @@ internal fun SourceManagerScreen(onBack: () -> Unit) {
         // d8：影视（苹果CMS JSON 接口 / TVBox 配置里的苹果CMS 站点），只解析用户自己填的地址。
         SettingsGroup(
             title = "影视接口",
-            footer = "支持苹果CMS 采集接口（JSON / XML）、TVBox 配置（单仓 / 多仓，可带注释或 base64 包装）。配置里有多个站点时可勾选启用、合成一个聚合资源。" +
-                "爬虫站点（jar / Python / JS）与加密配置暂不支持。开关控制是否参与首页与搜索。",
+            // d18（用户「小标题写太长了」）：脚注压成一句；jar 爬虫 beta 5 起已支持，只剩 Python / JS 不支持。
+            footer = "支持苹果CMS、TVBox 配置与 jar 爬虫，暂不支持 Python / JS 爬虫。",
         ) {
             vodSites.forEach { site ->
                 item {
@@ -118,12 +120,11 @@ internal fun SourceManagerScreen(onBack: () -> Unit) {
             }
             vodConfigs.forEach { config ->
                 item {
+                    // d18：标题只留配置名；数量压成一行不折行；点开是 COUI 对话框（重新选择 / 删除），与站点、规则的删除方式一致。
                     ArrowPreference(
-                        title = "「${config.name}」的站点",
-                        summary = "共 ${config.candidates.size} 个 · 可用 ${config.candidates.count { it.supported }} 个 · 已启用 " +
-                            "${vodSites.count { it.origin == config.origin && !it.isAggregate }} 个",
-                        endActions = { SettingsValueText("重新选择") },
-                        onClick = { plan = vod.reopenPlan(config.origin) },
+                        title = config.name,
+                        summary = "${config.candidates.size} 个站点 · 已启用 ${vodSites.count { it.origin == config.origin && !it.isAggregate }}",
+                        onClick = { configDialog = config.origin },
                         modifier = Modifier.testTag("source_vod_config"),
                     )
                 }
@@ -140,7 +141,7 @@ internal fun SourceManagerScreen(onBack: () -> Unit) {
         }
         SettingsGroup(
             title = "动漫规则",
-            footer = "兼容 Kazumi 规则（XPath 模式）。可粘贴规则 JSON，或填写单条规则地址、规则仓库的 index.json 地址。开关控制是否参与搜索。",
+            footer = "兼容 Kazumi 规则（XPath 模式），可粘贴 JSON 或填规则地址。",
         ) {
             rules.forEach { installed ->
                 val rule = installed.rule
@@ -234,6 +235,36 @@ internal fun SourceManagerScreen(onBack: () -> Unit) {
                 neutral = DialogButtonBarAction("删除") {
                     dialogSite?.let { vod.deleteSite(it.id); notice("已删除「${it.name}」") }
                     vodDialog = null
+                },
+            )
+        }
+        val dialogConfig = vodConfigs.firstOrNull { it.origin == configDialog }
+        OverlayDialog(
+            show = dialogConfig != null && !confirmDeleteConfig,
+            title = dialogConfig?.name,
+            summary = dialogConfig?.let { c ->
+                "共 ${c.candidates.size} 个站点，可用 ${c.candidates.count { it.supported }} 个，已启用 ${vodSites.count { it.origin == c.origin && !it.isAggregate }} 个" +
+                    "\n来自：${c.origin.take(120)}"
+            },
+            onDismissRequest = { configDialog = null },
+        ) {
+            DialogButtonBar(
+                negative = DialogButtonBarAction("关闭") { configDialog = null },
+                positive = DialogButtonBarAction("重新选择") { dialogConfig?.let { plan = vod.reopenPlan(it.origin) }; configDialog = null },
+                neutral = DialogButtonBarAction("删除") { confirmDeleteConfig = true },
+            )
+        }
+        OverlayDialog(
+            show = dialogConfig != null && confirmDeleteConfig,
+            title = "删除「${dialogConfig?.name.orEmpty()}」？",
+            summary = "这份配置导入的站点、由它合成的聚合资源和下载的爬虫插件都会一起删除。",
+            onDismissRequest = { confirmDeleteConfig = false; configDialog = null },
+        ) {
+            DialogButtonBar(
+                negative = DialogButtonBarAction("取消") { confirmDeleteConfig = false },
+                positive = DialogButtonBarAction("删除") {
+                    dialogConfig?.let { c -> vod.deleteConfig(c.origin); notice("已删除「${c.name}」") }
+                    confirmDeleteConfig = false; configDialog = null
                 },
             )
         }

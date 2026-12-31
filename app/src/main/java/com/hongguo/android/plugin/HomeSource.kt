@@ -9,7 +9,7 @@ package com.hongguo.android.plugin
 
 enum class HomeSourceKind(val label: String) {
     DRAMA("短剧"), VOD("影视"), ANIME("动漫"),
-    /** d16：页面管理「推荐」组（Bangumi / 豆瓣 / TVmaze），id = provider id；只推荐、不播放。 */
+    /** d16 页面管理「推荐」；d18 起只有一个（id = "all"），Bangumi / 豆瓣 / TVmaze 是它内部的数据来源。 */
     RECOMMEND("推荐");
 }
 
@@ -72,12 +72,12 @@ fun homeSourceEntries(
     }
 }
 
-/** d16：「推荐」组（与资源分开）；被限流 / 拒绝的推荐源本次启动内隐藏。 */
+/** d18：「推荐」只有一个入口（Bangumi / 豆瓣 / TVmaze 是它内部的数据来源，不再单独列出）。 */
+val RecommendHomeSource = HomeSource(HomeSourceKind.RECOMMEND, AllRecommend.id)
+
+@Suppress("UNUSED_PARAMETER")
 fun recommendEntries(blocked: Set<String>, visits: Map<String, Long>): List<HomeSourceEntry> =
-    RecommendProviders.filter { it.id !in blocked }.map { p ->
-        val source = HomeSource(HomeSourceKind.RECOMMEND, p.id)
-        HomeSourceEntry(source, p.name, visits[source.encode()] ?: 0L)
-    }
+    listOf(HomeSourceEntry(RecommendHomeSource, AllRecommend.name, visits[RecommendHomeSource.encode()] ?: 0L))
 
 /**
  * 当前主页源对应资源列表里的哪一行：id 精确匹配优先；老版本迁移来的空 id 或源已删除 / 关闭时，取同类型第一个；
@@ -85,7 +85,8 @@ fun recommendEntries(blocked: Set<String>, visits: Map<String, Long>): List<Home
  */
 fun resolveHomeSource(current: HomeSource, entries: List<HomeSourceEntry>, loaded: Boolean): HomeSource {
     if (current.kind == HomeSourceKind.DRAMA) return current
-    if (current.kind == HomeSourceKind.RECOMMEND) return if (recommendProvider(current.id) != null) current else HomeSource.Drama
+    // d18：老版本存下的「推荐 · Bangumi / 豆瓣 / TVmaze」统一落到唯一的「推荐」。
+    if (current.kind == HomeSourceKind.RECOMMEND) return RecommendHomeSource
     entries.firstOrNull { it.source == current }?.let { return it.source }
     if (!loaded) return current
     return entries.firstOrNull { it.source.kind == current.kind }?.source ?: HomeSource.Drama

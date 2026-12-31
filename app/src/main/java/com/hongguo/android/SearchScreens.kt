@@ -224,7 +224,15 @@ private fun SearchRecentSection(sourceKey: String, kind: HomeSourceKind, model: 
                                     vod.openVod(com.hongguo.android.plugin.VodItem(recent.extra, recent.id, recent.title, recent.cover))
                                     model.openPluginShared(AppTab.VOD_DETAIL, cover.ifBlank { null })
                                 }
-                                HomeSourceKind.RECOMMEND -> {
+                                // d18：「推荐」里点开过的可以是资源里的可播条目（extra = vod:接口 / anime:规则），也可以是推荐条目（extra = 推荐来源）。
+                                HomeSourceKind.RECOMMEND -> if (recent.extra.startsWith("vod:")) {
+                                    vod.openVod(com.hongguo.android.plugin.VodItem(recent.extra.removePrefix("vod:"), recent.id, recent.title, recent.cover))
+                                    model.openPluginShared(AppTab.VOD_DETAIL, recent.cover.ifBlank { null })
+                                } else if (recent.extra.startsWith("anime:")) {
+                                    plugins.openAnimeSubject(recent.title, null,
+                                        com.hongguo.android.plugin.AnimeSearchItem(recent.extra.removePrefix("anime:"), recent.title, recent.id))
+                                    model.openPluginShared(AppTab.ANIME_DETAIL, recent.cover.ifBlank { null })
+                                } else {
                                     vod.recommend.selected = com.hongguo.android.plugin.RecItem(recent.extra, recent.id, recent.title, recent.cover, summary = recent.summary)
                                     model.openPluginShared(AppTab.REC_DETAIL, cover.ifBlank { null })
                                 }

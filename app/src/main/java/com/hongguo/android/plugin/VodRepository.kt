@@ -16,6 +16,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -44,6 +45,10 @@ data class VodCategoryUi(
     val loading: Boolean = false,
     val error: String? = null,
 )
+
+/** d18：推荐详情里某个影视接口的查找状态（[item] = 找到的同一部作品，读完选集后 roads 非空）。 */
+data class VodLookupSource(val siteId: String, val siteName: String, val loading: Boolean = true, val item: VodItem? = null, val error: String? = null)
+data class VodLookupUi(val query: String = "", val sources: List<VodLookupSource> = emptyList())
 
 data class VodSearchUi(val query: String = "", val results: Map<String, VodRowState> = emptyMap())
 
@@ -119,6 +124,10 @@ class VodRepository private constructor(private val app: Context) {
     private var homeJob: Job? = null
     private var categoryJob: Job? = null
     private var searchJobs: List<Job> = emptyList()
+    private var lookupJobs: List<Job> = emptyList()
+    private val _lookup = MutableStateFlow(VodLookupUi())
+    /** d18：推荐详情的「在我的源里查找」结果（与搜索页状态分开）。 */
+    val lookup: StateFlow<VodLookupUi> = _lookup.asStateFlow()
     private var detailJob: Job? = null
 
     init {
@@ -373,6 +382,70 @@ class VodRepository private constructor(private val app: Context) {
             .filterNot { it.api.isEmpty() && it.members.isEmpty() } }
         scope.launch { persistSites() }
         loadHome(force = true)
+    }
+
+    /**
+     * d18（用户「上面那个站点删不掉」）：删除整份导入的配置。原因：d16 起配置在源管理里只有「重新选择」一个入口，
+     * 没有任何删除路径（站点全不勾时也删不掉配置本身）。这里一并清掉：该配置导入的全部站点、它的聚合资源、
+     * 别的聚合里对这些站点的引用，以及只被这些站点用到的 jar 缓存文件。返回删掉的站点数。
+     */
+    fun deleteConfig(origin: String): Int {
+        val before = _sites.value
+        val removed = before.filter { it.origin == origin }
+        val removedIds = removed.map { it.id }.toSet()
+        _sites.value = before.filterNot { it.id in removedIds }
+            .map { s -> if (s.members.any { it in removedIds }) s.copy(members = s.members.filterNot { it in removedIds }) else s }
+            .filterNot { it.api.isEmpty() && it.members.isEmpty() }
+        val config = _configs.value.firstOrNull { it.origin == origin }
+        _configs.update { list -> list.filterNot { it.origin == origin } }
+        val stillUsed = _sites.value.mapNotNull { s -> s.jar.takeIf { it.isNotBlank() }?.let { com.hongguo.android.plugin.spider.SpiderJar.parse(it)?.cacheName } }.toSet()
+        val jarNames = (removed.map { it.jar } + config?.candidates?.map { it.jar }.orEmpty())
+            .filter { it.isNotBlank() }.mapNotNull { com.hongguo.android.plugin.spider.SpiderJar.parse(it)?.cacheName }.toSet() - stillUsed
+        scope.launch {
+            persistSites(); persistConfigs()
+            val jarDir = File(app.filesDir, "spider_sandbox/cache/jar")
+            jarNames.forEach { runCatching { File(jarDir, it).delete() } }
+        }
+        loadHome(force = true)
+        return removed.count { !it.isAggregate }
+    }
+
+    // ---------------- d18：推荐详情「一打开就在我的源里查找」 ----------------
+
+    /**
+     * d18（用户「点开海报后还要点击查找 然后再跳转再查找源」）：推荐详情一打开就在全部已启用、可搜索的影视接口里
+     * 按片名 + 年份找同一部作品，找到后接着读选集，结果都放在 [lookup]（不动搜索页的 [search] 状态）。
+     * 单个接口 [MemberTimeout] 内没回来 / 出错就当没找到，静默跳过。
+     */
+    fun lookupVod(title: String, year: String) {
+        lookupJobs.forEach { it.cancel() }
+        val keyword = title.trim()
+        val targets = _sites.value.filter { it.enabled && !it.isAggregate && it.searchable }
+        _lookup.value = VodLookupUi(keyword, targets.map { VodLookupSource(it.id, it.name) })
+        if (keyword.isEmpty()) return
+        fun publish(next: VodLookupSource) = _lookup.update { ui ->
+            if (ui.query != keyword) ui else ui.copy(sources = ui.sources.map { if (it.siteId == next.siteId) next else it })
+        }
+        lookupJobs = targets.map { site ->
+            scope.launch {
+                val next = try {
+                    withTimeout(MemberTimeout) {
+                        val hit = searchOf(site, keyword).items.firstOrNull { TitleDedup.same(it.name, it.year, keyword, year) }
+                        if (hit == null) VodLookupSource(site.id, site.name, loading = false)
+                        else {
+                            publish(VodLookupSource(site.id, site.name, loading = true, item = hit))
+                            val full = detailOf(site, hit.id)?.let { merged(hit, it) } ?: hit
+                            VodLookupSource(site.id, site.name, loading = false, item = full)
+                        }
+                    }
+                } catch (e: TimeoutCancellationException) {
+                    VodLookupSource(site.id, site.name, loading = false, error = "超时")
+                } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                    VodLookupSource(site.id, site.name, loading = false, error = e.message ?: "失败")
+                }
+                publish(next)
+            }
+        }
     }
 
     // ---------------- 首页 / 分类 ----------------

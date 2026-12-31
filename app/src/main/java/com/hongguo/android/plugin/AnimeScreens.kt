@@ -460,7 +460,7 @@ internal fun PluginSearchSection(query: String, model: HongguoViewModel, only: H
  */
 @Composable
 private fun ScopedPluginSearch(query: String, model: HongguoViewModel, source: HomeSource, sourceName: String) {
-    if (source.kind == HomeSourceKind.RECOMMEND) { ScopedRecommendSearch(query, model, source.id, sourceName); return }
+    if (source.kind == HomeSourceKind.RECOMMEND) { UnifiedRecommendSearch(query, model, source.encode()); return }
     val context = LocalContext.current
     val repo = remember(context) { PluginRepository.get(context) }
     val vod = remember(context) { VodRepository.get(context) }

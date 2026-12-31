@@ -324,7 +324,32 @@ fun mergeRecHomes(homes: Map<String, RecHomeUi>, sources: List<RecommendProvider
 
 /** 轮播：各家第一行交错取有封面的作品。纯函数。 */
 fun mergedRecSlides(homes: Map<String, RecHomeUi>, sources: List<RecommendProvider>): List<RecItem> =
-    interleave(sources.map { p -> homes[p.id]?.rows?.firstOrNull { it.items.isNotEmpty() }?.items.orEmpty().filter { it.cover.isNotBlank() }.take(4) })
+    interleave(sources.map { p ->
+        homes[p.id]?.rows?.firstOrNull { r -> r.items.any(::isChineseRecItem) }?.items.orEmpty()
+            .filter { it.cover.isNotBlank() && isChineseRecItem(it) }.take(4)
+    })
+
+/**
+ * d20（用户 beta 7 真机：轮播和分区里出现 КСТАТИ / Большая Прожарка 这类俄文、英文条目）：片名里有汉字、
+ * 且不含日文假名 / 西里尔 / 拉丁字母为主的才算中文条目。标题中文化（beta 9）之前，没有中文名的外文条目不进轮播和中文分区。纯函数。
+ */
+fun isChineseTitle(title: String): Boolean {
+    val t = title.trim()
+    if (t.isEmpty()) return false
+    var han = 0; var latin = 0
+    for (ch in t) {
+        val block = Character.UnicodeBlock.of(ch)
+        when {
+            block == Character.UnicodeBlock.HIRAGANA || block == Character.UnicodeBlock.KATAKANA ||
+                block == Character.UnicodeBlock.CYRILLIC || block == Character.UnicodeBlock.HANGUL_SYLLABLES -> return false
+            Character.isIdeographic(ch.code) -> han++
+            ch in 'a'..'z' || ch in 'A'..'Z' -> latin++
+        }
+    }
+    return han > 0 && han >= latin / 3
+}
+
+fun isChineseRecItem(item: RecItem): Boolean = isChineseTitle(item.title)
 
 /** 首页底部署名：实际出了内容的那几家。 */
 fun mergedRecCredit(homes: Map<String, RecHomeUi>, sources: List<RecommendProvider>): String =
@@ -440,10 +465,11 @@ fun recSections(homes: Map<String, RecHomeUi>, sources: List<RecommendProvider>)
     val db = rows(DoubanRecommend.id).associateBy { it.key }
     val bgm = rows(BangumiRecommend.id)
     val tm = rows(TvMazeRecommend.id)
-    val tv = db["db_tv"]?.items.orEmpty()
-    val movie = db["db_movie"]?.items.orEmpty()
-    val anime = bgm.flatMap { it.items }.distinctBy { it.id }.sortedByDescending { it.score }.take(30)
-    val tvMaze = tm.flatMap { it.items }.distinctBy { it.id }.take(30)
+    fun zh(l: List<RecItem>) = l.filter(::isChineseRecItem)
+    val tv = zh(db["db_tv"]?.items.orEmpty())
+    val movie = zh(db["db_movie"]?.items.orEmpty())
+    val anime = zh(bgm.flatMap { it.items }.distinctBy { it.id }).sortedByDescending { it.score }.take(30)
+    val tvMaze = zh(tm.flatMap { it.items }.distinctBy { it.id }).take(30)
     val out = ArrayList<RecSection>()
     fun add(key: String, title: String, style: RecSectionStyle, items: List<RecItem>) {
         if (items.isNotEmpty()) out += RecSection(key, title, style, items)
@@ -453,11 +479,11 @@ fun recSections(homes: Map<String, RecHomeUi>, sources: List<RecommendProvider>)
     add("hot_tv", "热门剧集", RecSectionStyle.WIDE, tv.drop(10).ifEmpty { tvMaze })
     add("hot_movie", "热门电影", RecSectionStyle.WIDE, movie.drop(10))
     add("hot_anime", "热门动画", RecSectionStyle.WIDE, anime)
-    add("hot_domestic", "热门国产剧", RecSectionStyle.WIDE, db["db_domestic"]?.items.orEmpty())
-    add("global", "全球口碑剧集", RecSectionStyle.WIDE, db["db_global"]?.items.orEmpty())
-    if (bgm.isNotEmpty()) out += RecSection("calendar", "追番日历", RecSectionStyle.CALENDAR, bgm.flatMap { it.items }.distinctBy { it.id }, days = bgm)
-    add("variety", "热门综艺", RecSectionStyle.FEATURE, db["db_show"]?.items.orEmpty())
-    val all = (tv + movie + db["db_domestic"]?.items.orEmpty() + db["db_global"]?.items.orEmpty() + db["db_show"]?.items.orEmpty() + anime + tvMaze)
+    add("hot_domestic", "热门国产剧", RecSectionStyle.WIDE, zh(db["db_domestic"]?.items.orEmpty()))
+    add("global", "全球口碑剧集", RecSectionStyle.WIDE, zh(db["db_global"]?.items.orEmpty()))
+    if (bgm.isNotEmpty()) out += RecSection("calendar", "追番日历", RecSectionStyle.CALENDAR, zh(bgm.flatMap { it.items }.distinctBy { it.id }), days = bgm)
+    add("variety", "热门综艺", RecSectionStyle.FEATURE, zh(db["db_show"]?.items.orEmpty()))
+    val all = (tv + movie + zh(db["db_domestic"]?.items.orEmpty()) + zh(db["db_global"]?.items.orEmpty()) + zh(db["db_show"]?.items.orEmpty()) + anime + tvMaze)
         .distinctBy { "${it.providerId}:${it.id}" }
     val byGenre = LinkedHashMap<String, MutableList<RecItem>>()
     all.forEach { item -> item.genres.forEach { g -> byGenre.getOrPut(g) { ArrayList() }.add(item) } }

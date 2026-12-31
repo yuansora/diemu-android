@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.dp
 internal enum class HomeModule(val key: String, val label: String) {
     CAROUSEL("carousel", "顶部轮播"),
     CONTINUE("continue", "继续观看"),
-    CHANNELS("channels", "频道"),
+    // d20：「频道」模块按用户要求删除（老版本存的 "channels" 解码时忽略）。
     RANKED("ranked", "榜单"),
     GUESS("guess", "猜你想看"),
     ALL("all", "全部剧集"),

@@ -103,3 +103,10 @@ fun formatLastVisit(lastVisit: Long, now: Long): String {
         else -> "${minutes / (60 * 24)} 天前"
     }
 }
+
+/**
+ * d20（用户 beta 7 真机「进入软件要默认推荐页」）：还没做过这次默认切换（新装 / 从 beta 7 及更早升级）就用「推荐」，
+ * 做过以后用存下的（用户在页面管理里手动换过就尊重他的选择）。纯函数。
+ */
+fun startupHomeSource(stored: HomeSource, defaultedToRecommend: Boolean): HomeSource =
+    if (defaultedToRecommend) stored else RecommendHomeSource

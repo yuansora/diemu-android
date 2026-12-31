@@ -124,11 +124,19 @@ class PluginRepository private constructor(private val app: Context) {
 
     // d11：主页源（一个首页，显示当前主页源的内容）。冷启动同步读偏好，首页第一帧就按它渲染，不再先出别的页再切。
     // 老版本没存过主页源时，从「内容模式」+「默认启动页」迁移一次。
+    // d20（用户 beta 7 真机「进入软件要默认推荐页」）：新装和升级都切到「推荐」一次（记一个标记），之后尊重用户手动选的主页源。
     private val _homeSource = MutableStateFlow(
-        HomeSource.decode(prefs.getString(KEY_HOME_SOURCE, null)) ?: HomeSource.fromLegacy(
-            ContentMode.parse(prefs.getString(KEY_MODE, null)),
-            app.getSharedPreferences(com.hongguo.android.ThemePreferences.FILE, Context.MODE_PRIVATE).getString("diemu_start_page", null),
-        )
+        startupHomeSource(
+            HomeSource.decode(prefs.getString(KEY_HOME_SOURCE, null)) ?: HomeSource.fromLegacy(
+                ContentMode.parse(prefs.getString(KEY_MODE, null)),
+                app.getSharedPreferences(com.hongguo.android.ThemePreferences.FILE, Context.MODE_PRIVATE).getString("diemu_start_page", null),
+            ),
+            defaultedToRecommend = prefs.getBoolean(KEY_DEFAULT_REC, false),
+        ).also { s ->
+            if (!prefs.getBoolean(KEY_DEFAULT_REC, false)) {
+                prefs.edit().putBoolean(KEY_DEFAULT_REC, true).putString(KEY_HOME_SOURCE, s.encode()).putString(KEY_MODE, s.mode.name).apply()
+            }
+        }
     )
     val homeSource: StateFlow<HomeSource> = _homeSource.asStateFlow()
     private val _homeVisits = MutableStateFlow(decodeVisits(prefs.getString(KEY_HOME_VISITS, null)))
@@ -683,6 +691,7 @@ class PluginRepository private constructor(private val app: Context) {
         private const val PREFS = "plugin_sources"
         private const val KEY_MODE = "content_mode"
         private const val KEY_HOME_SOURCE = "home_source"
+        private const val KEY_DEFAULT_REC = "home_default_recommend_v1"
         private const val KEY_HOME_VISITS = "home_source_visits"
         private const val KEY_AUTO_CHECK = "repo_auto_check_at"
         private const val MAX_HISTORY = 200

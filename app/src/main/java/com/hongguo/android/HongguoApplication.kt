@@ -27,6 +27,8 @@ class HongguoApplication : Application(), ImageLoaderFactory {
      */
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .eventListener(PosterColorPrefetch(this))
+        // d20：豆瓣图床防盗链（无 Referer 返回 418），按域名补 Referer / UA，见 ImageHotlink。
+        .okHttpClient { okhttp3.OkHttpClient.Builder().addInterceptor(ImageHotlink.interceptor).build() }
         .build()
 
     override fun onCreate() {

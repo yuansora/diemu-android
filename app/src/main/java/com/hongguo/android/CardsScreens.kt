@@ -699,6 +699,8 @@ private fun CinemaDramaHome(state: HongguoUiState, model: HongguoViewModel) {
             if (card.cover.isNotBlank()) loader.enqueue(coil.request.ImageRequest.Builder(prefetchContext).data(card.cover).build())
         }
     }
+    // d20（用户 beta 7 真机「频道那个删去」）：首页不再有「频道」模块（新剧 / 真人剧大卡）；以前切到别的频道的，回到默认的推荐流。
+    LaunchedEffect(Unit) { if (state.homeFeed != HomeFeed.GUESS) model.selectHomeFeed(HomeFeed.GUESS) }
     // 轮播与页面底色：每次频道切换回到第一张。
     LaunchedEffect(state.homeFeed) { if (pager.pageCount > 0) pager.scrollToPage(0) }
     CinemaHomePage(
@@ -738,36 +740,6 @@ private fun CinemaDramaHome(state: HongguoUiState, model: HongguoViewModel) {
                 }
                 HomeModule.CONTINUE -> {
                     if (state.history.isNotEmpty()) item(key = "cinema_continue") { CardsHomeContinueRow(state.history, model) }
-                }
-                HomeModule.CHANNELS -> {
-                item(key = "cinema_feeds") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CinemaSectionHeader("频道", count = feeds.size)
-                        CinemaRow(feeds, key = { it.first.name }) { _, (feed, name) ->
-                            val selected = feed == state.homeFeed
-                            CinemaCategoryCard(
-                                title = name,
-                                image = if (selected) items.firstOrNull()?.cover else FeedCovers.covers[feed.name],
-                                selected = selected,
-                                icon = when (feed) {
-                                    HomeFeed.LATEST -> COUIIcons.Months
-                                    HomeFeed.LIVE_ACTION -> COUIIcons.Contacts
-                                    HomeFeed.COMIC -> COUIIcons.Image
-                                    else -> COUIIcons.Promotions
-                                },
-                                subtitle = when (feed) {
-                                    HomeFeed.LATEST -> "最新上线"
-                                    HomeFeed.LIVE_ACTION -> "真人演绎"
-                                    HomeFeed.COMIC -> "动态漫剧"
-                                    else -> "为你挑选"
-                                },
-                                onClick = { haptics(AppHaptic.Tap); model.selectHomeFeed(feed) },
-                                width = 168.dp,
-                                modifier = Modifier.testTag("cards_feed_${feed.name}"),
-                            )
-                        }
-                    }
-                }
                 }
                 HomeModule.RANKED -> {
                 val ranked = items.take(5)

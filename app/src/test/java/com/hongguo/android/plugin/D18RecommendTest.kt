@@ -32,9 +32,9 @@ class D18RecommendTest {
 
     @Test fun mergedHomeSkipsFailedProvider() {
         val homes = mapOf(
-            "bangumi" to RecHomeUi(false, listOf(RecRow("b", "今日", listOf(rec("bangumi", "1", "A"))))),
+            "bangumi" to RecHomeUi(false, listOf(RecRow("b", "今日", listOf(rec("bangumi", "1", "甲"))))),
             "douban" to RecHomeUi(false, error = "x"),
-            "tvmaze" to RecHomeUi(false, listOf(RecRow("t", "今日", listOf(rec("tvmaze", "2", "B"))))),
+            "tvmaze" to RecHomeUi(false, listOf(RecRow("t", "今日", listOf(rec("tvmaze", "2", "乙"))))),
         )
         val m = mergeRecHomes(homes, RecommendProviders)
         assertEquals(listOf("b", "t"), m.rows.map { it.key })

@@ -64,7 +64,7 @@ android {
             buildConfigField("boolean", "DIEMU_BRAND", "true")
             // d13（用户 15:03「改版本号为0.01 …版本号后加上 beta N 的后缀」）：叠幕自己的版本号，测试版每轮 N+1。
             // versionCode 仍按轮次递增（不能降，否则无法覆盖安装）。
-            versionName = "0.01 beta 10"
+            versionName = providers.gradleProperty("diemuVersionName").orElse("0.01 beta 10").get()
         }
     }
     buildTypes {

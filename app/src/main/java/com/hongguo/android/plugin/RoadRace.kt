@@ -19,6 +19,13 @@ internal const val RoadRaceParallel = 3
 /** 单条线路解析上限：还有别的线路可试时 8 秒；只有这一条线路时放宽到 15 秒（没得换，多等一会儿）。 */
 internal fun roadSniffTimeoutMs(candidateCount: Int): Long = if (candidateCount > 1) 8_000L else 15_000L
 
+/**
+ * d21（beta 7 真机「这啥也解析不出来」排查）：网页嗅探（动漫规则、影视网页线路）要开隐藏 WebView 跑页面脚本，
+ * 几条线路并发时每条都比单开慢，8 秒常常不够——beta 6 单线路等 20 秒能出的，beta 7 并发 8 秒就全判失败。
+ * 嗅探单独放宽：多线路 14 秒、单线路 20 秒（同 beta 6）。
+ */
+internal fun roadWebSniffTimeoutMs(candidateCount: Int): Long = if (candidateCount > 1) 14_000L else 20_000L
+
 /** 选集名归一化：「第01集」「01」「EP1」→「1」；没有数字就用去空白的原名。纯函数。 */
 internal fun episodeMatchKey(name: String): String {
     val digits = Regex("\\d+").findAll(name).map { it.value.trimStart('0').ifEmpty { "0" } }.toList()
@@ -49,19 +56,38 @@ internal fun roadCandidates(roads: List<AnimeRoad>, road: Int, episode: Int, rem
 /** 一集的线路竞速状态（Compose 状态，失败 / 胜出都会触发重组）。 */
 internal class RoadRace(val candidates: List<Pair<Int, Int>>) {
     var failed by mutableStateOf(emptySet<Int>())
+    /**
+     * d21：拿到了地址、但预检没通过的线路（不少 CDN 对不带播放器 UA / Referer 的 Range 请求回 403，预检失败不代表放不了）。
+     * 它们不算失败：别的线路都没胜出时，按候选顺序把它们拿出来直接交给播放器试，播放出错再换下一条。
+     */
+    var unverified by mutableStateOf(emptyMap<Int, String>())
     var winner by mutableStateOf<Int?>(null)
     /** 播放中途出错 / 卡死被换掉的线路（用于轻提示「线路1 不可用，已切到线路3」）。 */
     var switchedFrom by mutableStateOf<Int?>(null)
 
     /** 正在解析的线路：还没有胜出者时，未失败的前 [RoadRaceParallel] 条。 */
-    fun probing(): List<Pair<Int, Int>> = if (winner != null) emptyList() else candidates.filter { it.first !in failed }.take(RoadRaceParallel)
+    fun probing(): List<Pair<Int, Int>> = if (winner != null) emptyList()
+        else candidates.filter { it.first !in failed && it.first !in unverified }.take(RoadRaceParallel)
     val exhausted: Boolean get() = winner == null && candidates.all { it.first in failed }
     val hasMore: Boolean get() = candidates.any { it.first !in failed && it.first != winner }
 
-    fun fail(road: Int) { failed = failed + road }
+    /** 预检没过、先记下地址（见 [unverified]）。 */
+    fun softFail(road: Int, url: String) { if (road !in failed) unverified = unverified + (road to url) }
+
+    /** 已经没有线路在解析、也没人胜出时，按候选顺序取第一条「未验证」的线路让它胜出；返回 (线路, 地址)。 */
+    fun promoteUnverified(): Pair<Int, String>? {
+        if (winner != null || probing().isNotEmpty()) return null
+        val road = candidates.map { it.first }.firstOrNull { it in unverified && it !in failed } ?: return null
+        val url = unverified.getValue(road)
+        unverified = unverified - road
+        winner = road
+        return road to url
+    }
+
+    fun fail(road: Int) { failed = failed + road; unverified = unverified - road }
 
     /** 返回 true = 这条线路胜出（之前没人胜出）。 */
-    fun win(road: Int): Boolean { if (winner != null || road in failed) return false; winner = road; return true }
+    fun win(road: Int): Boolean { if (winner != null || road in failed) return false; winner = road; unverified = unverified - road; return true }
 
     /** 正在播放的线路出错 / 卡死：记失败，重新竞速其余线路。还有可试的返回 true。 */
     fun dropWinner(): Boolean {

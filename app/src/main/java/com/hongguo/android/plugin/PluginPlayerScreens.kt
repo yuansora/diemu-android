@@ -187,7 +187,7 @@ internal fun AnimePlayerScreen(model: HongguoViewModel) {
         hidden = {
             // d19：同一集在前几条线路上并发嗅探（每条一个隐藏 WebView，以线路为键），先拿到地址的胜出，其余随之撤掉；
             // 某条超时就记失败、补上下一条。换集 / 重试时以集与重试次数为键整组重建。
-            val timeout = roadSniffTimeoutMs(race.candidates.size)
+            val timeout = roadWebSniffTimeoutMs(race.candidates.size)
             race.probing().forEach { (road, ep) ->
                 val page = req.roads.getOrNull(road)?.episodes?.getOrNull(ep)?.url
                 if (page != null) androidx.compose.runtime.key(episodeKey, attempt, road) {

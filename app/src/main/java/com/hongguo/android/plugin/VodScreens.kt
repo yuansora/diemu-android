@@ -707,22 +707,35 @@ internal fun VodPlayerScreen(model: HongguoViewModel) {
         player.stop()
         player.clearMediaItems()
     }
+    // d21：预检没过的线路先记下（不少 CDN 对预检请求回 403，但播放器带上 UA 能放）；别的线路都没胜出时直接拿它试播。
+    val softHeaders = remember(episodeKey, attempt) { androidx.compose.runtime.mutableStateMapOf<Int, Map<String, String>>() }
+    val probingNow = race.probing()
+    LaunchedEffect(probingNow.isEmpty(), race.winner, race.unverified) {
+        if (probingNow.isEmpty() && race.winner == null) race.promoteUnverified()?.let { (road, url) ->
+            resolved = url
+            val ep = race.candidates.firstOrNull { it.first == road }?.second ?: req.episode
+            val from = race.switchedFrom
+            if (from != null) hint = "${roadName(from)} 不可用，已切到${roadName(road)}"
+            if (road != req.road || ep != req.episode) repo.setRoadSilently(road, ep, req.resumeMs)
+            player.playUrl(context, url, "", "", req.resumeMs, softHeaders[road].orEmpty())
+        }
+    }
     // 每条正在竞速的线路各解析一次（以线路为键，胜出 / 失败后不再重跑）。
-    val probing = race.probing()
+    val probing = probingNow
     val single = race.candidates.size <= 1
     probing.forEach { (road, ep) -> androidx.compose.runtime.key(road) {
         LaunchedEffect(episodeKey, attempt, road) {
             val episodeUrl = req.roads.getOrNull(road)?.episodes?.getOrNull(ep)?.url ?: run { race.fail(road); return@LaunchedEffect }
             try {
                 if (spiderSite) {
-                    val play = kotlinx.coroutines.withTimeout(roadSniffTimeoutMs(race.candidates.size)) { repo.resolveSpiderPlay(req.item, road, ep) }
+                    val play = kotlinx.coroutines.withTimeout(roadWebSniffTimeoutMs(race.candidates.size)) { repo.resolveSpiderPlay(req.item, road, ep) }
                     if (play.parse) sniffPages[road] = play.url
                     else if (single || repo.probeMedia(play.url, play.headers)) onRoadFound(road, ep, play.url, play.headers)
-                    else race.fail(road)
+                    else { softHeaders[road] = play.headers; race.softFail(road, play.url) }
                 } else if (VodParser.looksLikeMediaUrl(episodeUrl)) {
                     // 只有一条线路就不额外探测，直接播（出错时照样走失败态）。
                     if (single || repo.probeMedia(episodeUrl, emptyMap())) onRoadFound(road, ep, episodeUrl, emptyMap())
-                    else race.fail(road)
+                    else race.softFail(road, episodeUrl)
                 } else sniffPages[road] = episodeUrl
             } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
                 lastError = "插件没有给出播放地址（超时）"; race.fail(road)
@@ -780,7 +793,7 @@ internal fun VodPlayerScreen(model: HongguoViewModel) {
         onBack = close,
         modifier = Modifier.testTag("vod_player"),
         hidden = {
-            val timeout = roadSniffTimeoutMs(race.candidates.size)
+            val timeout = roadWebSniffTimeoutMs(race.candidates.size)
             probing.forEach { (road, ep) ->
                 val page = sniffPages[road]
                 if (page != null) androidx.compose.runtime.key(episodeKey, attempt, road) {

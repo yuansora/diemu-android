@@ -1,0 +1,52 @@
+{
+    "api": "9",
+    "type": "anime",
+    "name": "giriGiriLove",
+    "author": "氦喵",
+    "version": "2.8",
+    "muliSources": false,
+    "useWebview": false,
+    "useNativePlayer": false,
+    "usePost": false,
+    "useLegacyParser": false,
+    "adBlocker": false,
+    "directConnection": false,
+    "baseURL": "https://m3u8.girigirilove.com",
+    "userAgent": "",
+    "referer": "",
+    "searchMode": "api",
+    "searchApiConfig": {
+        "request": {
+            "method": "GET",
+            "url": "https://m3u8.girigirilove.com/api.php/Vod/get_list",
+            "headers": {},
+            "query": {
+                "vod_name": "@keyword",
+                "offset": 0,
+                "limit": 24
+            },
+            "bodyType": "none"
+        },
+        "listPath": "$.info.rows[*]",
+        "namePath": "$.vod_name",
+        "sourcePath": "$.vod_id"
+    },
+    "chapterMode": "api",
+    "chapterApiConfig": {
+        "request": {
+            "method": "GET",
+            "url": "https://m3u8.girigirilove.com/api.php/Vod/get_detail",
+            "headers": {},
+            "query": {
+                "vod_id": "@source"
+            },
+            "bodyType": "none"
+        },
+        "format": "delimited",
+        "roadNamesPath": "$.info.vod_play_from",
+        "roadEpisodesPath": "$.info.vod_play_url",
+        "roadSeparator": "$$$",
+        "episodeSeparator": "#",
+        "fieldSeparator": "$"
+    }
+}

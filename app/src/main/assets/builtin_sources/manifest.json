@@ -1,0 +1,460 @@
+{
+  "version": 1,
+  "generatedAt": "2027-01-01",
+  "description": "叠幕内置精选源清单：仅含公开苹果CMS JSON 接口（type=1，无 jar 爬虫）与 Kazumi 规则（已剔除 R18/成人/引流条目）。",
+  "sites": [
+    {
+      "name": "360资源",
+      "api": "https://360zy.com/api.php/provide/vod/",
+      "from": "刺桐娱乐"
+    },
+    {
+      "name": "非凡影视",
+      "api": "https://cj.ffzyapi.com/api.php/provide/vod/",
+      "from": "刺桐娱乐"
+    },
+    {
+      "name": "非凡影集",
+      "api": "https://api.ffzyapi.com/api.php/provide/vod/",
+      "from": "tmoom xh"
+    },
+    {
+      "name": "非凡直连",
+      "api": "https://ffzy.tv/api.php/provide/vod/",
+      "from": "小马"
+    },
+    {
+      "name": "非凡资源",
+      "api": "https://ffzy1.tv/api.php/provide/vod/",
+      "from": "老刘备"
+    },
+    {
+      "name": "光速资源",
+      "api": "https://api.guangsuapi.com/api.php/provide/vod/",
+      "from": "mdxgh"
+    },
+    {
+      "name": "U酷资源",
+      "api": "https://api.ukuapi88.com/api.php/provide/vod/",
+      "from": "刺桐娱乐"
+    },
+    {
+      "name": "新浪资源",
+      "api": "https://api.xinlangapi.com/xinlangapi.php/provide/vod/",
+      "from": "mdxgh"
+    },
+    {
+      "name": "暴风资源",
+      "api": "https://apibfzy.com/api.php/provide/vod/",
+      "from": "心魔多仓"
+    },
+    {
+      "name": "暴风影音",
+      "api": "https://app.bfzyapi.com/api.php/provide/vod/",
+      "from": "老刘备"
+    },
+    {
+      "name": "暴风采集",
+      "api": "https://bfzyapi.com/api.php/provide/vod/",
+      "from": "刺桐娱乐"
+    },
+    {
+      "name": "电影天堂",
+      "api": "https://caiji.dyttzyapi.com/api.php/provide/vod/",
+      "from": "小马"
+    },
+    {
+      "name": "量子影院",
+      "api": "https://cj.lzcaiji.com/api.php/provide/vod/",
+      "from": "tmoom xh"
+    },
+    {
+      "name": "量子资源",
+      "api": "https://cj.lziapi.com/api.php/provide/vod/",
+      "from": "mdxgh"
+    },
+    {
+      "name": "如意资源",
+      "api": "https://cj.rycjapi.com/api.php/provide/vod/",
+      "from": "刺桐娱乐"
+    },
+    {
+      "name": "豪华资源",
+      "api": "https://hhzyapi.com/api.php/provide/vod/",
+      "from": "刺桐娱乐"
+    },
+    {
+      "name": "极速资源",
+      "api": "https://jszyapi.com/api.php/provide/vod/",
+      "from": "刺桐娱乐"
+    },
+    {
+      "name": "极速采集",
+      "api": "https://jszyapicj.com/api.php/provide/vod/",
+      "from": "心魔多仓"
+    },
+    {
+      "name": "金鹰资源",
+      "api": "https://jyzyapi.com/api.php/provide/vod/",
+      "from": "心魔多仓"
+    },
+    {
+      "name": "量子资源2",
+      "api": "https://lzizy1.com/api.php/provide/vod/",
+      "from": "老刘备"
+    },
+    {
+      "name": "量子采集",
+      "api": "https://lzzyapi.com/api.php/provide/vod/",
+      "from": "心魔多仓"
+    },
+    {
+      "name": "速博资源",
+      "api": "https://subocaiji.com/api.php/provide/vod/",
+      "from": "刺桐娱乐"
+    },
+    {
+      "name": "速播资源",
+      "api": "https://subocj.com/api.php/provide/vod/",
+      "from": "心魔多仓"
+    },
+    {
+      "name": "淘片资源",
+      "api": "https://taopianapi.com/cjapi/mc/vod/json.html",
+      "from": "老刘备"
+    },
+    {
+      "name": "红牛资源",
+      "api": "https://www.hongniuzy2.com/api.php/provide/vod/",
+      "from": "mdxgh"
+    },
+    {
+      "name": "虎牙资源",
+      "api": "https://www.huyaapi.com/api.php/provide/vod/",
+      "from": "刺桐娱乐"
+    }
+  ],
+  "ruleRepos": [
+    {
+      "name": "KazumiRules",
+      "indexUrl": "https://raw.githubusercontent.com/Predidit/KazumiRules/main/index.json",
+      "assetDir": "rules/kazumi",
+      "rules": [
+        {
+          "name": "7sefun",
+          "file": "r01.json",
+          "supported": true
+        },
+        {
+          "name": "AGE",
+          "file": "r02.json",
+          "supported": true
+        },
+        {
+          "name": "cyfz",
+          "file": "r03.json",
+          "supported": false
+        },
+        {
+          "name": "dalvdm",
+          "file": "r04.json",
+          "supported": false
+        },
+        {
+          "name": "DM84",
+          "file": "r05.json",
+          "supported": true
+        },
+        {
+          "name": "Fantuan",
+          "file": "r06.json",
+          "supported": true
+        },
+        {
+          "name": "giriGiriLove",
+          "file": "r07.json",
+          "supported": false
+        },
+        {
+          "name": "LMM",
+          "file": "r08.json",
+          "supported": true
+        },
+        {
+          "name": "lzizy",
+          "file": "r09.json",
+          "supported": false
+        },
+        {
+          "name": "mifun",
+          "file": "r10.json",
+          "supported": true
+        },
+        {
+          "name": "mutefun",
+          "file": "r11.json",
+          "supported": true
+        },
+        {
+          "name": "zakoway",
+          "file": "r12.json",
+          "supported": false
+        }
+      ]
+    },
+    {
+      "name": "Kazumi-Plus-Rules",
+      "indexUrl": "https://raw.githubusercontent.com/AzlmZ-del/Kazumi-Plus-Rules/main/index.json",
+      "assetDir": "rules/plus",
+      "rules": [
+        {
+          "name": "AGE",
+          "file": "r01.json",
+          "supported": true
+        },
+        {
+          "name": "Akianime",
+          "file": "r02.json",
+          "supported": true
+        },
+        {
+          "name": "Anime1",
+          "file": "r03.json",
+          "supported": true
+        },
+        {
+          "name": "Animoe",
+          "file": "r04.json",
+          "supported": false
+        },
+        {
+          "name": "AniWatch",
+          "file": "r05.json",
+          "supported": false
+        },
+        {
+          "name": "BILFUN",
+          "file": "r06.json",
+          "supported": true
+        },
+        {
+          "name": "giriGiriLove",
+          "file": "r07.json",
+          "supported": false
+        },
+        {
+          "name": "MiFun",
+          "file": "r08.json",
+          "supported": false
+        },
+        {
+          "name": "Mifun-app",
+          "file": "r09.json",
+          "supported": false
+        },
+        {
+          "name": "MIKAN",
+          "file": "r10.json",
+          "supported": false
+        },
+        {
+          "name": "MiliMili",
+          "file": "r11.json",
+          "supported": false
+        },
+        {
+          "name": "MuteFun",
+          "file": "r12.json",
+          "supported": true
+        },
+        {
+          "name": "MX动漫",
+          "file": "r13.json",
+          "supported": true
+        },
+        {
+          "name": "omofun-app",
+          "file": "r14.json",
+          "supported": false
+        },
+        {
+          "name": "omofuna",
+          "file": "r15.json",
+          "supported": true
+        },
+        {
+          "name": "omofuni",
+          "file": "r16.json",
+          "supported": true
+        },
+        {
+          "name": "七色番",
+          "file": "r17.json",
+          "supported": false
+        },
+        {
+          "name": "兄弟影视",
+          "file": "r18.json",
+          "supported": true
+        },
+        {
+          "name": "动漫MIKU",
+          "file": "r19.json",
+          "supported": true
+        },
+        {
+          "name": "动漫共和国",
+          "file": "r20.json",
+          "supported": true
+        },
+        {
+          "name": "动漫巴士",
+          "file": "r21.json",
+          "supported": true
+        },
+        {
+          "name": "吥哩吥哩",
+          "file": "r22.json",
+          "supported": true
+        },
+        {
+          "name": "哔咪动漫",
+          "file": "r23.json",
+          "supported": false
+        },
+        {
+          "name": "喵次元",
+          "file": "r24.json",
+          "supported": true
+        },
+        {
+          "name": "嘀哩嘀哩",
+          "file": "r25.json",
+          "supported": true
+        },
+        {
+          "name": "囧次元",
+          "file": "r26.json",
+          "supported": false
+        },
+        {
+          "name": "大千视界",
+          "file": "r27.json",
+          "supported": false
+        },
+        {
+          "name": "影视森林",
+          "file": "r28.json",
+          "supported": false
+        },
+        {
+          "name": "月見乃依",
+          "file": "r29.json",
+          "supported": false
+        },
+        {
+          "name": "樱花动漫",
+          "file": "r30.json",
+          "supported": false
+        },
+        {
+          "name": "樱花动漫-xyz",
+          "file": "r31.json",
+          "supported": false
+        },
+        {
+          "name": "次元城",
+          "file": "r32.json",
+          "supported": false
+        },
+        {
+          "name": "次元方舟",
+          "file": "r33.json",
+          "supported": false
+        },
+        {
+          "name": "海星动漫",
+          "file": "r34.json",
+          "supported": true
+        },
+        {
+          "name": "番茄动漫",
+          "file": "r35.json",
+          "supported": false
+        },
+        {
+          "name": "稀饭动漫（新）",
+          "file": "r36.json",
+          "supported": false
+        },
+        {
+          "name": "路漫漫",
+          "file": "r37.json",
+          "supported": false
+        },
+        {
+          "name": "量子资源",
+          "file": "r38.json",
+          "supported": false
+        },
+        {
+          "name": "青空次元",
+          "file": "r39.json",
+          "supported": false
+        },
+        {
+          "name": "风车动漫",
+          "file": "r40.json",
+          "supported": false
+        },
+        {
+          "name": "饭团动漫",
+          "file": "r41.json",
+          "supported": true
+        },
+        {
+          "name": "黑猫动漫",
+          "file": "r42.json",
+          "supported": true
+        }
+      ]
+    }
+  ],
+  "excludedRules": [
+    {
+      "repo": "KazumiRules",
+      "name": "moonci",
+      "reason": "页脚引流到成人导航站 hentaidh.net（很太导航）"
+    },
+    {
+      "repo": "KazumiRules",
+      "name": "xzh",
+      "reason": "页脚友情链接到成人导航站 hentaidh.net（很太导航）"
+    },
+    {
+      "repo": "Kazumi-Plus-Rules",
+      "name": "Hanime1",
+      "reason": "R18/成人里番动漫站（hanime1.me，搜索限定 genre=裏番）"
+    },
+    {
+      "repo": "Kazumi-Plus-Rules",
+      "name": "KanAV",
+      "reason": "成人 AV 站（kanav.ad，页面含里番/成人/色情/约炮）"
+    },
+    {
+      "repo": "Kazumi-Plus-Rules",
+      "name": "NeoSekai",
+      "reason": "页面含 R18 / 18禁 / エロ / hentai / 里番 标签与成人内容"
+    },
+    {
+      "repo": "Kazumi-Plus-Rules",
+      "name": "天天动漫",
+      "reason": "页面含「里番动漫」分类及「午夜成人大片」「无限制AI色情」「黄果色情短剧」等成人推广链接"
+    },
+    {
+      "repo": "Kazumi-Plus-Rules",
+      "name": "月之祠",
+      "reason": "页脚引流到成人导航站 hentaidh.net（很太导航）"
+    }
+  ]
+}

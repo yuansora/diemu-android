@@ -118,7 +118,7 @@ import kotlinx.coroutines.delay
 /*
  * d8：「影视」内容模式（用户自己添加的苹果CMS JSON 接口 / TVBox 配置里的苹果CMS 站点）。
  * 页面照 CapyPlayer 录屏：首页 = 轮播 + 继续观看 + 分类入口 + 分类海报行；详情 = 大图渐隐 + 白色续播 + 圆形操作 + 横版选集。
- * App 不内置、不推荐任何站点地址。
+ * 首次启动会内置一批预先筛选的苹果CMS JSON 接口，也可在「源管理」里自行添加。
  */
 
 private fun VodItem.metaLine(): String = listOf(year, area, typeName).filter { it.isNotBlank() }.joinToString(" · ")
@@ -235,7 +235,7 @@ private fun VodHomePage(model: HongguoViewModel, kind: PluginPageKind) {
             item(key = "empty") {
                 // d10：空状态在可视区里居中（原来挤在顶栏下面）。
                 Box(Modifier.fillParentMaxHeight(0.72f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    PluginEmptyState("还没有影视接口", "在「源管理 → 影视接口」里填写你自己的苹果CMS 接口地址或 TVBox 配置地址，App 不内置任何站点。", onOpenSources = openSources)
+                    PluginEmptyState("还没有影视接口", "在「源管理 → 影视接口」里填写苹果CMS 接口地址或 TVBox 配置地址。", onOpenSources = openSources)
                 }
             }
             return@CinemaHomePage

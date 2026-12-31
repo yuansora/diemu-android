@@ -177,6 +177,7 @@ class PluginRepository private constructor(private val app: Context) {
         scope.launch {
             load()
             _loaded.value = true
+            importBuiltinsIfNeeded()
             autoCheckRepos()
         }
     }
@@ -267,7 +268,13 @@ class PluginRepository private constructor(private val app: Context) {
             for (name in names) {
                 try {
                     val url = KazumiRuleEngine.ruleUrlInRepo(repoUrl, name)
-                    val rule = KazumiRuleEngine.parseRule(fetchText(url, emptyMap()))
+                    // 内置规则仓库在国内可能连不上 GitHub：网络拉取失败时回退到 assets 里预先打包的同一条规则。
+                    val text = try {
+                        fetchText(url, emptyMap())
+                    } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                        bundledRuleText(repoUrl, name) ?: throw e
+                    }
+                    val rule = KazumiRuleEngine.parseRule(text)
                     if (_rules.value.none { it.rule.name == rule.name }) fresh += rule
                     installRule(rule, repoUrl = repoUrl, sourceUrl = url)
                     count++
@@ -280,6 +287,52 @@ class PluginRepository private constructor(private val app: Context) {
             if (count == 0 && lastError != null) throw lastError
             if (fresh.isNotEmpty()) scope.launch { healthCheckRules(fresh) }
             count
+        }
+    }
+
+    /** 内置规则仓库里预先打包的规则文本（按仓库 indexUrl + 规则名查）；不是内置仓库或没有这条时返回 null。 */
+    private fun bundledRuleText(repoUrl: String, name: String): String? {
+        val manifest = BuiltinSources.readManifest(app) ?: return null
+        val repo = manifest.ruleRepos.firstOrNull { it.indexUrl == repoUrl } ?: return null
+        val file = repo.rules.firstOrNull { it.name == name } ?: return null
+        return BuiltinSources.readAsset(app, BuiltinSources.ruleAssetPath(repo, file))
+    }
+
+    /**
+     * 首启导入内置动漫规则：只在从未导入过（builtin_rule_version）且用户没有任何规则 / 规则仓库时，
+     * 从 assets 写入两个内置规则仓库（带 index 快照）和当前引擎支持的 XPath 规则；导入后记下版本号，
+     * 用户之后删掉规则也不会再自动加回来。不跑网络体检（这些规则已预先筛选过）。
+     */
+    private suspend fun importBuiltinsIfNeeded() {
+        val manifest = BuiltinSources.readManifest(app) ?: return
+        val stored = prefs.getInt(BuiltinSources.KEY_RULE_VERSION, 0)
+        if (!BuiltinSources.shouldImport(stored, manifest.version)) return
+        val now = System.currentTimeMillis()
+        if (BuiltinSources.shouldImportRules(manifest, stored, _rules.value.size, _repos.value.size)) {
+            val repoSnapshots = BuiltinSources.ruleRepos(manifest) { repo ->
+                BuiltinSources.readAsset(app, BuiltinSources.indexAssetPath(repo))
+            }
+            if (repoSnapshots.isNotEmpty()) {
+                _repos.update { list -> list + repoSnapshots.filter { r -> list.none { it.indexUrl == r.indexUrl } } }
+                persistRepos()
+            }
+            val installs = BuiltinSources.rulesToInstall(manifest, _rules.value.map { it.rule.name }.toSet()) { repo, file ->
+                BuiltinSources.readAsset(app, BuiltinSources.ruleAssetPath(repo, file))
+            }
+            if (installs.isNotEmpty()) {
+                _rules.update { list ->
+                    val have = list.map { it.rule.name }.toSet()
+                    list + installs.filter { it.rule.name !in have }.map { i ->
+                        InstalledRule(i.rule, enabled = true, repoUrl = i.repoUrl, sourceUrl = i.sourceUrl, installedAt = now)
+                    }
+                }
+                persistRules()
+            }
+            // 内置仓库的 index 是打包时的快照：把每日自动检查的计时起点推迟到现在，首启不额外请求 GitHub。
+            prefs.edit().putInt(BuiltinSources.KEY_RULE_VERSION, manifest.version).putLong(KEY_AUTO_CHECK, now).apply()
+        } else {
+            // 老用户已有自己的规则 / 仓库：不动用户数据，只记下版本，之后删除也不会被自动补回。
+            prefs.edit().putInt(BuiltinSources.KEY_RULE_VERSION, manifest.version).apply()
         }
     }
 

@@ -55,7 +55,8 @@ import io.github.suqi8.coui.kmp.preference.SwitchPreference
 /**
  * sync17-d7「源管理」：设置风格页（SettingsPage = CouiPageScaffold + PreferenceCategory + Card + CardListGroup，
  * 同「设置」各二级页）。分组：影视接口 / 动漫规则 / 规则仓库（d11 删掉了电视直播源）。对话框与底部弹窗都是 COUI Overlay 组件，
- * 模糊来自页面脚手架提供的 LocalPanelMaterialBlur。App 不带任何内置源。
+ * 模糊来自页面脚手架提供的 LocalPanelMaterialBlur。首次启动会导入一批内置精选源（苹果CMS 接口与
+ * Kazumi 规则），均可在这里单独开关或删除；也支持自行导入更多规则 / 接口 / TVBox 配置。
  */
 @Composable
 internal fun SourceManagerScreen(onBack: () -> Unit) {
@@ -126,8 +127,11 @@ internal fun SourceManagerScreen(onBack: () -> Unit) {
                             // d17：jar 爬虫站点；加载失败时直接写原因。
                             site.isSpider -> vod.loadErrorOf(site)?.let { "加载失败：$it" }
                                 ?: ("TVBox 配置 · 爬虫插件 · " + site.spiderApi.removePrefix("csp_") + if (!site.searchable) " · 不可搜索" else "")
-                            else -> (if (site.origin.isNotEmpty()) "TVBox 配置 · " else "苹果CMS 接口 · ") +
-                                (if (site.format == VodFormat.XML) "XML · " else "") + site.api.substringAfter("://").substringBefore('/')
+                            else -> (when {
+                                site.origin == BuiltinSources.SITE_ORIGIN -> "内置精选 · "
+                                site.origin.isNotEmpty() -> "TVBox 配置 · "
+                                else -> "苹果CMS 接口 · "
+                            }) + (if (site.format == VodFormat.XML) "XML · " else "") + site.api.substringAfter("://").substringBefore('/')
                         },
                         onClick = { vodDialog = site.id },
                         modifier = Modifier.testTag("source_vod_${site.id}"),
@@ -241,7 +245,11 @@ internal fun SourceManagerScreen(onBack: () -> Unit) {
             title = dialogSite?.name,
             summary = dialogSite?.let { s ->
                 (if (s.isAggregate) "聚合：" + vod.membersOf(s).joinToString("、") { it.name } else "接口：${s.api}") +
-                    (if (s.origin.isNotEmpty()) "\n来自配置：${s.origin.take(120)}" else "")
+                    (when {
+                        s.origin == BuiltinSources.SITE_ORIGIN -> "\n内置精选源（已预先筛选，可直接开关或删除）"
+                        s.origin.isNotEmpty() -> "\n来自配置：${s.origin.take(120)}"
+                        else -> ""
+                    })
             },
             onDismissRequest = { vodDialog = null },
         ) {

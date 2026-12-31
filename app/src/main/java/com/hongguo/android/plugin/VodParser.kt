@@ -9,7 +9,7 @@ import org.json.JSONObject
  * 只解析用户自己在「源管理」里填的地址：
  *  - 苹果CMS（MacCMS）采集接口的 JSON 格式（`?ac=list` 分类、`?ac=detail` 列表 / 搜索 / 详情）；
  *  - TVBox 配置 JSON：只取其中 `type = 1`（苹果CMS JSON 接口）的站点；`type = 0`（XML）与 `type = 3`（爬虫 jar）不支持，计入跳过数。
- * App 不内置、不推荐、不搜索任何接口地址或配置。
+ * 除首启导入的内置精选清单（assets/builtin_sources）外，不内置、不推荐、不搜索任何接口地址或配置。
  */
 
 /** 用户添加的一个苹果CMS 接口。[origin] = 来自哪个 TVBox 配置地址（直接添加的为空）。 */

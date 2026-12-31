@@ -8,7 +8,7 @@ import javax.xml.parsers.DocumentBuilderFactory
 
 /**
  * d16（用户「适配更多接入源类型 好多源都接入不了」「如果一个JSON中含有多个源 可以选择」）：
- * 用户自己粘贴 / 填地址的配置在这里解码、拆成候选站点。App 不内置、不推荐、不搜索任何地址。
+ * 用户自己粘贴 / 填地址的配置在这里解码、拆成候选站点。除首启导入的内置精选清单外，不内置、不推荐、不搜索任何地址。
  *
  * 支持：
  *  - 苹果CMS 接口：JSON（`ac=list/detail`）与 XML（`at=xml` / `provide/vod/at/xml`，`<rss><list><video>`）；

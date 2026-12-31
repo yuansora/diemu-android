@@ -1,0 +1,421 @@
+[
+  {
+    "name": "AGE",
+    "author": "氦喵",
+    "type": "XPath",
+    "version": "2.4",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797699849000
+  },
+  {
+    "name": "Akianime",
+    "author": "氦喵",
+    "type": "XPath",
+    "version": "2.1",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797701088000
+  },
+  {
+    "name": "Anime1",
+    "author": "氦喵",
+    "type": "XPath",
+    "version": "1.1",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797703863000
+  },
+  {
+    "name": "Animoe",
+    "author": "氦喵",
+    "type": "混合",
+    "version": "1.1",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797704610000
+  },
+  {
+    "name": "AniWatch",
+    "author": "氦喵",
+    "type": "API",
+    "version": "1.1",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797706002000
+  },
+  {
+    "name": "BILFUN",
+    "author": "氦喵",
+    "type": "XPath",
+    "version": "1.1",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797707671000
+  },
+  {
+    "name": "giriGiriLove",
+    "author": "氦喵",
+    "type": "API",
+    "version": "2.8",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797708990000
+  },
+  {
+    "name": "MiFun",
+    "author": "氦喵",
+    "type": "混合",
+    "version": "1.1",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797712370000
+  },
+  {
+    "name": "Mifun-app",
+    "author": "龙娘",
+    "type": "API",
+    "version": "1.0",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797712498000
+  },
+  {
+    "name": "MIKAN",
+    "author": "氦喵",
+    "type": "API",
+    "version": "1.5",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797832137000
+  },
+  {
+    "name": "MiliMili",
+    "author": "氦喵",
+    "type": "API",
+    "version": "1.1",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797714574000
+  },
+  {
+    "name": "MuteFun",
+    "author": "小鲸鱼",
+    "type": "XPath",
+    "version": "1.6",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": true,
+    "lastUpdate": 1794945607000
+  },
+  {
+    "name": "MX动漫",
+    "author": "氦喵",
+    "type": "XPath",
+    "version": "2.7",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797834943000
+  },
+  {
+    "name": "omofun-app",
+    "author": "小鲸鱼",
+    "type": "API",
+    "version": "1.1",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797522673000
+  },
+  {
+    "name": "omofuna",
+    "author": "AzlmZ-del",
+    "type": "XPath",
+    "version": "1.2",
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": true,
+    "lastUpdate": 1796058034000
+  },
+  {
+    "name": "omofuni",
+    "author": "小鲸鱼",
+    "type": "XPath",
+    "version": "1.4",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1794352719000
+  },
+  {
+    "name": "七色番",
+    "author": "氦喵",
+    "type": "混合",
+    "version": "1.9",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797791594000
+  },
+  {
+    "name": "兄弟影视",
+    "author": "小鲸鱼",
+    "type": "XPath",
+    "version": "1.0",
+    "directConnection": true,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797662027000
+  },
+  {
+    "name": "动漫MIKU",
+    "author": "氦喵",
+    "type": "XPath",
+    "version": "1.0",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797699496000
+  },
+  {
+    "name": "动漫共和国",
+    "author": "小鲸鱼",
+    "type": "XPath",
+    "version": "1.0",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797658588000
+  },
+  {
+    "name": "动漫巴士",
+    "author": "氦喵",
+    "type": "XPath",
+    "version": "1.8",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797836501000
+  },
+  {
+    "name": "吥哩吥哩",
+    "author": "小鲸鱼",
+    "type": "XPath",
+    "version": "1.0",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797529636000
+  },
+  {
+    "name": "哔咪动漫",
+    "author": "小鲸鱼",
+    "type": "混合",
+    "version": "1.0",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797273916000
+  },
+  {
+    "name": "喵次元",
+    "author": "小鲸鱼",
+    "type": "XPath",
+    "version": "1.1",
+    "directConnection": false,
+    "useNativePlayer": true,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797751896000
+  },
+  {
+    "name": "嘀哩嘀哩",
+    "author": "氦喵",
+    "type": "XPath",
+    "version": "1.1",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797835723000
+  },
+  {
+    "name": "囧次元",
+    "author": "小鲸鱼",
+    "type": "混合",
+    "version": "1.0",
+    "directConnection": true,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797585814000
+  },
+  {
+    "name": "大千视界",
+    "author": "氦喵",
+    "type": "混合",
+    "version": "1.5",
+    "directConnection": true,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797835717000
+  },
+  {
+    "name": "影视森林",
+    "author": "氦喵",
+    "type": "混合",
+    "version": "1.0",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797697003000
+  },
+  {
+    "name": "月見乃依",
+    "author": "氦喵",
+    "type": "API",
+    "version": "1.1",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797755388000
+  },
+  {
+    "name": "樱花动漫",
+    "author": "小鲸鱼",
+    "type": "混合",
+    "version": "1.0",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797660402000
+  },
+  {
+    "name": "樱花动漫-xyz",
+    "author": "氦喵",
+    "type": "混合",
+    "version": "1.0",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797695795000
+  },
+  {
+    "name": "次元城",
+    "author": "氦喵",
+    "type": "API",
+    "version": "2.7",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797747735000
+  },
+  {
+    "name": "次元方舟",
+    "author": "氦喵",
+    "type": "API",
+    "version": "1.4",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797751627000
+  },
+  {
+    "name": "海星动漫",
+    "author": "小鲸鱼",
+    "type": "XPath",
+    "version": "1.0",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797693225000
+  },
+  {
+    "name": "番茄动漫",
+    "author": "小鲸鱼",
+    "type": "混合",
+    "version": "1.0",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797533972000
+  },
+  {
+    "name": "稀饭动漫（新）",
+    "author": "氦喵",
+    "type": "API",
+    "version": "1.7",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1798649932000
+  },
+  {
+    "name": "路漫漫",
+    "author": "氦喵",
+    "type": "混合",
+    "version": "2.8",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797756556000
+  },
+  {
+    "name": "量子资源",
+    "author": "小鲸鱼",
+    "type": "API",
+    "version": "1.0",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797275780000
+  },
+  {
+    "name": "青空次元",
+    "author": "氦喵",
+    "type": "API",
+    "version": "1.4",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1798721582000
+  },
+  {
+    "name": "风车动漫",
+    "author": "小鲸鱼",
+    "type": "混合",
+    "version": "1.1",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797683569000
+  },
+  {
+    "name": "饭团动漫",
+    "author": "小鲸鱼",
+    "type": "XPath",
+    "version": "1.0",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797527485000
+  },
+  {
+    "name": "黑猫动漫",
+    "author": "氦喵",
+    "type": "XPath",
+    "version": "1.3",
+    "directConnection": false,
+    "useNativePlayer": false,
+    "antiCrawlerEnabled": false,
+    "lastUpdate": 1797834210000
+  }
+]

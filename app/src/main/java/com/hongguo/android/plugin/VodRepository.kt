@@ -84,7 +84,8 @@ data class VodPlayRequest(val item: VodItem, val roads: List<AnimeRoad>, val roa
 /**
  * d8：「影视」内容模式的仓库（单例）。网络复用 [PluginRepository.http]（同一 Cookie / 超时设置），
  * 持久化在 files/plugins/vod_sites.json、vod_history.json，当前站点记在 plugin_sources 偏好里。
- * 只请求用户自己添加的接口；App 不内置任何地址。
+ * 首次启动会从 assets 导入内置精选影视站点（只收公开苹果CMS JSON 接口，无 jar 爬虫），
+ * 之后只请求用户启用 / 自己添加的接口；内置站点可在「源管理」里单独开关或删除，删掉后不会自动恢复。
  */
 class VodRepository private constructor(private val app: Context) {
     private val plugin = PluginRepository.get(app)
@@ -137,7 +138,27 @@ class VodRepository private constructor(private val app: Context) {
         scope.launch {
             load()
             _loaded.value = true
+            importBuiltinsIfNeeded()
         }
+    }
+
+    /**
+     * 首启导入内置精选影视站点：只在从未导入过（builtin_vod_version）且用户没有任何已存站点时写入，
+     * 跳过网络体检（内置清单已预先筛选并实测过）。导入后记下版本号，用户之后删掉也不会再自动加回来。
+     */
+    private suspend fun importBuiltinsIfNeeded() {
+        val manifest = BuiltinSources.readManifest(app) ?: return
+        val stored = prefs.getInt(BuiltinSources.KEY_VOD_VERSION, 0)
+        if (!BuiltinSources.shouldImport(stored, manifest.version)) return
+        val added = BuiltinSources.vodSitesToImport(manifest, stored, _sites.value.size, System.currentTimeMillis()) { idOf(it) }
+        if (added.isNotEmpty()) {
+            _sites.update { list ->
+                val have = list.map { it.id }.toSet()
+                list + added.filter { it.id !in have }
+            }
+            persistSites()
+        }
+        prefs.edit().putInt(BuiltinSources.KEY_VOD_VERSION, manifest.version).apply()
     }
 
     fun siteOf(id: String?): VodSite? = _sites.value.firstOrNull { it.id == id }

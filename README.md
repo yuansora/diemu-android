@@ -1,8 +1,8 @@
-# 叠幕
-
-> **改名说明**：本项目原名「红果独立版 · COUI」，现更名为 **叠幕**（Android 包名 `com.diemu.android`）。叠幕仍是第三方开源客户端，与红果短剧平台及其运营方无关；它基于下方致谢中的上游项目修改，按 GPL-3.0-only 继续开源。从旧版红果独立版迁移：先覆盖安装最后一版红果独立版（桥接版），再安装叠幕，首次打开会自动导入观看记录、追剧进度、收藏、片单和设置（登录状态需重新登录）。
+# 红果独立版 · COUI
 
 > 已同步上游 [OOIUa/hongguo-android](https://github.com/OOIUa/hongguo-android) 至 `da69d7b`（v0.9.3-beta.4 + #94 观看热力图）：逻辑与新功能取上游，界面保留本 fork 的 COUI。
+
+> **签名变更**：从 0.9.3-beta.4-COUI 起换用新的正式签名。0.8.8-COUI 及更早版本的用户需要先卸载旧版再安装（会清除本机应用数据），之后的版本都能覆盖升级。
 
 **hongguo-android-COUI** 是 [hongguo-android](https://github.com/OOIUa/hongguo-android) 的 Android fork，基于上游 v0.8.7（现已同步到上游 v0.9.3-beta.4 之后的 da69d7b），使用 [COUI 2.1.0](https://github.com/suqi8/coui)。这个 fork 优先打磨日常找剧、切页、续播和横竖屏观看的体验，让控件、动效和视觉风格一致，再逐步加入适合日常使用的小功能。
 
@@ -37,14 +37,4 @@ APK 输出到 `app/build/outputs/apk/debug/`。COUI fork 的正式更新指向�
 
 ## 致谢与许可
 
-叠幕基于以下项目修改或参考了它们的实现，感谢各位维护者：
-
-- [OOIUa/hongguo-android](https://github.com/OOIUa/hongguo-android)：原项目，本应用 fork 自它（GPL-3.0-only）
-- [sunnysky123/hongguo-web](https://github.com/sunnysky123/hongguo-web)：协议与媒体核心（MIT，许可声明保留在 `app/src/main/assets/licenses/hongguo-web-MIT.txt`）
-- [jackotom/hongguo-drama](https://github.com/jackotom/hongguo-drama)：PureSign / Sm3 / WebSource 的实现来源（GPL-3.0）
-- [tsukiyo-zero/hongguoTV](https://github.com/tsukiyo-zero/hongguoTV)：账号协议（GPL-3.0-only）
-- [charlie901208/HGTV](https://github.com/charlie901208/HGTV)：账号设备与登录参考（GPL-3.0-only）
-- [pan8664716/HGTV](https://github.com/pan8664716/HGTV)：账号接口与解析参考（GPL-3.0-only）
-- [suqi8/coui](https://github.com/suqi8/coui)：ColorOS 风格界面组件库
-
-源码按 [GPL-3.0-only](LICENSE) 提供；第三方来源与许可的完整说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+感谢上游项目和 [COUI](https://github.com/suqi8/coui) 的维护者。源码按 [GPL-3.0-only](LICENSE) 提供；第三方许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

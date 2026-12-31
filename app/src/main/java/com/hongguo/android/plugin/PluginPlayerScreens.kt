@@ -223,8 +223,9 @@ internal fun AnimePlayerScreen(model: HongguoViewModel) {
         panelVisible = panelOpen,
         onDismissPanel = { panelOpen = false },
         panel = {
+            AnimeEpisodeHeader(req.roads, req.road) { road -> repo.playAnime(req.item, req.roads, road, 0, pinned = true) }
             CouiLazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(vertical = 8.dp)) {
-                animeEpisodeItems(req.roads, req.road, highlight = req.episode,
+                animeEpisodeItems(req.roads, req.road, highlight = req.episode, header = false,
                     onRoad = { road -> repo.playAnime(req.item, req.roads, road, 0, pinned = true) }) { index -> repo.switchEpisode(index); panelOpen = false }
             }
         },

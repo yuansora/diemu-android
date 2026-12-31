@@ -231,7 +231,7 @@ internal fun PluginLandscapePlayer(
                 Box(Modifier.fillMaxWidth().height(maxHeight * bottom.heightFraction).align(Alignment.BottomCenter)
                     .background(Brush.verticalGradient(*playerScrimStops(bottom.maxAlpha)
                         .map { (at, alpha) -> at to Color.Black.copy(alpha = alpha) }.toTypedArray())))
-                val white = COUITheme.colorScheme.labelOnColor
+                val white = PlayerFg
                 Row(
                     Modifier.fillMaxWidth().align(Alignment.TopStart)
                         .windowInsetsPadding(WindowInsets.displayCutout).padding(horizontal = 8.dp, vertical = 8.dp),
@@ -299,7 +299,7 @@ internal fun PluginLandscapePlayer(
         AnimatedVisibility(showSpinner && playback.error == null, Modifier.align(Alignment.Center), enter = fadeIn(ChromeFade), exit = fadeOut(ChromeFade)) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(13.dp)) {
                 CircularProgressIndicator(
-                    colors = ProgressIndicatorDefaults.loadingViewColors(foregroundColor = COUITheme.colorScheme.labelOnColor, backgroundColor = Color.Transparent),
+                    colors = ProgressIndicatorDefaults.loadingViewColors(foregroundColor = PlayerFg, backgroundColor = Color.Transparent),
                     strokeWidth = 2.dp, size = 32.dp)
                 var seconds by remember(loading) { mutableIntStateOf(0) }
                 LaunchedEffect(loading) { while (loading) { delay(1_000); seconds++ } }
@@ -308,7 +308,7 @@ internal fun PluginLandscapePlayer(
                     seconds >= 6 && loadingText != null -> "$loadingText（${seconds}s）"
                     else -> loadingText ?: "正在加载"
                 }
-                Text(text, style = COUITheme.textStyles.bodyXS, color = COUITheme.colorScheme.labelOnColor.copy(alpha = .85f))
+                Text(text, style = COUITheme.textStyles.bodyXS, color = PlayerFg.copy(alpha = .85f))
             }
         }
         // 错误等（由调用方给），不和转圈同时出现。
@@ -319,15 +319,15 @@ internal fun PluginLandscapePlayer(
         if (hint != null) lastHint = hint
         AnimatedVisibility(hint != null && !holding, Modifier.align(Alignment.TopCenter).padding(top = 24.dp), enter = fadeIn(ChromeFade), exit = fadeOut(ChromeFade)) {
             PlayerOsdPill(Modifier.testTag("plugin_player_road_hint")) {
-                Text(lastHint, style = PlayerOsdCaptionStyle, color = COUITheme.colorScheme.labelOnColor)
+                Text(lastHint, style = PlayerOsdCaptionStyle, color = PlayerFg)
             }
         }
 
         // 长按倍速胶囊（顶部居中，同红果）。
         AnimatedVisibility(holding, Modifier.align(Alignment.TopCenter).padding(top = 24.dp), enter = fadeIn(ChromeFade), exit = fadeOut(ChromeFade)) {
             PlayerOsdPill(Modifier.testTag("plugin_player_hold_speed")) {
-                Text("${holdSpeed.toString().removeSuffix(".0")}× 倍速", style = PlayerOsdTitleStyle, color = COUITheme.colorScheme.labelOnColor)
-                Text("左右滑动调整", style = PlayerOsdCaptionStyle, color = COUITheme.colorScheme.labelOnColor.copy(alpha = .75f))
+                Text("${holdSpeed.toString().removeSuffix(".0")}× 倍速", style = PlayerOsdTitleStyle, color = PlayerFg)
+                Text("左右滑动调整", style = PlayerOsdCaptionStyle, color = PlayerFg.copy(alpha = .75f))
             }
         }
         // 双击跳转 / 拖动进度的时间胶囊（顶部居中）。
@@ -341,7 +341,7 @@ internal fun PluginLandscapePlayer(
                     badge != null -> tapSeekBadgeText(playerClock(badge.first, duration), badge.second)
                     else -> ""
                 }
-                Text(text, style = PlayerOsdTitleStyle, color = COUITheme.colorScheme.labelOnColor)
+                Text(text, style = PlayerOsdTitleStyle, color = PlayerFg)
             }
         }
 
@@ -358,7 +358,7 @@ internal fun PluginLandscapePlayer(
 private fun LockButton(locked: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Button(
         onClick = onClick,
-        colors = ButtonDefaults.buttonColors(color = PlayerRoundControlColor, contentColor = COUITheme.colorScheme.labelOnColor),
+        colors = ButtonDefaults.buttonColors(color = PlayerRoundControlColor, contentColor = PlayerFg),
         cornerRadius = 24.dp, minWidth = 48.dp, minHeight = 48.dp, insideMargin = PaddingValues(0.dp),
         modifier = modifier.windowInsetsPadding(WindowInsets.displayCutout).padding(start = 12.dp)
             .testTag(if (locked) "plugin_player_unlock" else "plugin_player_lock"),
@@ -366,3 +366,6 @@ private fun LockButton(locked: Boolean, modifier: Modifier, onClick: () -> Unit)
         Icon(if (locked) COUIIcons.Lock else COUIIcons.Unlock, if (locked) "解锁" else "锁屏", Modifier.size(24.dp))
     }
 }
+
+/** d21（beta 8 录屏：标题、副标题、「正在选择最优线路…」被海报取色染成暗红、几乎看不清）：播放器永远压在黑底视频上，前景固定纯白。 */
+private val PlayerFg = Color.White

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.union
@@ -97,7 +98,8 @@ internal fun PlayerSidePanel(visible: Boolean, onDismiss: () -> Unit, tag: Strin
     // 祖先时 panelBlur 返回 null，退回不透明底色，外观与原来一致。
     val blur = panelBlur(MaterialBlurDefaults::bottomSheet)
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val panelWidth = maxOf(maxWidth * .5f, 340.dp).coerceAtMost(maxWidth)
+        // d21（beta 8 录屏：选集面板占半屏、压到右上按钮）：宽度收到约 42%（320–440dp）。
+        val panelWidth = (maxWidth * .42f).coerceIn(320.dp, 440.dp).coerceAtMost(maxWidth)
         // dim = false keeps the picture at full brightness; the transparent layer still closes on a tap.
         // The dim itself is black over the video (a video scrim, not UI chrome), so it stays black
         // in both themes; only the panel behind it follows the theme / blur.
@@ -116,7 +118,7 @@ internal fun PlayerSidePanel(visible: Boolean, onDismiss: () -> Unit, tag: Strin
                 .background(blur?.backgroundColor ?: containerColor)
                 // Taps on the panel's own blank space must not reach the dimmed picture behind it.
                 .pointerInput(Unit) { detectTapGestures { } }
-                .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars)
+                .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).union(WindowInsets.statusBars)
                     .only((if (fromStart) WindowInsetsSides.Start else WindowInsetsSides.End) + WindowInsetsSides.Vertical))
                 .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 16.dp)) {
                 CompositionLocalProvider(LocalContentColor provides contentColor) { content() }

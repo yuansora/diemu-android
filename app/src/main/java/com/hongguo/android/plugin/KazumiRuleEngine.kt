@@ -136,20 +136,70 @@ object KazumiRuleEngine {
         return SearchParse(items, captcha = false)
     }
 
-    fun parseChapters(html: String, rule: KazumiRule): List<AnimeRoad> {
+    fun parseChapters(html: String, rule: KazumiRule, detailUrl: String = ""): List<AnimeRoad> {
         val doc = HtmlXPath(html, rule.baseUrl)
-        val roads = ArrayList<AnimeRoad>()
+        val raw = ArrayList<List<AnimeEpisode>>()
         for (roadNode in doc.nodes(rule.chapterRoads, null)) {
             val episodes = ArrayList<AnimeEpisode>()
             doc.nodes(rule.chapterResult, roadNode).forEachIndexed { index, episode ->
                 val href = hrefOf(episode)?.trim().orEmpty()
-                if (href.isEmpty()) return@forEachIndexed
+                if (href.isEmpty() || href.startsWith("javascript", ignoreCase = true) || href == "#") return@forEachIndexed
                 val name = textOf(episode).replace(Regex("\\s+"), "")
                 episodes += AnimeEpisode(name.ifEmpty { "第${index + 1}集" }, normalizeUrl(rule.baseUrl, href))
             }
-            if (episodes.isNotEmpty()) roads += AnimeRoad("播放线路${roads.size + 1}", episodes)
+            raw += episodes
         }
-        return roads
+        return cleanRoads(raw, normalizeUrl(rule.baseUrl, detailUrl))
+    }
+
+    /**
+     * d21（beta 8 真机录屏：选集里混进「首页、新番、AI女友、一拳超人」等整页导航/推荐链接，真集重复，点了播别的作品）：
+     * 线路节点写得宽（或线路节点互相嵌套）时，chapterResult 会把页面上别的 <a> 也抓进来。这里只留真正的剧集：
+     * 1. 链接「形状」（路径里数字换成 #）取剧集名最像「第N集/数字」的那一种，其他形状（导航、详情页、分类页）去掉；
+     * 2. 同形状里有多段数字时，第一段是作品 id：只留和详情页 id 一致的（详情页没 id 时取出现最多的）——推荐区别的作品的播放链接去掉；
+     * 3. 每条线路内按地址去重；全部集都带集号时按集号排序；
+     * 4. 和别的线路完全相同、或是别的线路子集的线路（「最近更新」小块、嵌套的外层节点）去掉。
+     * 过滤后一集都不剩时退回原样（不让规则整条失效）。纯函数，单测见 D21ChapterCleanTest。
+     */
+    internal fun cleanRoads(raw: List<List<AnimeEpisode>>, detailUrl: String = ""): List<AnimeRoad> {
+        val all = raw.flatten()
+        if (all.isEmpty()) return emptyList()
+        fun pathOf(url: String) = url.toHttpUrlOrNull()?.let { it.host + it.encodedPath + (it.encodedQuery?.let { q -> "?$q" } ?: "") } ?: url
+        fun shape(url: String) = pathOf(url).replace(Regex("\\d+"), "#")
+        fun numbers(url: String) = Regex("\\d+").findAll(pathOf(url).substringAfter('/')).map { it.value }.toList()
+        val episodeLike = Regex("^(第?[0-9一二三四五六七八九十百零]+[集话話期回]?|ep?\\d+|\\d+(\\.\\d+)?|.*第[0-9一二三四五六七八九十百零]+[集话話期回].*|sp\\d*|ova\\d*|oad\\d*|[集话]?\\d+[集话話]?[(（].*|.*(完结|全集|特别篇|总集篇|PV|预告|正片|HD|BD|TC|TV)\\d*)$", RegexOption.IGNORE_CASE)
+        val score = all.groupBy { shape(it.url) }.mapValues { (_, eps) -> eps.count { episodeLike.matches(it.name) } * 4 + eps.size }
+        val bestShape = score.maxByOrNull { it.value }?.key
+        val shapeOk = all.filter { shape(it.url) == bestShape }
+        var keep: (AnimeEpisode) -> Boolean = { shape(it.url) == bestShape }
+        if (shapeOk.isNotEmpty() && numbers(shapeOk.first().url).size >= 2) {
+            val detailIds = Regex("\\d{2,}").findAll(pathOf(detailUrl).substringAfter('/')).map { it.value }.toSet()
+            val firsts = shapeOk.map { numbers(it.url).first() }
+            val workId = firsts.firstOrNull { it in detailIds } ?: firsts.groupingBy { it }.eachCount().maxByOrNull { it.value }!!.key
+            val prev = keep
+            keep = { prev(it) && numbers(it.url).firstOrNull() == workId }
+        }
+        val numRe = Regex("(\\d+(\\.\\d+)?)")
+        fun epNo(e: AnimeEpisode): Double? = numRe.find(e.name)?.value?.toDoubleOrNull()
+        var roads = raw.map { eps ->
+            val list = eps.filter(keep).distinctBy { it.url }
+            if (list.isNotEmpty() && list.all { epNo(it) != null } && list.map { epNo(it) }.distinct().size == list.size) list.sortedBy { epNo(it) } else list
+        }.filter { it.isNotEmpty() }
+        if (roads.isEmpty()) roads = raw.map { it.distinctBy { e -> e.url } }.filter { it.isNotEmpty() }
+        // 外层容器节点（它的集 = 里面两条以上线路的并集）去掉，只留叶子线路。
+        run {
+            val s0 = roads.map { r -> r.map { it.url }.toSet() }
+            roads = roads.filterIndexed { i, _ ->
+                val inner = s0.indices.filter { j -> j != i && s0[j].size < s0[i].size && s0[i].containsAll(s0[j]) }
+                !(inner.size >= 2 && inner.flatMap { s0[it] }.toSet() == s0[i] && inner.any { a -> inner.any { b -> !s0[a].containsAll(s0[b]) && !s0[b].containsAll(s0[a]) } })
+            }
+        }
+        // 去掉与别的线路相同或被包含的线路（保留集多的那条；相同时保留先出现的）。
+        val sets = roads.map { r -> r.map { it.url }.toSet() }
+        val kept = roads.indices.filter { i ->
+            roads.indices.none { j -> j != i && sets[j].containsAll(sets[i]) && (sets[j].size > sets[i].size || j < i) }
+        }
+        return kept.mapIndexed { n, i -> AnimeRoad("播放线路${n + 1}", roads[i]) }
     }
 
     fun detectsCaptcha(html: String, config: AntiCrawlerConfig, parsed: HtmlXPath? = null): Boolean {

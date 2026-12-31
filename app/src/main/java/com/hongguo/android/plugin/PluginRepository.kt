@@ -408,7 +408,7 @@ class PluginRepository private constructor(private val app: Context) {
         detailJob = scope.launch {
             val next = try {
                 val html = fetchText(KazumiRuleEngine.chapterUrl(rule, item.src), KazumiRuleEngine.headers(rule))
-                val roads = KazumiRuleEngine.parseChapters(html, rule)
+                val roads = KazumiRuleEngine.parseChapters(html, rule, item.src)
                 if (roads.isEmpty()) AnimeDetailUi(item, error = "没有找到剧集（规则可能已失效）")
                 else AnimeDetailUi(item, roads = roads, road = preferredRoad.coerceIn(0, roads.size - 1))
             } catch (e: CancellationException) {
@@ -460,7 +460,7 @@ class PluginRepository private constructor(private val app: Context) {
                                 // 先把「找到了」放出去（卡片立即出现标题），再读线路与选集。
                                 publishSource(keyword, AnimeSourceState(rule.name, loading = true, item = item))
                                 val roads = KazumiRuleEngine.parseChapters(
-                                    fetchText(KazumiRuleEngine.chapterUrl(rule, item.src), KazumiRuleEngine.headers(rule)), rule)
+                                    fetchText(KazumiRuleEngine.chapterUrl(rule, item.src), KazumiRuleEngine.headers(rule)), rule, item.src)
                                 if (roads.isEmpty()) AnimeSourceState(rule.name, loading = false, item = item, error = "没有读到剧集")
                                 else AnimeSourceState(rule.name, loading = false, item = item, roads = roads)
                             }
@@ -508,7 +508,7 @@ class PluginRepository private constructor(private val app: Context) {
                 if (item == null) AnimeSourceState(ruleName, loading = false, captcha = parse.captcha)
                 else {
                     val roads = KazumiRuleEngine.parseChapters(
-                        fetchText(KazumiRuleEngine.chapterUrl(rule, item.src), KazumiRuleEngine.headers(rule)), rule)
+                        fetchText(KazumiRuleEngine.chapterUrl(rule, item.src), KazumiRuleEngine.headers(rule)), rule, item.src)
                     AnimeSourceState(ruleName, loading = false, item = item, roads = roads, error = if (roads.isEmpty()) "没有读到剧集" else null)
                 }
             } catch (e: CancellationException) { throw e } catch (e: Exception) {

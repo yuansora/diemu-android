@@ -350,10 +350,19 @@ internal fun LazyListScope.animeEpisodeItems(
     road: Int,
     highlight: Int?,
     onRoad: (Int) -> Unit,
+    header: Boolean = true,
     onPlay: (Int) -> Unit,
 ) {
     val current = roads.getOrNull(road) ?: return
-    item(key = "episode_header") {
+    if (header) item(key = "episode_header") { AnimeEpisodeHeader(roads, road, onRoad) }
+    episodeGrid(current, road, highlight, onPlay)
+}
+
+/** d21：选集标题 + 线路 chip（播放器选集面板里固定在顶部，不随选集滚走——录屏里看不清当前线路）。 */
+@Composable
+internal fun AnimeEpisodeHeader(roads: List<AnimeRoad>, road: Int, onRoad: (Int) -> Unit) {
+    val current = roads.getOrNull(road) ?: return
+    run {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("选集", style = COUITheme.textStyles.headlineS.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold),
@@ -367,6 +376,9 @@ internal fun LazyListScope.animeEpisodeItems(
             }
         }
     }
+}
+
+private fun LazyListScope.episodeGrid(current: AnimeRoad, road: Int, highlight: Int?, onPlay: (Int) -> Unit) {
     items(current.episodes.indices.chunked(4), key = { "ep_${road}_${it.first()}" }) { row ->
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             row.forEach { index ->

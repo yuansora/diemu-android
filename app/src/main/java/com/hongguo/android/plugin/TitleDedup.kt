@@ -41,12 +41,68 @@ object TitleDedup {
         })
     }
 
-    fun toSimplified(text: String): String = buildString(text.length) { for (c in text) append(T2S[c] ?: c) }
+    // beta 10：先走 OpenCC 单字表（懒加载），再用内置常用字表兜底（字表缺失时仍可用）。
+    fun toSimplified(text: String): String = buildString(text.length) { for (c in TextMatch.toSimplified(text)) append(T2S[c] ?: c) }
 
     private val Noise = Regex("[\\[【（(][^\\]】）)]*[\\]】）)]")
     private val SeasonCn = Regex("第\\s*([0-9一二两三四五六七八九十]+)\\s*[季部]")
     private val SeasonEn = Regex("(?i)(?:season\\s*|\\bs)0*([0-9]{1,2})\\b")
     private val Punct = Regex("[\\s\\p{Punct}·・：:！!？?，,。、～~—–\\-_《》「」『』“”‘’]+")
+
+    private val SeasonOrd = Regex("(?i)\\b([0-9]{1,2})(?:st|nd|rd|th)\\s*season\\b")
+    private val SeasonRoman = Regex("(?<=[\\p{IsHan}\\s])(ii|iii|iv|vi)$")
+    private val Roman = mapOf("ii" to 2, "iii" to 3, "iv" to 4, "v" to 5, "vi" to 6)
+    private val SeasonTail = Regex("(\\p{IsHan})\\s*([2-9])$")
+
+    /** 编辑距离（按字）。 */
+    internal fun editDistance(a: String, b: String): Int {
+        val prev = IntArray(b.length + 1) { it }; val cur = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            cur[0] = i
+            for (j in 1..b.length) cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+            System.arraycopy(cur, 0, prev, 0, cur.size)
+        }
+        return prev[b.length]
+    }
+
+    /**
+     * beta 10 模糊同名（纯本地）：归一化后相等 → 1；季号不同 → 0；否则片名主体按「缩写是对方的子序列」（黑五叶草 ⊂ 黑色五叶草）
+     * 或编辑距离给分（0..1）。
+     */
+    fun fuzzy(a: String, b: String): Double {
+        val x = normalize(a); val y = normalize(b)
+        if (x.isEmpty() || y.isEmpty()) return 0.0
+        if (x == y) return 1.0
+        // 拼音首字母（「hswyc」↔「黑色五叶草」）。
+        if (x.all { it in 'a'..'z' } && x.length >= 2 && y.any { it.code in 0x4E00..0x9FA5 } && TextMatch.initials(y) == x) return 0.8
+        if (y.all { it in 'a'..'z' } && y.length >= 2 && x.any { it.code in 0x4E00..0x9FA5 } && TextMatch.initials(x) == y) return 0.8
+        val sx = Regex("s([0-9]+)$").find(x)?.groupValues?.get(1); val sy = Regex("s([0-9]+)$").find(y)?.groupValues?.get(1)
+        if (sx != sy) return 0.0
+        val bx = if (sx != null) x.removeSuffix("s$sx") else x; val by = if (sy != null) y.removeSuffix("s$sy") else y
+        val (short, long) = if (bx.length <= by.length) bx to by else by to bx
+        var i = 0
+        for (c in long) if (i < short.length && short[i] == c) i++
+        val subseq = if (i == short.length && short.length >= 2) 0.85 * short.length / long.length + 0.1 else 0.0
+        val dist = 1.0 - editDistance(bx, by).toDouble() / maxOf(bx.length, by.length)
+        return maxOf(subseq, dist)
+    }
+
+    /**
+     * beta 10 搜索纠错：用户原词之外的本地候选（只在原词某个源搜不到时补搜，结果排在原词结果之后）。
+     * 繁→简、全角→半角、去掉季号后缀（「第二季」「S2」「2」）、去掉括号注释。最多 2 个，不含原词。
+     */
+    fun searchVariants(keyword: String): List<String> {
+        val k = keyword.trim()
+        val out = LinkedHashSet<String>()
+        val simple = toSimplified(toHalfWidth(k)).trim()
+        if (simple != k) out += simple
+        var base = simple.replace(Noise, " ")
+        base = base.replace(SeasonCn, " ").replace(SeasonEn, " ").replace(SeasonOrd, " ")
+        base = base.replace(Regex("(\\p{IsHan})\\s*[2-9]$"), "$1").replace(Regex("\\s+(ii|iii|iv|II|III|IV)$"), "").trim()
+        if (base.length >= 2 && base != k) out += base
+        out.remove(k)
+        return out.take(2)
+    }
 
     /** 归一化片名（季号统一成后缀 sN；第一季视为无季号）。 */
     fun normalize(title: String): String {
@@ -55,6 +111,10 @@ object TitleDedup {
         var season: Int? = null
         SeasonCn.find(t)?.let { m -> season = cnNumber(m.groupValues[1]); t = t.removeRange(m.range) }
         if (season == null) SeasonEn.find(t)?.let { m -> season = m.groupValues[1].toIntOrNull(); t = t.removeRange(m.range) }
+        // beta 10 换源对集：「2nd Season」「II / III」「…篇 续」末尾的季号，以及「中文片名 + 末尾单个数字」（黑五叶草2）。
+        if (season == null) SeasonOrd.find(t)?.let { m -> season = m.groupValues[1].toIntOrNull(); t = t.removeRange(m.range) }
+        if (season == null) SeasonRoman.find(t.trimEnd())?.let { m -> season = Roman[m.groupValues[1]]; t = t.trimEnd().removeRange(m.range) }
+        if (season == null) SeasonTail.find(t.trimEnd())?.let { m -> season = m.groupValues[2].toIntOrNull(); t = t.trimEnd().substring(0, m.range.first + m.groupValues[1].length) }
         t = t.replace(Punct, "")
         val s = season
         return if (s != null && s > 1) "${t}s$s" else t

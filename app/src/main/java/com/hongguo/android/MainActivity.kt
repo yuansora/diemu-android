@@ -124,7 +124,6 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.TV_UI && TvMode.redirectFromPhoneIfNeeded(this)) return
         OfflineDownloadManager.get(this)
         DiemuPrefs.init(this)
-        MlTranslate.install()
         SourceCustom.init(this)
         SearchRecents.init(this)
         if (intent?.getBooleanExtra(OfflineDownloadService.EXTRA_OPEN_DOWNLOADS, false) == true) {

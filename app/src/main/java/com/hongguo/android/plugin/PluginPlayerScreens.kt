@@ -131,6 +131,7 @@ internal fun AnimePlayerScreen(model: HongguoViewModel) {
     // 播放出错，或缓冲卡住 12 秒没前进：换下一条线路（从当前进度接着播）。
     val failOver = {
         val pos = player.currentPosition.coerceAtLeast(0)
+        if (pos > 0) repo.recordAnimeProgress(req, pos, player.duration.coerceAtLeast(0))
         if (race.dropWinner()) {
             playback.error = null
             player.stop(); player.clearMediaItems()
@@ -147,12 +148,40 @@ internal fun AnimePlayerScreen(model: HongguoViewModel) {
         }
     }
     LaunchedEffect(hint) { if (hint != null) { delay(2_600); hint = null } }
+    // beta 10（用户 20:49「观看页没有记录」）：d19 重写线路竞速时把动漫播放页的进度记录整段删掉了，补回：
+    // 播放中每 5 秒记一次；换集 / 离开时再记一次（写动漫观看记录 + 跨源进度表）。
+    val currentReq by androidx.compose.runtime.rememberUpdatedState(req)
+    LaunchedEffect(episodeKey) {
+        while (true) {
+            delay(5_000)
+            if (player.isPlaying) repo.recordAnimeProgress(currentReq, player.currentPosition, player.duration.coerceAtLeast(0))
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(episodeKey) {
+        onDispose {
+            val r = repo.animePlay.value?.takeIf { it.token == req.token } ?: req
+            if (player.currentMediaItem != null && player.currentPosition > 0) repo.recordAnimeProgress(r, player.currentPosition, player.duration.coerceAtLeast(0))
+        }
+    }
+    WatchTimeEffect(model, player)
+    PlaybackTelemetry("$episodeKey#$attempt", "anime_rule", rule.baseUrl, playback.playing, race.exhausted,
+        playback.error?.takeIf { !race.hasMore })
+    // 手动换线路：先记下当前进度，再换到新线路上的同一集（续播由上面的跨源进度表接上）。
+    val switchRoadKeep = { road: Int ->
+        val pos = player.currentPosition
+        if (player.currentMediaItem != null && pos > 0) repo.recordAnimeProgress(req, pos, player.duration.coerceAtLeast(0))
+        repo.playAnime(req.item, req.roads, road, matchEpisodeIndex(req.roads, req.road, req.episode, road) ?: 0, pinned = true)
+    }
     val onRoadFound = { road: Int, ep: Int, url: String ->
         if (race.win(road)) {
             resolved = url
             val from = race.switchedFrom
             if (from != null) hint = "${roadName(from)} 不可用，已切到${roadName(road)}"
-            val resume = if (road == req.road && ep == req.episode) req.resumeMs else req.resumeMs
+            // beta 10：续播位置取最新请求里的（自动换线时是切换那一刻的进度）；没有就按「作品 + 集」从跨源进度表取（回退 3 秒）。
+            val latest = repo.animePlay.value ?: req
+            val epObj = req.roads.getOrNull(road)?.episodes?.getOrNull(ep)
+            val resume = latest.resumeMs.takeIf { it > 0 }
+                ?: epObj?.let { EpisodeProgress.resumeAt(req.item.name, it.name, req.roads[road].episodes.size) } ?: 0L
             if (road != req.road || ep != req.episode) repo.setAnimeRoadSilently(road, ep, resume)
             RoadMemory.put(context, memoryKey, req.roads[road].name)
             player.playUrl(context, url, rule.userAgent, rule.referer, resume)
@@ -223,10 +252,10 @@ internal fun AnimePlayerScreen(model: HongguoViewModel) {
         panelVisible = panelOpen,
         onDismissPanel = { panelOpen = false },
         panel = {
-            AnimeEpisodeHeader(req.roads, req.road) { road -> repo.playAnime(req.item, req.roads, road, 0, pinned = true) }
+            AnimeEpisodeHeader(req.roads, req.road) { road -> switchRoadKeep(road) }
             CouiLazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(vertical = 8.dp)) {
                 animeEpisodeItems(req.roads, req.road, highlight = req.episode, header = false,
-                    onRoad = { road -> repo.playAnime(req.item, req.roads, road, 0, pinned = true) }) { index -> repo.switchEpisode(index); panelOpen = false }
+                    onRoad = { road -> switchRoadKeep(road) }) { index -> repo.switchEpisode(index); panelOpen = false }
             }
         },
         topActions = {
@@ -258,9 +287,42 @@ internal fun AnimePlayerScreen(model: HongguoViewModel) {
                     }
                 }
                 animeEpisodeItems(req.roads, req.road, highlight = req.episode,
-                    onRoad = { road -> repo.playAnime(req.item, req.roads, road, 0, pinned = true) }) { index -> repo.switchEpisode(index) }
+                    onRoad = { road -> switchRoadKeep(road) }) { index -> repo.switchEpisode(index) }
             }
         },
     )
 }
 
+
+/** beta 10：插件播放器（动漫 / 影视）也计入「观看 → 统计」的观看时长（原来只有短剧播放器接了 WatchTimeTracker）。 */
+@Composable
+internal fun WatchTimeEffect(model: HongguoViewModel, player: androidx.media3.common.Player) {
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    androidx.compose.runtime.DisposableEffect(player, lifecycle) {
+        val binding = com.hongguo.android.WatchTimeBinding(model.watchTimeTracker, player, lifecycle)
+        onDispose { binding.close() }
+    }
+}
+
+/**
+ * beta 10：起播耗时 span（从这一集开始解析到首次开始播放）；所有线路都没解析出地址记「解析失败」，
+ * 解析出了但播放器报错且没有下一条线路记「起播失败」。只带源类型 / 阶段 / 耗时 / 域名。
+ */
+@Composable
+internal fun PlaybackTelemetry(key: Any, sourceType: String, pageUrl: String?, playing: Boolean, parseFailed: Boolean, startError: String?) {
+    val started = remember(key) { System.currentTimeMillis() }
+    val span = remember(key) { com.hongguo.android.Telemetry.startSpan("起播", "playback.start", sourceType, pageUrl) }
+    var done by remember(key) { mutableStateOf(false) }
+    LaunchedEffect(key, playing, parseFailed, startError) {
+        if (done) return@LaunchedEffect
+        val elapsed = System.currentTimeMillis() - started
+        when {
+            playing -> { done = true; com.hongguo.android.Telemetry.finish(span, true) }
+            parseFailed -> { done = true; com.hongguo.android.Telemetry.finish(span, false)
+                com.hongguo.android.Telemetry.failure("parse", sourceType, "resolve", elapsed, pageUrl) }
+            startError != null -> { done = true; com.hongguo.android.Telemetry.finish(span, false)
+                com.hongguo.android.Telemetry.failure("start", sourceType, "player", elapsed, pageUrl, startError.take(60)) }
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(key) { onDispose { if (!done) span?.finish(io.sentry.SpanStatus.CANCELLED) } }
+}

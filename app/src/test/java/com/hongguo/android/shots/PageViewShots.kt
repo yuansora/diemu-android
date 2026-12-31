@@ -62,16 +62,33 @@ class PageViewShots {
         assumeTrue(out.isNotEmpty())
         val slot = PageSlot("hot", "全网热播发现", "推荐", cards, kind = "剧集")
         var view by mutableStateOf(PageView.LANDSCAPE)
+        var mode by mutableStateOf("choice")
         rule.setContent {
             HongguoTheme(AppThemeStyle.WARM, dark = true, applyToWindow = false) {
-                Box(Modifier.width(360.dp).background(Color(0xFF2A2A28)).padding(vertical = 12.dp)) {
-                    Box(Modifier.fillMaxWidth()) { ViewChoiceItem(slot, view, selected = false) {} }
+                Box(Modifier.width(360.dp).background(Color(0xFF222220)).padding(vertical = 12.dp)) {
+                    when (mode) {
+                        "choice" -> Box(Modifier.fillMaxWidth()) { ViewChoiceItem(slot, view, selected = false) {} }
+                        "editor" -> Box(Modifier.fillMaxWidth()) {
+                            com.hongguo.android.EditorComponentCard(slot, com.hongguo.android.PageComponent("hot", "hot", view), onView = {}, onMenu = {}, handle = Modifier)
+                        }
+                        else -> androidx.compose.foundation.layout.Row(Modifier.padding(start = 14.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+                            com.hongguo.android.plugin.RecGenreCard("剧情", "59 部", f("oak_wide.png")) {}
+                            com.hongguo.android.plugin.RecGenreCard("动画", "34 部", f("moana_wide.png")) {}
+                        }
+                    }
                 }
             }
         }
         File(out).mkdirs()
-        for (v in PageView.entries.filter { it != PageView.DEFAULT }) {
-            view = v
+        // 先把每种视图过一遍让图片解码进缓存，第二遍才截图（第一遍常拍到灰占位）。
+        for (v in PageView.entries.filter { it != PageView.DEFAULT }) { view = v; repeat(8) { rule.waitForIdle(); Thread.sleep(150); rule.mainClock.advanceTimeBy(300) } }
+        mode = "editor"
+        for (v in listOf(PageView.PLAYLIST, PageView.POSTER_STACK, PageView.LANDSCAPE)) { view = v; repeat(8) { rule.waitForIdle(); Thread.sleep(150); rule.mainClock.advanceTimeBy(300) } }
+        mode = "choice"
+        val jobs = PageView.entries.filter { it != PageView.DEFAULT }.map { "choice" to it } +
+            listOf("editor" to PageView.PLAYLIST, "editor" to PageView.POSTER_STACK, "editor" to PageView.LANDSCAPE, "genre" to PageView.LANDSCAPE)
+        for ((m, v) in jobs) {
+            mode = m; view = v
             repeat(20) { rule.waitForIdle(); Thread.sleep(150); rule.mainClock.advanceTimeBy(300) }
             val root = rule.activity.window.decorView
             val h = rule.onRoot().fetchSemanticsNode().size.height.coerceAtLeast(1)
@@ -81,7 +98,7 @@ class PageViewShots {
             val err = runCatching { rule.runOnUiThread { shot.invoke(null, root, full) } }.exceptionOrNull()
             val bmp = if (err == null) Bitmap.createBitmap(full, 0, 0, full.width, h.coerceAtMost(full.height)) else full
             if (err != null) { println("SHOT-FAIL ${v.key}: ${err.message}"); err.printStackTrace(); continue }
-            File(out, "${v.key}.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            File(out, if (m == "choice") "${v.key}.png" else if (m == "genre") "genre.png" else "editor_${v.key}.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
     }
 }

@@ -361,10 +361,6 @@ data class RecSearchUi(val query: String = "", val loading: Boolean = false, val
 
 /** 推荐源仓库：每个 provider 首页按会话缓存；被限流的 provider 本次启动内标为不可用（页面管理里隐藏）。 */
 class RecommendRepository(private val http: OkHttpClient) {
-    companion object {
-        /** d21：外文条目翻译钩子（App 里装 ML Kit 实现；单测里为 null = 不翻译）。 */
-        @Volatile var titleTranslator: (suspend (List<RecRow>) -> List<RecRow>)? = null
-    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _home = MutableStateFlow<Map<String, RecHomeUi>>(emptyMap())
     val home: StateFlow<Map<String, RecHomeUi>> = _home.asStateFlow()
@@ -416,7 +412,7 @@ class RecommendRepository(private val http: OkHttpClient) {
         synchronized(loadingHome) { if (!loadingHome.add(providerId)) return }
         _home.update { it + (providerId to RecHomeUi(loading = true)) }
         scope.launch {
-            val next = try { RecHomeUi(loading = false, rows = p.rows(http).let { rows -> titleTranslator?.let { t -> try { t(rows) } catch (e: CancellationException) { throw e } catch (e: Exception) { rows } } ?: rows }) }
+            val next = try { RecHomeUi(loading = false, rows = p.rows(http)) }
             catch (e: CancellationException) { throw e }
             catch (e: RateLimited) { _blocked.update { it + providerId }; RecHomeUi(loading = false, error = "暂时不可用") }
             catch (e: Exception) { RecHomeUi(loading = false, error = "推荐加载失败（${e.message ?: "网络错误"}）") }

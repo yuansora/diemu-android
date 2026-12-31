@@ -173,6 +173,7 @@ class PluginRepository private constructor(private val app: Context) {
     private var detailJob: Job? = null
 
     init {
+        EpisodeProgress.init(app)
         scope.launch {
             load()
             _loaded.value = true
@@ -354,19 +355,27 @@ class PluginRepository private constructor(private val app: Context) {
         _animeSearch.value = AnimeSearchUi(keyword, targets.associate { it.name to RuleSearchState(loading = true) })
         searchJobs = targets.map { rule ->
             scope.launch {
+                val started = System.currentTimeMillis()
+                val span = com.hongguo.android.Telemetry.startSpan("搜索", "search.source", "anime_rule", rule.baseUrl)
                 val state = try {
                     if (!rule.supported) RuleSearchState(loading = false, error = "暂不支持此规则的 API 模式")
                     else if (onlyRule == null && SearchSpeed.skipped("a|${rule.name}") && SearchSpeed.cached<String>("a|${rule.name}|$keyword") == null)
                         RuleSearchState(loading = false, error = "连续失败，本次已跳过")
                     else {
                         val parse = KazumiRuleEngine.parseSearch(searchText(rule, keyword), rule)
-                        RuleSearchState(loading = false, items = parse.items, captcha = parse.captcha)
+                        // beta 10 搜索纠错：原词在这个源一条都没有时，用本地候选（繁简 / 去季号）补搜一次，排在后面。
+                        val extra = if (parse.items.isEmpty() && !parse.captcha) TitleDedup.searchVariants(keyword).firstNotNullOfOrNull { v ->
+                            runCatching { KazumiRuleEngine.parseSearch(searchText(rule, v), rule).items }.getOrNull()?.takeIf { it.isNotEmpty() }
+                        }.orEmpty() else emptyList()
+                        RuleSearchState(loading = false, items = parse.items + extra, captcha = parse.captcha)
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    com.hongguo.android.Telemetry.failure("search", "anime_rule", "request", System.currentTimeMillis() - started, rule.baseUrl, e.javaClass.simpleName)
                     RuleSearchState(loading = false, error = e.readable())
                 }
+                com.hongguo.android.Telemetry.finish(span, state.error == null)
                 _animeSearch.update { ui -> if (ui.query == keyword) ui.copy(results = ui.results + (rule.name to state)) else ui }
             }
         }
@@ -522,7 +531,9 @@ class PluginRepository private constructor(private val app: Context) {
         val history = _animeHistory.value.firstOrNull { it.id == animeHistoryId(item.ruleName, item.src) }
         val resume = if (history != null && history.road == road && history.episode == episode &&
             (history.durationMs <= 0 || history.positionMs < history.durationMs - 5_000)) history.positionMs else 0L
-        _animePlay.value = AnimePlayRequest(item, roads, road, episode, resume, pinned = pinned)
+        // beta 10：跨源进度优先（同一作品同一集在别的源 / 线路上看到哪，这里就从哪接着播，回退 3 秒）。
+        val shared = roads.getOrNull(road)?.episodes?.getOrNull(episode)?.let { EpisodeProgress.resumeAt(item.name, it.name, roads[road].episodes.size) } ?: 0L
+        _animePlay.value = AnimePlayRequest(item, roads, road, episode, if (shared > 0) shared else resume, pinned = pinned)
     }
 
     /** d19：自动选线路 / 自动换线路胜出后，把请求改到那条线路（不换 token，播放页不重来）。 */
@@ -543,6 +554,7 @@ class PluginRepository private constructor(private val app: Context) {
         val episode = request.roads.getOrNull(request.road)?.episodes?.getOrNull(request.episode) ?: return
         val entry = AnimeHistoryEntry(request.item.ruleName, request.item.name, request.item.src, request.road, request.episode,
             episode.name, positionMs, durationMs, System.currentTimeMillis())
+        EpisodeProgress.record(request.item.name, episode.name, request.roads.getOrNull(request.road)?.episodes?.size ?: 1, positionMs, durationMs)
         _animeHistory.update { list -> (listOf(entry) + list.filterNot { it.id == entry.id }).take(MAX_HISTORY) }
         scope.launch { persistAnimeHistory() }
     }
@@ -752,7 +764,8 @@ private object WebViewCookieJar : CookieJar {
 /** d9：规则搜索结果里挑和片名最像的一条（相似度同 Bangumi 匹配）；都不像时取第一条（规则站点的片名常带季数后缀）。 */
 internal fun bestAnimeMatch(title: String, items: List<AnimeSearchItem>): AnimeSearchItem? {
     if (items.isEmpty()) return null
-    val scored = items.map { it to BangumiParser.similarity(title, it.name) }
+    // beta 10：再用本地模糊同名（季号、缩写子序列、编辑距离）兜底，取两者较高。
+    val scored = items.map { it to maxOf(BangumiParser.similarity(title, it.name), TitleDedup.fuzzy(title, it.name)) }
     val best = scored.maxByOrNull { it.second }!!
     return if (best.second > 0.3) best.first else items.first()
 }

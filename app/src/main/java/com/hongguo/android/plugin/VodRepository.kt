@@ -373,19 +373,32 @@ class VodRepository private constructor(private val app: Context) {
     private suspend fun searchTimed(site: VodSite, keyword: String): VodPage {
         val start = System.currentTimeMillis()
         val limit = if (site.isSpider) SearchSpeed.SpiderTimeoutMs else SearchSpeed.SourceTimeoutMs
+        val type = if (site.isSpider) "vod_spider" else "vod_cms"
+        val span = com.hongguo.android.Telemetry.startSpan("搜索", "search.source", type, site.api)
         try {
             val page = SearchSpeed.requests.withPermit {
                 if (site.isSpider) SearchSpeed.spiders.withPermit { withTimeout(limit) { searchRaw(site, keyword) } }
                 else withTimeout(limit) { searchRaw(site, keyword) }
+            }.let { first ->
+                // beta 10 搜索纠错（纯本地）：苹果CMS 源原词一条都没有时，用繁简 / 去季号候选补搜一次，结果排在原词结果之后（这里原词为空）。
+                if (first.items.isNotEmpty() || site.isSpider) first
+                else TitleDedup.searchVariants(keyword).firstOrNull()?.let { v ->
+                    runCatching { withTimeout(limit) { SearchSpeed.requests.withPermit { searchRaw(site, v) } } }.getOrNull()?.takeIf { it.items.isNotEmpty() }
+                } ?: first
             }
             SearchSpeed.record("v|${site.id}", System.currentTimeMillis() - start, true)
             SearchSpeed.put("v|${site.id}|$keyword", page)
+            com.hongguo.android.Telemetry.finish(span, true)
             return page
         } catch (e: TimeoutCancellationException) {
             SearchSpeed.record("v|${site.id}", System.currentTimeMillis() - start, false)
+            com.hongguo.android.Telemetry.finish(span, false)
+            com.hongguo.android.Telemetry.failure("search", type, "timeout", System.currentTimeMillis() - start, site.api)
             throw java.io.IOException("搜索超时（${limit / 1000} 秒）")
-        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+        } catch (e: CancellationException) { span?.finish(io.sentry.SpanStatus.CANCELLED); throw e } catch (e: Exception) {
             SearchSpeed.record("v|${site.id}", System.currentTimeMillis() - start, false)
+            com.hongguo.android.Telemetry.finish(span, false)
+            com.hongguo.android.Telemetry.failure("search", type, "request", System.currentTimeMillis() - start, site.api, e.javaClass.simpleName)
             throw e
         }
     }
@@ -713,7 +726,9 @@ class VodRepository private constructor(private val app: Context) {
         val history = _history.value.firstOrNull { it.id == item.key }
         val resume = if (history != null && history.road == road && history.episode == episode &&
             (history.durationMs <= 0 || history.positionMs < history.durationMs - 5_000)) history.positionMs else 0L
-        _play.value = VodPlayRequest(item, roads, road, episode, resume)
+        // beta 10：跨源进度优先（见 EpisodeProgress）。
+        val shared = roads.getOrNull(road)?.episodes?.getOrNull(episode)?.let { EpisodeProgress.resumeAt(item.name, it.name, roads[road].episodes.size) } ?: 0L
+        _play.value = VodPlayRequest(item, roads, road, episode, if (shared > 0) shared else resume)
     }
 
     fun switchEpisode(episode: Int) {
@@ -726,7 +741,9 @@ class VodRepository private constructor(private val app: Context) {
     fun switchRoad(road: Int) {
         val current = _play.value ?: return
         if (road !in current.roads.indices) return
-        _play.value = current.copy(road = road, episode = current.episode.coerceAtMost(current.roads[road].episodes.size - 1), resumeMs = 0L,
+        // beta 10：换线路 = 同一集接着播（集号对上才续，对不上从该线路第 1 集从头）；进度由播放页从跨源进度表取。
+        val ep = matchEpisodeIndex(current.roads, current.road, current.episode, road)
+        _play.value = current.copy(road = road, episode = ep ?: 0, resumeMs = 0L,
             token = System.nanoTime(), pinned = true)
     }
 
@@ -751,6 +768,7 @@ class VodRepository private constructor(private val app: Context) {
         val episode = request.roads.getOrNull(request.road)?.episodes?.getOrNull(request.episode) ?: return
         val entry = VodHistoryEntry(request.item.siteId, request.item.id, request.item.name, request.item.pic, request.road, request.episode,
             episode.name, positionMs, durationMs, System.currentTimeMillis())
+        EpisodeProgress.record(request.item.name, episode.name, request.roads.getOrNull(request.road)?.episodes?.size ?: 1, positionMs, durationMs)
         _history.update { list -> (listOf(entry) + list.filterNot { it.id == entry.id }).take(MaxHistory) }
         scope.launch { persistHistory() }
     }

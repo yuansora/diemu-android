@@ -27,10 +27,9 @@ internal fun roadSniffTimeoutMs(candidateCount: Int): Long = if (candidateCount 
 internal fun roadWebSniffTimeoutMs(candidateCount: Int): Long = if (candidateCount > 1) 14_000L else 20_000L
 
 /** 选集名归一化：「第01集」「01」「EP1」→「1」；没有数字就用去空白的原名。纯函数。 */
-internal fun episodeMatchKey(name: String): String {
-    val digits = Regex("\\d+").findAll(name).map { it.value.trimStart('0').ifEmpty { "0" } }.toList()
-    return if (digits.isNotEmpty()) digits.joinToString(".") else name.filterNot(Char::isWhitespace)
-}
+internal fun episodeMatchKey(name: String): String =
+    // beta 10：集号解析统一到 EpisodeProgress（中文数字、EP/E、完结、v2、清晰度 / 年份剔除）；认不出时用规整后的原名。
+    EpisodeProgress.episodeNumberText(name) ?: TitleDedup.toSimplified(TitleDedup.toHalfWidth(name)).filterNot(Char::isWhitespace).lowercase()
 
 /**
  * 某一集在各线路上的候选（线路下标 to 该线路里的集下标）。顺序：手动指定的线路（[pinned]）→ 记住的线路 → 当前线路 → 其余按原顺序。
@@ -51,6 +50,19 @@ internal fun roadCandidates(roads: List<AnimeRoad>, road: Int, episode: Int, rem
         val idx = if (byName >= 0) byName else episode.takeIf { it < eps.size && eps.size == roads[road].episodes.size } ?: -1
         if (idx >= 0) r to idx else null
     }
+}
+
+/** beta 10：换线路时找新线路上的「同一集」（集名 / 集号相同；集数一致时按序号），找不到返回 null。 */
+internal fun matchEpisodeIndex(roads: List<AnimeRoad>, fromRoad: Int, fromEp: Int, toRoad: Int): Int? {
+    if (fromRoad == toRoad) return fromEp
+    val base = roads.getOrNull(fromRoad)?.episodes?.getOrNull(fromEp) ?: return null
+    val eps = roads.getOrNull(toRoad)?.episodes ?: return null
+    val key = episodeMatchKey(base.name)
+    eps.indexOfFirst { episodeMatchKey(it.name) == key }.takeIf { it >= 0 }?.let { return it }
+    val n = EpisodeProgress.episodeNumber(base.name)
+    if (n != null) eps.indexOfFirst { EpisodeProgress.episodeNumber(it.name) == n }.takeIf { it >= 0 }?.let { return it }
+    if (eps.size == 1 && roads[fromRoad].episodes.size == 1) return 0
+    return fromEp.takeIf { it < eps.size && eps.size == roads[fromRoad].episodes.size }
 }
 
 /** 一集的线路竞速状态（Compose 状态，失败 / 胜出都会触发重组）。 */

@@ -1,5 +1,10 @@
 package com.hongguo.android.plugin
 
+import com.hongguo.android.ui.couiClickable
+import androidx.compose.ui.draw.blur
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
 import com.hongguo.android.pageEngine
 import com.hongguo.android.openPageEditor
 import androidx.compose.foundation.layout.Arrangement
@@ -689,11 +694,37 @@ private fun recSectionSlot(section: RecSection, open: (RecItem) -> Unit, openLis
                     }
                     RecSectionStyle.CALENDAR -> RecCalendar(section, open)
                     RecSectionStyle.CATEGORIES -> CinemaRow(section.categories, key = { "cat_${it.first}" }) { _, (genre, items) ->
-                        com.hongguo.android.CinemaCategoryCard(genre, items.firstOrNull { it.backdrop.isNotBlank() }?.backdrop ?: items.first().cover,
-                            onClick = { openList(RecSection("cat_$genre", genre, RecSectionStyle.WIDE, items)) },
-                            width = 160.dp, subtitle = "${items.size} 部", modifier = Modifier.testTag("rec_category"))
+                        RecGenreCard(genre, "${items.size} 部", items.firstOrNull { it.backdrop.isNotBlank() }?.backdrop ?: items.first().cover,
+                            onClick = { openList(RecSection("cat_$genre", genre, RecSectionStyle.WIDE, items)) })
                     }
                 }
+            }
+        }
+    }
+}
+
+
+/**
+ * beta 10（用户 20:45「字的位置不太满意」）：按分类浏览改成卡皮巴拉「分类横向卡片」——16:9 图（宽同横卡 188dp），
+ * 中央一枚毛玻璃胶囊压类型名 + 部数。胶囊里是同一张图的高斯模糊 + 28% 黑，浅色图上也看得清（Android 12 以下无模糊时靠暗层保证对比）。
+ */
+@Composable
+internal fun RecGenreCard(name: String, count: String, image: String, onClick: () -> Unit) {
+    val shape = io.github.suqi8.coui.kmp.squircle.SquircleShape(16.dp)
+    Box(Modifier.width(188.dp).aspectRatio(16f / 9f).clip(shape).background(COUITheme.colorScheme.backgroundWithCard)
+        .then(Modifier.couiClickable(onClick = onClick)).testTag("rec_category"), contentAlignment = Alignment.Center) {
+        val request = image.takeIf { it.isNotBlank() }?.let { com.hongguo.android.rememberCrossfadeRequest(it) }
+        if (request != null) {
+            coil.compose.AsyncImage(request, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.12f)))
+        }
+        Box(Modifier.clip(CircleShape)) {
+            if (request != null) coil.compose.AsyncImage(request, null, Modifier.matchParentSize().blur(18.dp),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.28f)).border(0.5.dp, Color.White.copy(alpha = 0.22f), CircleShape))
+            Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.Bottom) {
+                Text(name, fontSize = 15.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
+                Text(count, Modifier.padding(start = 6.dp, bottom = 1.dp), fontSize = 11.sp, lineHeight = 14.sp, color = Color.White.copy(alpha = 0.78f), maxLines = 1)
             }
         }
     }

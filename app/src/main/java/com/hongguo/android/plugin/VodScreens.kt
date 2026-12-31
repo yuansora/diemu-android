@@ -722,9 +722,10 @@ internal fun VodPlayerScreen(model: HongguoViewModel) {
             resolved = url
             val from = race.switchedFrom
             if (from != null) hint = "${roadName(from)} 不可用，已切到${roadName(road)}"
-            if (road != req.road || ep != req.episode) repo.setRoadSilently(road, ep, req.resumeMs)
+            val resume = vodResume(repo, req, road, ep)
+            if (road != req.road || ep != req.episode) repo.setRoadSilently(road, ep, resume)
             RoadMemory.put(context, memoryKey, req.roads[road].name)
-            player.playUrl(context, url, "", "", req.resumeMs, headers)
+            player.playUrl(context, url, "", "", resume, headers)
         }
     }
     LaunchedEffect(episodeKey, attempt) {
@@ -741,8 +742,9 @@ internal fun VodPlayerScreen(model: HongguoViewModel) {
             val ep = race.candidates.firstOrNull { it.first == road }?.second ?: req.episode
             val from = race.switchedFrom
             if (from != null) hint = "${roadName(from)} 不可用，已切到${roadName(road)}"
-            if (road != req.road || ep != req.episode) repo.setRoadSilently(road, ep, req.resumeMs)
-            player.playUrl(context, url, "", "", req.resumeMs, softHeaders[road].orEmpty())
+            val resume = vodResume(repo, req, road, ep)
+            if (road != req.road || ep != req.episode) repo.setRoadSilently(road, ep, resume)
+            player.playUrl(context, url, "", "", resume, softHeaders[road].orEmpty())
         }
     }
     // 每条正在竞速的线路各解析一次（以线路为键，胜出 / 失败后不再重跑）。
@@ -771,6 +773,7 @@ internal fun VodPlayerScreen(model: HongguoViewModel) {
     } }
     val failOver = {
         val pos = player.currentPosition.coerceAtLeast(0)
+        if (pos > 0) repo.recordProgress(req, pos, player.duration.coerceAtLeast(0))
         if (race.dropWinner()) {
             playback.error = null
             player.stop(); player.clearMediaItems()
@@ -787,6 +790,9 @@ internal fun VodPlayerScreen(model: HongguoViewModel) {
         }
     }
     LaunchedEffect(hint) { if (hint != null) { delay(2_600); hint = null } }
+    WatchTimeEffect(model, player)
+    PlaybackTelemetry("$episodeKey#$attempt", if (spiderSite) "vod_spider" else "vod_cms", site?.api, playback.playing, race.exhausted,
+        playback.error?.takeIf { !race.hasMore })
     val currentReq by rememberUpdatedState(req)
     LaunchedEffect(episodeKey) {
         while (true) {
@@ -856,7 +862,11 @@ internal fun VodPlayerScreen(model: HongguoViewModel) {
         panel = {
             CouiLazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(vertical = 8.dp)) {
                 animeEpisodeItems(req.roads, req.road, highlight = req.episode,
-                    onRoad = { road -> repo.switchRoad(road) }) { index -> repo.switchEpisode(index); panelOpen = false }
+                    onRoad = { road ->
+                        // beta 10：手动换线路前先记下当前进度，新线路的同一集从这里接着播。
+                        if (player.currentMediaItem != null && player.currentPosition > 0) repo.recordProgress(req, player.currentPosition, player.duration.coerceAtLeast(0))
+                        repo.switchRoad(road)
+                    }) { index -> repo.switchEpisode(index); panelOpen = false }
             }
         },
         topActions = {
@@ -910,3 +920,11 @@ internal fun vodSniffRule(api: String): KazumiRule = KazumiRule(
     searchName = "", searchResult = "", chapterRoads = "", chapterResult = "", referer = "", searchMode = "xpath", chapterMode = "xpath",
     antiCrawler = AntiCrawlerConfig(), rawJson = "{}",
 )
+
+/** beta 10：起播位置——最新请求里带的进度（自动换线时是切换那一刻），否则按「作品 + 集」查跨源进度表（回退 3 秒）。 */
+internal fun vodResume(repo: VodRepository, req: VodPlayRequest, road: Int, ep: Int): Long {
+    val latest = repo.play.value ?: req
+    latest.resumeMs.takeIf { it > 0 }?.let { return it }
+    val e = req.roads.getOrNull(road)?.episodes?.getOrNull(ep) ?: return 0L
+    return EpisodeProgress.resumeAt(req.item.name, e.name, req.roads[road].episodes.size)
+}

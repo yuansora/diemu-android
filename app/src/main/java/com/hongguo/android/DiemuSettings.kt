@@ -92,17 +92,22 @@ internal fun DiemuDisplaySettings() {
     }
 }
 
-/** d21：推荐里外文标题 / 简介的设备端翻译（ML Kit），默认关。 */
+/**
+ * beta 10（用户 20:52「正式包也可以要」）：正式包的「发送崩溃报告」开关（默认开）。预览包始终上报、不显示这一项；
+ * 没配置 Sentry 的构建也不显示。
+ */
 @Composable
-internal fun DiemuTranslateSettings() {
-    SettingsGroup(title = "翻译", footer = "开启后首次使用会从 Google 下载英译中、日译中两个离线模型（每个约 30 MB，仅 Wi‑Fi 下载）；之后在本机翻译，不上传内容。模型下载不了时保持原文。") {
+internal fun DiemuCrashReportSettings() {
+    if (Telemetry.isPreview || !Telemetry.available) return
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var on by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(Telemetry.isEnabledPref(context)) }
+    SettingsGroup(title = "隐私", footer = "开启后，App 崩溃、无响应，以及视频解析 / 起播 / 搜索失败时，会把错误信息、源类型、耗时和站点域名发给开发者用于修复问题；不含完整网址、搜索词、账号或其他个人数据。") {
         item {
             SwitchPreference(
-                title = "外文标题翻译成中文",
-                summary = "推荐里没有中文名的作品，用本机翻译显示中文标题和简介",
-                checked = DiemuPrefs.translate,
-                modifier = Modifier.testTag("translate_switch"),
-                onCheckedChange = DiemuPrefs::updateTranslate,
+                title = "发送崩溃报告",
+                checked = on,
+                modifier = Modifier.testTag("crash_reports"),
+                onCheckedChange = { on = it; Telemetry.setEnabled(context, it) },
             )
         }
     }

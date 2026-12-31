@@ -1,5 +1,8 @@
 package com.hongguo.android
 
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
@@ -94,6 +97,20 @@ internal fun PageEditorScreen(model: HongguoViewModel) {
     var dragging by remember { mutableStateOf<String?>(null) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
     val haptic = LocalHapticFeedback.current
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    // beta 10（用户 20:45「按钮撑爆了」）：「+」缩到 48dp、阴影减半；往下滚时淡出缩小，不再压住组件卡的 ••• 和内容，停下/往上滚回来。
+    var lastScroll by remember { mutableStateOf(0 to 0) }
+    var fabShown by remember { mutableStateOf(true) }
+    androidx.compose.runtime.LaunchedEffect(listState) {
+        androidx.compose.runtime.snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }.collect { now ->
+            val down = now.first > lastScroll.first || (now.first == lastScroll.first && now.second > lastScroll.second + 4)
+            val up = now.first < lastScroll.first || (now.first == lastScroll.first && now.second < lastScroll.second - 4)
+            if (down) fabShown = false else if (up) fabShown = true
+            lastScroll = now
+        }
+    }
+    val fabProgress by androidx.compose.animation.core.animateFloatAsState(if (fabShown || !listState.canScrollForward) 1f else 0f,
+        androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 500f), label = "fab")
     CouiPageScaffold(
         title = entry.title,
         subtitle = "${draft.components.size} 个组件",
@@ -105,14 +122,16 @@ internal fun PageEditorScreen(model: HongguoViewModel) {
             }
         },
         floatingActionButton = {
-            Box(Modifier.navigationBarsPadding().size(56.dp).shadow(8.dp, CircleShape).clip(CircleShape)
-                .background(COUITheme.colorScheme.cardBackground).couiClickable { adding = true }.testTag("page_editor_add"),
+            Box(Modifier.navigationBarsPadding().padding(end = 4.dp, bottom = 8.dp)
+                .graphicsLayer { alpha = fabProgress; val k = 0.8f + 0.2f * fabProgress; scaleX = k; scaleY = k }
+                .size(48.dp).shadow(4.dp, CircleShape).clip(CircleShape)
+                .background(COUITheme.colorScheme.cardBackground).couiClickable(enabled = fabProgress > 0.5f) { adding = true }.testTag("page_editor_add"),
                 contentAlignment = Alignment.Center) {
-                Icon(COUIIcons.Add, "添加组件", tint = COUITheme.colorScheme.labelPrimary, modifier = Modifier.size(24.dp))
+                Icon(COUIIcons.Add, "添加组件", tint = COUITheme.colorScheme.labelPrimary, modifier = Modifier.size(22.dp))
             }
         },
     ) { scope ->
-        CouiLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(
+        CouiLazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(
             top = scope.contentPadding.calculateTopPadding(), bottom = scope.contentPadding.calculateBottomPadding() + 96.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item(key = "carousel") {
@@ -173,8 +192,8 @@ internal fun PageEditorScreen(model: HongguoViewModel) {
     val pick = picking
     val pickSlot = pick?.let { byId[it.slot] }
     OverlayBottomSheet(show = pick != null && pickSlot != null, title = "选择视图", onDismissRequest = { picking = null },
-        startAction = { TextButton("取消", onClick = { picking = null }) }, enableNestedScroll = false) {
-        if (pick != null && pickSlot != null) Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
+        startAction = { SheetCancel { picking = null } }, enableNestedScroll = false) {
+        if (pick != null && pickSlot != null) Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()).padding(top = 12.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(28.dp)) {
             pickSlot.views.forEach { view ->
                 ViewChoiceItem(pickSlot, view, selected = view == pick.view) { draft = draft.setView(pick.uid, view); picking = null }
@@ -184,7 +203,7 @@ internal fun PageEditorScreen(model: HongguoViewModel) {
     // ••• 菜单
     val m = menu
     OverlayBottomSheet(show = m != null, title = m?.let { byId[it.slot]?.title }, onDismissRequest = { menu = null },
-        startAction = { TextButton("取消", onClick = { menu = null }) }) {
+        startAction = { SheetCancel { menu = null } }) {
         if (m != null) Card(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
             val i = draft.components.indexOfFirst { it.uid == m.uid }
             Column {
@@ -196,7 +215,7 @@ internal fun PageEditorScreen(model: HongguoViewModel) {
     }
     // + 添加组件
     OverlayBottomSheet(show = adding, title = "添加组件", onDismissRequest = { adding = false },
-        startAction = { TextButton("取消", onClick = { adding = false }) }) {
+        startAction = { SheetCancel { adding = false } }) {
         Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             Card(Modifier.fillMaxWidth()) {
                 Column {
@@ -221,25 +240,37 @@ private fun EditorMenuRow(text: String, danger: Boolean = false, onClick: () -> 
 }
 
 @Composable
-private fun EditorComponentCard(slot: PageSlot, comp: PageComponent, onView: () -> Unit, onMenu: () -> Unit, handle: Modifier) {
+internal fun EditorComponentCard(slot: PageSlot, comp: PageComponent, onView: () -> Unit, onMenu: () -> Unit, handle: Modifier) {
     val colors = COUITheme.colorScheme
     Card(Modifier.fillMaxWidth().padding(horizontal = DiemuMaterial.PageMargin).testTag("editor_${comp.uid}"), cornerRadius = 24.dp) {
         Column(Modifier.padding(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.padding(start = 6.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(start = 6.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(handle.size(40.dp), contentAlignment = Alignment.Center) { Text("≡", fontSize = 20.sp, color = colors.labelTertiary) }
                 Column(Modifier.weight(1f)) {
                     Text(slot.title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(slot.source, style = COUITheme.textStyles.bodyXS, color = colors.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Box(Modifier.clip(CircleShape).background(colors.backgroundWithCard).couiClickable(onClick = onView).padding(horizontal = 10.dp, vertical = 5.dp)
-                    .testTag("editor_view_${comp.uid}")) {
-                    Text(comp.view.label, style = COUITheme.textStyles.bodyXS, color = colors.labelPrimary, maxLines = 1)
+                // beta 10：chip 高 28dp、左右 12dp；与 ••• 之间留 6dp；••• 改成 32dp 无阴影的轻量圆钮（原来是带阴影的大 IconButton，顶出卡边）。
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.height(28.dp).clip(CircleShape).background(colors.backgroundWithCard).couiClickable(onClick = onView).padding(horizontal = 12.dp)
+                    .testTag("editor_view_${comp.uid}"), contentAlignment = Alignment.Center) {
+                    Text(comp.view.label, fontSize = 12.sp, color = colors.labelPrimary, maxLines = 1)
                 }
-                IconButton(onClick = onMenu) { Icon(COUIIcons.More, "更多", tint = colors.labelSecondary) }
+                Spacer(Modifier.width(6.dp))
+                Box(Modifier.size(32.dp).clip(CircleShape).couiClickable(onClick = onMenu).testTag("editor_menu_${comp.uid}"), contentAlignment = Alignment.Center) {
+                    Icon(COUIIcons.More, "更多", tint = colors.labelSecondary, modifier = Modifier.size(20.dp))
+                }
             }
-            EditorPreview(slot, comp.view)
+            EditorPreview(slot, comp.view, scale = 0.8f)
         }
     }
+}
+
+/** 弹层左上角「取消」：照卡皮巴拉 / COUI 面板——灰色纯文字，不做填充胶囊（标题由 COUI 面板居中）。 */
+@Composable
+private fun SheetCancel(onClick: () -> Unit) {
+    Text("取消", Modifier.clip(CircleShape).couiClickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
+        fontSize = 16.sp, color = COUITheme.colorScheme.labelSecondary)
 }
 
 /** 卡内实时预览：同一套视图，最多 6 张，点卡不跳转。「原样式」用竖向卡片示意。 */
@@ -249,13 +280,14 @@ private fun EditorComponentCard(slot: PageSlot, comp: PageComponent, onView: () 
  */
 @Composable
 internal fun ViewChoiceItem(slot: PageSlot, view: PageView, selected: Boolean, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().couiClickable(onClick = onClick).testTag("view_${view.key}"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.padding(horizontal = DiemuMaterial.PageMargin), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    // d22 实测：名称与说明间 1.5dp、说明到预览 8dp、左 14dp。
+    Column(Modifier.fillMaxWidth().couiClickable(onClick = onClick).testTag("view_${view.key}"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.padding(horizontal = PeMargin), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.5.dp)) {
                 // 参考帧：名称 13sp 常规白，说明 11sp 灰。
-                Text(view.label, fontSize = 13.sp, color = if (selected) COUITheme.colorScheme.primaryText else COUITheme.colorScheme.labelPrimary,
+                Text(view.label, fontSize = 13.5.sp, color = if (selected) COUITheme.colorScheme.primaryText else COUITheme.colorScheme.labelPrimary,
                     fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal)
-                Text(view.desc, fontSize = 11.sp, color = COUITheme.colorScheme.labelSecondary)
+                Text(view.desc, fontSize = 10.5.sp, color = COUITheme.colorScheme.labelSecondary)
             }
             if (selected) Icon(COUIIcons.Ok, null, tint = COUITheme.colorScheme.primary, modifier = Modifier.size(20.dp))
         }
@@ -264,7 +296,7 @@ internal fun ViewChoiceItem(slot: PageSlot, view: PageView, selected: Boolean, o
 }
 
 @Composable
-private fun EditorPreview(slot: PageSlot, view: PageView) {
+private fun EditorPreview(slot: PageSlot, view: PageView, scale: Float = 1f) {
     val inert = remember(slot.cards) {
         PageSlot(slot.id, slot.title, slot.source, slot.cards.take(6).map { it.copy(onClick = {}) }, kind = slot.kind)
     }
@@ -273,8 +305,20 @@ private fun EditorPreview(slot: PageSlot, view: PageView) {
             color = COUITheme.colorScheme.labelTertiary)
         return
     }
-    Box(Modifier.fillMaxWidth().heightIn(max = 300.dp)) {
+    // beta 10（用户 20:45「撑爆了」）：组件卡里的预览按 0.8 等比缩小（整块按 360dp 排好再缩），左右留出卡内边距，
+    // 片单内卡 / 竖向海报堆叠的片名完整显示，不再用最大高度硬切。
+    Box(Modifier.fillMaxWidth().scaledLayout(scale)) {
         PageComponentBlock(inert, if (view == PageView.DEFAULT) PageView.PORTRAIT else view, preview = true)
     }
     Spacer(Modifier.height(2.dp))
 }
+
+
+/** 按 [scale] 等比缩小子内容：子项按 宽/scale 排版，再从左上角缩放，占位 = 缩放后的尺寸。 */
+private fun Modifier.scaledLayout(scale: Float): Modifier = if (scale == 1f) this else layout { measurable, constraints ->
+    val w = constraints.maxWidth
+    val inner = measurable.measure(androidx.compose.ui.unit.Constraints(maxWidth = (w / scale).toInt(), minWidth = (w / scale).toInt()))
+    layout(w, (inner.height * scale).toInt()) {
+        inner.placeWithLayer(0, 0) { scaleX = scale; scaleY = scale; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f) }
+    }
+}.clipToBounds()

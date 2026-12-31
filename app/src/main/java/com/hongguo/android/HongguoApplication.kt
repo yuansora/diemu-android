@@ -36,6 +36,8 @@ class HongguoApplication : Application(), ImageLoaderFactory {
         // d17：爬虫插件进程只跑插件，不初始化叠幕自己的账号 / 播放身份 / 记录导入（这些数据不进那个进程的内存）。
         if (getProcessName().endsWith(com.hongguo.android.plugin.spider.SpiderService.PROCESS_SUFFIX)) return
         // 叠幕：首次启动在后台从同签名的旧红果导入记录，和开屏动画并行（红果桥接版里这一步什么也不做）。
+        // beta 10：Sentry（DSN 为空时不初始化；正式包可在设置里关）。
+        Telemetry.init(this)
         LegacyLibraryImport.start(this)
         DeviceTier.init(this)
         val preferences = getSharedPreferences("installation", MODE_PRIVATE)

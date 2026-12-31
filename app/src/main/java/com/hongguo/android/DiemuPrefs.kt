@@ -69,8 +69,6 @@ internal object DiemuPrefs {
     var navHideOnScroll by mutableStateOf(true); private set
     /** d21（用户 18:16，录发布视频素材）：全 App 隐藏状态栏。默认关。 */
     var hideStatusBar by mutableStateOf(false); private set
-    /** d21：推荐里外文标题 / 简介用设备端翻译（ML Kit）译成中文。默认关，引导页与设置里可开。 */
-    var translate by mutableStateOf(false); private set
     /** d21 页面编辑：各页面的配置（键 = 页面 key），没保存过的不在表里。 */
     val pageConfigs = androidx.compose.runtime.mutableStateMapOf<String, PageConfig>()
 
@@ -88,7 +86,6 @@ internal object DiemuPrefs {
         posterSize = PosterSize.entries.firstOrNull { it.key == p.getString("diemu_poster_size", null) } ?: PosterSize.MEDIUM
         navHideOnScroll = p.getBoolean("diemu_nav_hide", true)
         hideStatusBar = p.getBoolean("diemu_hide_status_bar", false)
-        translate = p.getBoolean("diemu_translate", false)
         p.all.keys.filter { it.startsWith("diemu_page_") }.forEach { k ->
             PageConfig.decode(p.getString(k, null))?.let { pageConfigs[k.removePrefix("diemu_page_")] = it }
         }
@@ -106,7 +103,6 @@ internal object DiemuPrefs {
     fun savePageConfig(key: String, c: PageConfig) { pageConfigs[key] = c; edit { putString("diemu_page_$key", c.encode()) } }
     fun resetPageConfig(key: String) { pageConfigs.remove(key); edit { remove("diemu_page_$key") } }
     fun updateHideStatusBar(v: Boolean) { hideStatusBar = v; edit { putBoolean("diemu_hide_status_bar", v) } }
-    fun updateTranslate(v: Boolean) { translate = v; edit { putBoolean("diemu_translate", v) } }
 
     private fun edit(block: SharedPreferences.Editor.() -> Unit) { prefs?.edit()?.apply { block(); apply() } }
 

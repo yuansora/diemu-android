@@ -1,0 +1,8 @@
+<resources>
+    <string name="update_no_matching_release">No compatible release available</string>
+    <string name="update_beta_opt_in">Include beta updates</string>
+    <string name="update_published_version">Published version</string>
+    <string name="update_published_preview_notice">Preview build (%1$s)</string>
+    <string name="update_open_release_page">View this release</string>
+    <string name="update_preview_install_hint">This version installs separately and will not replace the preview.</string>
+</resources>

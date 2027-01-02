@@ -135,6 +135,7 @@ class PlayerHoldSpeedGestureTest {
             assertEquals(0, taps)
             assertTrue("The gesture must not seek", seeks.isEmpty())
             assertEquals(0, pager.currentPage)
+            assertEquals("Holding must not reveal the next episode", 0f, pager.currentPageOffsetFraction, .001f)
         }
         compose.onNodeWithTag("gesture_layer").performTouchInput { up() }
         compose.mainClock.advanceTimeBy(100)

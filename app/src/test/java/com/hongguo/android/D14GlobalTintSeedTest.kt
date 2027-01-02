@@ -27,11 +27,13 @@ class D14GlobalTintSeedTest {
         listOf(File("src/main/java/com/hongguo/android/$name"), File("app/src/main/java/com/hongguo/android/$name")).first { it.exists() }.readText()
 
     @Test
-    fun currentPageIsReadInCompositionNotInsideTheSideEffect() {
+    fun settledPageIsReadInCompositionNotInsideTheSideEffect() {
         val body = source("CinemaHome.kt").substringAfter("internal fun CarouselTintSeed(").substringBefore("internal fun carouselSeedUrl")
         val sideEffect = body.substringAfter("SideEffect {").substringBefore("}")
-        assertFalse("SideEffect 里不能读 pager.currentPage（不会触发重组）", sideEffect.contains("currentPage"))
-        assertTrue(body.substringBefore("SideEffect {").contains("pager.currentPage"))
+        assertFalse("SideEffect 里不能读 pager 页号（不会触发重组）", sideEffect.contains("Page"))
+        // 第三十八轮（推荐页减负）：取色只跟当前稳定页（settledPage），滑动过程中不反复切目标。
+        assertTrue(body.substringBefore("SideEffect {").contains("pager.settledPage"))
+        assertFalse("取色不再跟滑动中的 currentPage", body.contains("pager.currentPage"))
     }
 
     @Test

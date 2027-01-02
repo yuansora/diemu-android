@@ -1,8 +1,8 @@
 package com.hongguo.android
 
+import com.hongguo.android.ui.coui.couiHorizontalScroll
 import com.hongguo.android.ui.AppMotion
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,10 +22,10 @@ import com.hongguo.android.ui.AppHaptic
 import com.hongguo.android.ui.PosterSkeletonGrid
 import com.hongguo.android.ui.rememberAppHaptics
 import com.hongguo.android.ui.coui.CouiLazyColumn
+import com.hongguo.android.ui.coui.CouiLazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
@@ -65,7 +65,6 @@ import io.github.suqi8.coui.kmp.icon.extended.Tune
 import io.github.suqi8.coui.kmp.overlay.OverlayBottomSheet
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
-import io.github.suqi8.coui.kmp.utils.rememberCOUIFlingBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.draw.drawBehind
@@ -207,11 +206,10 @@ private fun CardsHomeGrid(state: HongguoUiState, model: HongguoViewModel,
     // Staggered columns lay out independently, so the last visible entry is not always the highest index.
     LoadAheadEffect(state.home, { grid.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index } ?: -1 },
         { grid.layoutInfo.totalItemsCount }, onLoad = model::loadMoreHome)
-    LazyVerticalStaggeredGrid(columns = StaggeredGridCells.Fixed(2), state = grid,
+    CouiLazyVerticalStaggeredGrid(columns = StaggeredGridCells.Fixed(2), state = grid,
         modifier = Modifier.fillMaxSize().testTag("cards_home"),
         contentPadding = contentPadding,
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalItemSpacing = 12.dp,
-        flingBehavior = rememberCOUIFlingBehavior()) {
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalItemSpacing = 12.dp) {
         if (pluginEntries != null) item(key = "plugin_entries", span = StaggeredGridItemSpan.FullLine) { pluginEntries() }
         if (!wide) {
             item(span = StaggeredGridItemSpan.FullLine) { CardsHomeChannels(state, model) }
@@ -432,6 +430,7 @@ internal fun CardsDiscover(state: HongguoUiState, model: HongguoViewModel) {
             // 模糊按 CouiBlur.kt 接 panelBlur，没有页面背景层时退回不透明底色。
             val sheetBlur = panelBlur(MaterialBlurDefaults::bottomSheet)
             OverlayBottomSheet(
+                enablePullUp = false,
                 show = showFilters,
                 onDismissRequest = { model.discardBrowseDraft(); showFilters = false },
                 backgroundModifier = sheetBlur?.backgroundModifier ?: Modifier,
@@ -543,16 +542,11 @@ private fun CardsDiscoverFilters(state: HongguoUiState, model: HongguoViewModel,
             chips()
         }
     } else {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Row(Modifier.fillMaxWidth().couiHorizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             chips()
         }
     }
-}
-
-@Composable
-internal fun CardsLibrary(state: HongguoUiState, model: HongguoViewModel, accountModel: AccountViewModel) {
-    CinemaChaseScreen(state = state, model = model, accountModel = accountModel, rootTag = "cards_library")
 }
 
 @Composable
@@ -676,7 +670,8 @@ private fun CinemaDramaHome(state: HongguoUiState, model: HongguoViewModel) {
     val gridItems = remember(items) { items.drop(20) }
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     val pager = androidx.compose.foundation.pager.rememberPagerState { slides.size }
-    val tone = cinemaPageTone(slides.getOrNull(pager.currentPage)?.image)
+    // 第三十八轮：取色只跟稳定页（settledPage），滑动过程中不反复切目标 / 取色。
+    val tone = cinemaPageTone(slides.getOrNull(pager.settledPage)?.image)
     // d11 全局取色种子 = 轮播当前页，整个 App 跟着平滑补间；离开首页后保持最后的颜色。
     CarouselTintSeed(slides, pager)
     val carouselHeight = rememberCinemaCarouselHeight()

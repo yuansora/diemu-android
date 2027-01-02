@@ -3,6 +3,7 @@ package com.hongguo.android
 import com.hongguo.android.ui.coui.CouiBackButton
 import com.hongguo.android.ui.coui.topBarColor
 import com.hongguo.android.ui.coui.topBarGlow
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -36,6 +37,7 @@ internal fun PlayHistoryScreen(state: HongguoUiState, model: HongguoViewModel) {
     // d15：影视 / 动漫观看记录也在这里（和短剧混排）。
     val pluginItems = rememberPluginWatches(model)
     val canClear = state.history.isNotEmpty() || pluginItems.isNotEmpty()
+    val selection = rememberLibrarySelection(managing, state.historyOwnerId, state.history, pluginItems)
     LaunchedEffect(canClear) {
         if (!canClear) {
             managing = false
@@ -43,19 +45,24 @@ internal fun PlayHistoryScreen(state: HongguoUiState, model: HongguoViewModel) {
         }
     }
     val scrollBehavior = COUIScrollBehavior()
+    val onBack: () -> Unit = { if (managing) managing = false else model.closeMyLibrary() }
+    BackHandler(enabled = managing && !confirmClear && selection?.confirming != true && LocalPageActive.current) {
+        managing = false
+    }
     CouiScreenHost(
         modifier = Modifier.fillMaxSize().testTag("play_history_screen"),
+        bottomBar = { if (selection != null) LibrarySelectionBar(selection) },
         topBar = {
             SmallTopAppBar(
                 title = "观看历史",
                 color = topBarColor(),
                 glow = topBarGlow(scrollBehavior),
                 navigationIcon = {
-                    CouiBackButton(onClick = model::closeMyLibrary, modifier = Modifier.testTag("play_history_back"))
+                    CouiBackButton(onClick = onBack, modifier = Modifier.testTag("play_history_back"))
                 },
                 actions = {
                     if (canClear) {
-                        if (managing) TextButton("清空", onClick = { confirmClear = true }, modifier = Modifier.testTag("clear_history"))
+                        if (managing && selection?.selected.isNullOrEmpty()) TextButton("清空", onClick = { confirmClear = true }, modifier = Modifier.testTag("clear_history"))
                         LibraryManageButton(managing) { managing = !managing }
                     }
                 },
@@ -67,9 +74,23 @@ internal fun PlayHistoryScreen(state: HongguoUiState, model: HongguoViewModel) {
             LocalLibraryList(state.history, true, managing, model,
                 Modifier.fillMaxSize()
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
-                state.libraryError ?: state.historyError, hostPadding, pluginItems)
+                state.libraryError ?: state.historyError, hostPadding, pluginItems, selection)
             // 放在 CouiScreenHost 内容里才能拿到页面 backdrop 做模糊。
-            if (confirmClear && canClear) LocalClearDialog(true, model, onCleared = { pluginItems.forEach { it.remove() } }) { confirmClear = false }
+            if (confirmClear && canClear) {
+                LocalRemovalDialog(history = true, onConfirm = {
+                    model.clearHistory()
+                    pluginItems.forEach { it.remove() }
+                }) { confirmClear = false }
+            } else if (selection != null && selection.confirming) {
+                val selected = selection.selected
+                LocalRemovalDialog(history = true, selectedCount = selected.size, onConfirm = {
+                    if (model.state.value.historyOwnerId == state.historyOwnerId) {
+                        state.history.filter { it.selectionKey in selected }.forEach { model.removeHistory(it.card.id) }
+                        pluginItems.filter { it.selectionKey in selected }.forEach { it.remove() }
+                    }
+                    managing = false
+                }) { selection.confirming = false }
+            }
         }
     }
 }
@@ -82,6 +103,11 @@ internal fun LocalFavoritesScreen(state: HongguoUiState, model: HongguoViewModel
     val entries = remember(state.chaseFavorites) { state.chaseFavorites.map { it.entry } }
     val canManage = entries.isNotEmpty()
     val canClear = state.historyOwnerId == null && state.favorites.isNotEmpty()
+    // 账号接口一次只接受一个收藏请求，混合列表中只允许批量移除本机独有的收藏。
+    val localOnly = remember(state.chaseFavorites) {
+        state.chaseFavorites.filter { it.onDevice && !it.inAccount }.map { it.entry }
+    }
+    val selection = rememberLibrarySelection(managing, state.historyOwnerId, localOnly)
     LaunchedEffect(canManage) { if (!canManage) managing = false }
     LaunchedEffect(canClear) { if (!canClear) confirmClear = false }
     // 上游：登录后补全收藏里只有占位信息的条目，并提供手动刷新。
@@ -89,15 +115,20 @@ internal fun LocalFavoritesScreen(state: HongguoUiState, model: HongguoViewModel
         model.backfillPlaceholderFavoritesIfNeeded()
     }
     val scrollBehavior = COUIScrollBehavior()
+    val onBack: () -> Unit = { if (managing) managing = false else model.closeMyLibrary() }
+    BackHandler(enabled = managing && !confirmClear && selection?.confirming != true && LocalPageActive.current) {
+        managing = false
+    }
     CouiScreenHost(
         modifier = Modifier.fillMaxSize().testTag("local_favorites_screen"),
+        bottomBar = { if (selection != null) LibrarySelectionBar(selection) },
         topBar = {
             SmallTopAppBar(
                 title = "我的收藏",
                 color = topBarColor(),
                 glow = topBarGlow(scrollBehavior),
                 navigationIcon = {
-                    CouiBackButton(onClick = model::closeMyLibrary, modifier = Modifier.testTag("local_favorites_back"))
+                    CouiBackButton(onClick = onBack, modifier = Modifier.testTag("local_favorites_back"))
                 },
                 actions = {
                     if (state.historyOwnerId != null) {
@@ -106,7 +137,7 @@ internal fun LocalFavoritesScreen(state: HongguoUiState, model: HongguoViewModel
                         }
                     }
                     if (canManage) {
-                        if (managing && canClear) TextButton("清空", onClick = { confirmClear = true }, modifier = Modifier.testTag("clear_favorites"))
+                        if (managing && canClear && selection?.selected.isNullOrEmpty()) TextButton("清空", onClick = { confirmClear = true }, modifier = Modifier.testTag("clear_favorites"))
                         LibraryManageButton(managing) { managing = !managing }
                     }
                 },
@@ -118,9 +149,21 @@ internal fun LocalFavoritesScreen(state: HongguoUiState, model: HongguoViewModel
             LocalLibraryList(entries, false, managing, model,
                 Modifier.fillMaxSize()
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
-                state.libraryError ?: state.chaseFavoritesError, hostPadding)
+                state.libraryError ?: state.chaseFavoritesError, hostPadding, selection = selection)
             // 放在 CouiScreenHost 内容里才能拿到页面 backdrop 做模糊。
-            if (confirmClear && canClear) LocalClearDialog(false, model) { confirmClear = false }
+            if (confirmClear && canClear) {
+                LocalRemovalDialog(history = false, onConfirm = { model.clearFavorites() }) { confirmClear = false }
+            } else if (selection != null && selection.confirming) {
+                val selected = selection.selected
+                LocalRemovalDialog(history = false, selectedCount = selected.size, onConfirm = {
+                    val current = model.state.value
+                    if (current.historyOwnerId == state.historyOwnerId) {
+                        current.chaseFavorites.filter { it.onDevice && !it.inAccount && it.entry.selectionKey in selected }
+                            .forEach { model.removeLocalFavorite(it.entry.card.id) }
+                    }
+                    managing = false
+                }) { selection.confirming = false }
+            }
         }
     }
 }

@@ -1,0 +1,9 @@
+<resources>
+    <string name="detail_more_actions">更多</string>
+    <string name="detail_switch_road">切换线路</string>
+    <string name="detail_current_road">当前线路</string>
+    <string name="detail_road_number">线路 %1$d</string>
+    <string name="detail_refresh_source">刷新播放源</string>
+    <string name="detail_copy_title">复制片名</string>
+    <string name="detail_copy_failed">未能复制片名</string>
+</resources>

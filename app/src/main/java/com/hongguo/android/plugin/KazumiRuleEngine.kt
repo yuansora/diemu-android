@@ -3,6 +3,7 @@ package com.hongguo.android.plugin
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 import org.jsoup.Jsoup
 import org.jsoup.helper.W3CDom
 import org.w3c.dom.Attr
@@ -72,6 +73,38 @@ object KazumiRuleEngine {
                 raw = anti?.toString() ?: "{}",
             ),
             rawJson = obj.toString(),
+            directConnection = obj.optBoolean("directConnection", false),
+            searchApi = parseSearchApiConfig(obj.optJSONObject("searchApiConfig")),
+        )
+    }
+
+    /** 解析 searchApiConfig（Kazumi API 搜索配置）；不存在或请求地址为空时返回 null。 */
+    private fun parseSearchApiConfig(obj: JSONObject?): SearchApiConfig? {
+        if (obj == null) return null
+        val req = obj.optJSONObject("request")
+        val headers = LinkedHashMap<String, String>()
+        req?.optJSONObject("headers")?.let { h ->
+            h.keys().forEach { k -> headers[k] = h.optString(k) }
+        }
+        val query = ArrayList<Pair<String, String>>()
+        req?.optJSONObject("query")?.let { q ->
+            q.keys().forEach { k -> query += k to q.optString(k) }
+        }
+        val request = SearchApiRequest(
+            method = req?.optString("method", "GET")?.trim()?.uppercase().orEmpty().ifBlank { "GET" },
+            url = req?.optString("url").orEmpty().trim(),
+            headers = headers,
+            query = query,
+            bodyType = req?.optString("bodyType", "none")?.trim()?.lowercase().orEmpty().ifBlank { "none" },
+        )
+        if (request.url.isBlank() && obj.optString("listPath").isBlank()) return null
+        return SearchApiConfig(
+            request = request,
+            listPath = obj.optString("listPath").trim(),
+            namePath = obj.optString("namePath").trim(),
+            sourcePath = obj.optString("sourcePath").trim(),
+            sourceTemplate = obj.optString("sourceTemplate").trim(),
+            coverPath = obj.optString("coverPath", obj.optString("imgPath")).trim(),
         )
     }
 
@@ -102,9 +135,10 @@ object KazumiRuleEngine {
         return "$base/${URLEncoder.encode(name, "UTF-8").replace("+", "%20")}.json"
     }
 
-    data class RuleRequest(val method: String, val url: String, val form: List<Pair<String, String>> = emptyList())
+    data class RuleRequest(val method: String, val url: String, val form: List<Pair<String, String>> = emptyList(), val jsonBody: String? = null)
 
     fun searchRequest(rule: KazumiRule, keyword: String): RuleRequest {
+        if (rule.searchMode.ifBlank { "xpath" } == "api") return searchApiRequest(rule, keyword)
         val url = rule.searchUrl.replace("@keyword", URLEncoder.encode(keyword, "UTF-8"))
         val parsed = url.toHttpUrlOrNull() ?: throw IllegalArgumentException("搜索 URL 无效: $url")
         if (!rule.usePost) return RuleRequest("GET", url)
@@ -112,10 +146,39 @@ object KazumiRuleEngine {
         return RuleRequest("POST", parsed.newBuilder().query(null).build().toString(), form)
     }
 
+    /**
+     * API 模式（Kazumi searchApiConfig）的搜索请求：request.url + query 里的 @keyword 换成 URL 编码关键词；
+     * POST 时按 bodyType（json / form）把参数放进请求体，GET 时拼到查询串。
+     */
+    private fun searchApiRequest(rule: KazumiRule, keyword: String): RuleRequest {
+        val cfg = rule.searchApi ?: throw IllegalArgumentException("规则缺少 searchApiConfig")
+        val enc = URLEncoder.encode(keyword, "UTF-8")
+        val rawUrl = cfg.request.url.replace("@keyword", enc)
+        val base = rawUrl.toHttpUrlOrNull() ?: throw IllegalArgumentException("搜索 URL 无效: $rawUrl")
+        val method = cfg.request.method.ifBlank { "GET" }.uppercase()
+        if (method == "POST") {
+            return if (cfg.request.bodyType == "json") {
+                val body = JSONObject()
+                cfg.request.query.forEach { (k, v) -> body.put(k, v.replace("@keyword", keyword)) }
+                RuleRequest("POST", base.newBuilder().query(null).build().toString(), jsonBody = body.toString())
+            } else {
+                // 表单体由 FormBody 统一编码，这里保留原文关键词；路径里的 @keyword 已在 rawUrl 里编码。
+                val pairs = cfg.request.query.map { (k, v) -> k to v.replace("@keyword", keyword) }
+                RuleRequest("POST", base.newBuilder().query(null).build().toString(), form = pairs)
+            }
+        }
+        // 查询参数由 OkHttp 统一编码（避免把预编码的 %E6 二次编码成 %25E6）。
+        val url = base.newBuilder().apply {
+            cfg.request.query.forEach { (k, v) -> addQueryParameter(k, v.replace("@keyword", keyword)) }
+        }.build().toString()
+        return RuleRequest("GET", url)
+    }
+
     fun chapterUrl(rule: KazumiRule, src: String): String = normalizeUrl(rule.baseUrl, src)
 
     fun headers(rule: KazumiRule): Map<String, String> = buildMap {
         put("User-Agent", rule.userAgent.ifBlank { DEFAULT_USER_AGENT })
+        rule.searchApi?.request?.headers?.forEach { (k, v) -> if (k.isNotBlank() && v.isNotBlank()) put(k, v) }
         if (rule.referer.isNotBlank()) put("Referer", rule.referer)
     }
 
@@ -124,6 +187,7 @@ object KazumiRuleEngine {
     data class SearchParse(val items: List<AnimeSearchItem>, val captcha: Boolean)
 
     fun parseSearch(html: String, rule: KazumiRule): SearchParse {
+        if (rule.searchMode.ifBlank { "xpath" } == "api") return parseApiSearch(html, rule)
         val doc = HtmlXPath(html, rule.baseUrl)
         if (detectsCaptcha(html, rule.antiCrawler, doc)) return SearchParse(emptyList(), captcha = true)
         val items = ArrayList<AnimeSearchItem>()
@@ -136,8 +200,105 @@ object KazumiRuleEngine {
         return SearchParse(items, captcha = false)
     }
 
+    /**
+     * API 模式搜索：响应是 JSON（如苹果CMS的 /index.php/ajax/suggest），用轻量 JSONPath 取列表节点，
+     * 每个节点按 namePath / sourcePath 取名称与结果 ID，再按 sourceTemplate（@source → ID）拼详情 URL。
+     * 支持 `$.list[*]`、`$.data.list[*]`、`$.name`、`$.id`、`$.data.name`、`[0]` 等点路径；不依赖任何三方 JSONPath 库。
+     */
+    fun parseApiSearch(text: String, rule: KazumiRule): SearchParse {
+        val cfg = rule.searchApi ?: throw IllegalArgumentException("规则缺少 searchApiConfig")
+        if (detectsCaptcha(text, rule.antiCrawler)) return SearchParse(emptyList(), captcha = true)
+        val root = try { JSONTokener(text.trim().removePrefix("\uFEFF")).nextValue() } catch (e: Exception) {
+            throw IllegalArgumentException("搜索接口返回的不是有效 JSON")
+        }
+        if (root !is JSONObject && root !is JSONArray) throw IllegalArgumentException("搜索接口返回的不是有效 JSON")
+        val nodes = if (cfg.listPath.isBlank()) listOf(root) else jsonPathSelect(root, cfg.listPath)
+        val items = ArrayList<AnimeSearchItem>()
+        for (node in nodes) {
+            val name = jsonPathSelect(node, cfg.namePath).firstOrNull()?.let(::jsonScalar)?.trim().orEmpty()
+            val source = jsonPathSelect(node, cfg.sourcePath).firstOrNull()?.let(::jsonScalar)?.trim().orEmpty()
+            if (name.isEmpty() || source.isEmpty()) continue
+            val detail = if (cfg.sourceTemplate.isNotBlank()) cfg.sourceTemplate.replace("@source", source) else source
+            val cover = if (cfg.coverPath.isNotBlank()) jsonPathSelect(node, cfg.coverPath).firstOrNull()?.let(::jsonScalar)?.trim().orEmpty() else ""
+            items += AnimeSearchItem(
+                ruleName = rule.name,
+                name = name,
+                src = normalizeUrl(rule.baseUrl, detail),
+                cover = if (cover.isBlank() || cover.startsWith("data:")) "" else normalizeUrl(rule.baseUrl, cover),
+            )
+        }
+        return SearchParse(items, captcha = false)
+    }
+
+    private fun jsonScalar(value: Any?): String = when (value) {
+        null, JSONObject.NULL -> ""
+        is String -> value
+        is Number -> if (value is Double && value == Math.floor(value) && !value.isInfinite()) value.toLong().toString() else value.toString()
+        is Boolean -> value.toString()
+        is JSONObject, is JSONArray -> ""
+        else -> value.toString().let { if (it == "null") "" else it }
+    }
+
+    /** 轻量 JSONPath 求值：`$` 开头，`.` 取字段，`[*]` 展开数组 / 对象的值，`[n]` 取数组第 n 项，`['k']` 取字段。 */
+    internal fun jsonPathSelect(root: Any?, path: String): List<Any?> {
+        var p = path.trim()
+        if (p == "$") return listOf(root)
+        if (p.startsWith("$")) p = p.substring(1)
+        val steps = ArrayList<Any>() // String = 字段名；Int = 数组下标；"*" = 通配（用 SpecialStar 区分？字段名普通 String 不会等于 *）
+        var i = 0
+        while (i < p.length) {
+            val c = p[i]
+            when {
+                c == '.' -> {
+                    i++
+                    if (i < p.length && p[i] == '.') i++ // 递归下降 .. 按直接子项处理（够用）
+                    val start = i
+                    while (i < p.length && p[i] != '.' && p[i] != '[') i++
+                    val name = p.substring(start, i).trim()
+                    if (name.isNotEmpty()) steps += name
+                }
+                c == '[' -> {
+                    val end = p.indexOf(']', i)
+                    if (end < 0) break
+                    val inner = p.substring(i + 1, end).trim()
+                    when {
+                        inner == "*" -> steps += WILDCARD
+                        inner.length >= 2 && (inner.first() == '\'' || inner.first() == '"') && inner.last() == inner.first() ->
+                            steps += inner.substring(1, inner.length - 1)
+                        else -> inner.toIntOrNull()?.let { steps += it }
+                    }
+                    i = end + 1
+                }
+                else -> {
+                    val start = i
+                    while (i < p.length && p[i] != '.' && p[i] != '[') i++
+                    val name = p.substring(start, i).trim()
+                    if (name.isNotEmpty()) steps += name
+                }
+            }
+        }
+        var current: List<Any?> = listOf(root)
+        for (step in steps) {
+            val next = ArrayList<Any?>()
+            for (v in current) {
+                when (step) {
+                    is String -> if (v is JSONObject && v.has(step)) next += v.opt(step)
+                    is Int -> if (v is JSONArray && step in 0 until v.length()) next += v.opt(step)
+                    else -> when (v) {
+                        is JSONArray -> for (k in 0 until v.length()) next += v.opt(k)
+                        is JSONObject -> v.keys().forEach { k -> next += v.opt(k) }
+                    }
+                }
+            }
+            current = next
+        }
+        return current.filter { it != null && it != JSONObject.NULL }
+    }
+    private val WILDCARD = Any()
+
     fun parseChapters(html: String, rule: KazumiRule, detailUrl: String = ""): List<AnimeRoad> {
         val doc = HtmlXPath(html, rule.baseUrl)
+        val pageUrl = normalizeUrl(rule.baseUrl, detailUrl).toHttpUrlOrNull() ?: rule.baseUrl.toHttpUrlOrNull()
         val raw = ArrayList<List<AnimeEpisode>>()
         for (roadNode in doc.nodes(rule.chapterRoads, null)) {
             val episodes = ArrayList<AnimeEpisode>()
@@ -145,7 +306,15 @@ object KazumiRuleEngine {
                 val href = hrefOf(episode)?.trim().orEmpty()
                 if (href.isEmpty() || href.startsWith("javascript", ignoreCase = true) || href == "#") return@forEachIndexed
                 val name = textOf(episode).replace(Regex("\\s+"), "")
-                episodes += AnimeEpisode(name.ifEmpty { "第${index + 1}集" }, normalizeUrl(rule.baseUrl, href))
+                // 只在当前剧集链接内找图，不能从父容器取到整剧海报或相邻剧集的图。
+                val link = (episode as? Element) ?: (episode as? Attr)?.ownerElement
+                val cover = link?.let { el ->
+                    val src = sequenceOf("data-cover", "data-poster", "data-thumb", "data-pic")
+                        .map { el.getAttribute(it).trim() }.firstOrNull { it.isNotBlank() && !it.startsWith("data:") }
+                        ?: (el.getElementsByTagName("img").item(0) as? Element)?.let(::imgSrc)
+                    src?.takeIf { it.isNotBlank() }?.let { pageUrl?.resolve(it)?.toString() }
+                }.orEmpty()
+                episodes += AnimeEpisode(name.ifEmpty { "第${index + 1}集" }, normalizeUrl(rule.baseUrl, href), cover)
             }
             raw += episodes
         }
@@ -275,6 +444,34 @@ object KazumiRuleEngine {
     }
 }
 
+/**
+ * 社区规则里常见的非 XPath 1.0 写法（javax.xml.xpath 只认 XPath 1.0），在求值前翻译成等价表达式：
+ *  - CSS 选择器风格的属性运算符：`@attr*='v'`（包含）→ contains，`@attr^='v'`（开头）→ starts-with，
+ *    `@attr$='v'`（结尾）→ substring 比较，`@attr~='v'`（空白分隔的词）→ concat/normalize-space 包含；
+ *  - 以 `-` 开头的「相对当前节点」写法（Kazumi 部分规则仓库的扩展，如 `-//a`、`-/li/a[2]`）→ 换成 `.//a`、`./li/a[2]`。
+ * 不匹配这些写法的表达式原样返回。
+ */
+private val XPATH_ATTR_OP = Regex("""@([A-Za-z_][\w:.\-]*)\s*(\*=|\^=|~=|\${'$'}=)\s*(['"])(.*?)\3""")
+
+internal fun normalizeXPath(expression: String): String {
+    var e = expression.trim()
+    if (e.startsWith("-/")) e = "." + e.substring(1)
+    if ('@' !in e) return e
+    return XPATH_ATTR_OP.replace(e) { m ->
+        val attr = m.groupValues[1]
+        val op = m.groupValues[2]
+        val q = m.groupValues[3]
+        val v = m.groupValues[4]
+        when (op) {
+            "*=" -> "contains(@$attr,$q$v$q)"
+            "^=" -> "starts-with(@$attr,$q$v$q)"
+            "~=" -> "contains(concat(' ',normalize-space(@$attr),' '),' $v ')"
+            "${'$'}=" -> "substring(@$attr,string-length(@$attr)-string-length($q$v$q)+1)=$q$v$q"
+            else -> m.value
+        }
+    }
+}
+
 /** 一页 HTML 的 XPath 视图（jsoup → W3C DOM，非命名空间，`//div` 直接可用）。 */
 class HtmlXPath(html: String, baseUri: String) {
     private val document = W3CDom().namespaceAware(false).fromJsoup(Jsoup.parse(html, baseUri))
@@ -282,7 +479,7 @@ class HtmlXPath(html: String, baseUri: String) {
 
     /** 在 [context]（null = 整个文档）上求 [expression]；节点上以 `/` 开头的表达式相对该节点。 */
     fun nodes(expression: String, context: Node?): List<Node> {
-        val expr = expression.trim()
+        val expr = normalizeXPath(expression)
         if (expr.isEmpty()) return emptyList()
         val target: Node = context ?: document
         val relative = if (context != null && expr.startsWith("/")) ".$expr" else expr

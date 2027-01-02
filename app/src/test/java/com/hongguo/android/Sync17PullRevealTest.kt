@@ -40,7 +40,13 @@ class Sync17PullRevealTest {
         val backdrop = body(cinema, "CinemaHeroBackdrop")
         // 偏移只在 graphicsLayer 里读（绘制阶段），下拉为正时 layerTranslation 恒为 0。
         assertTrue(backdrop.contains("translationY = CinemaHeroGeometry.layerTranslation(heroTopPx())"))
-        assertFalse(backdrop.contains("scaleX"))
+        // 第 4 波（Capy 规范）：下拉时海报等比微放大（最多 1.12×），上滚 / 不拉时恒为 1×。
+        assertTrue("下拉等比微放大走 pullScale", backdrop.contains("CinemaHeroGeometry.pullScale(heroTopPx(), slotPx)"))
+        assertTrue(backdrop.contains("scaleX = scale"))
+        assertEquals(1f, CinemaHeroGeometry.pullScale(0f, 500f), 0f)
+        assertEquals(1f, CinemaHeroGeometry.pullScale(-120f, 500f), 0f)
+        assertTrue(CinemaHeroGeometry.pullScale(120f, 500f) > 1f)
+        assertEquals(1.12f, CinemaHeroGeometry.pullScale(9999f, 500f), 0f)
         assertTrue(backdrop.contains("alignment = Alignment.TopCenter"))
         for (pull in listOf(1f, 40f, 300f)) assertEquals(0f, CinemaHeroGeometry.layerTranslation(pull), 0f)
         // 不自己读 overscroll、不自调回弹参数：回弹全是 CouiLazyColumn 里 COUI 自带的。

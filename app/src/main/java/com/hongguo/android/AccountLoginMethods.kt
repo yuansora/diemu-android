@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import com.hongguo.android.ui.coui.couiVerticalScroll
 import com.hongguo.android.ui.couiClickable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
@@ -14,7 +15,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import com.hongguo.android.ui.coui.panelBlur
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.BasicComponentDefaults
@@ -561,7 +561,7 @@ private fun PhoneRegionPickerDialog(
         onDismissRequest = onDismiss,
         customContent = {
             Column(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())
+                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).couiVerticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {

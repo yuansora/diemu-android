@@ -46,6 +46,8 @@ data class UpdateUiState(
     val canInstallOfficialUpdates: Boolean = true,
     val betaUpdatesEnabled: Boolean = false,
     val updateIsBeta: Boolean = false,
+    val updateChannelEnabled: Boolean = true,
+    val noMatchingRelease: Boolean = false,
 )
 
 class UpdateViewModel internal constructor(
@@ -62,7 +64,6 @@ class UpdateViewModel internal constructor(
     private val canInstallOfficialUpdates: Boolean = true,
     private val checkBetaManifest: suspend (UpdateSource, (UpdateSource) -> Unit) -> AppUpdate? = { _, _ -> null },
     private val autoCheckDelayMs: Long = 0L,
-    // d11：叠幕没有自己的发布渠道。生产构造器按 BuildConfig.HONGGUO_UPDATES 传；测试构造默认 true，照常测红果的更新流程。
     private val updateChannelEnabled: Boolean = true,
 ) : AndroidViewModel(application) {
     constructor(application: Application) : this(
@@ -71,12 +72,12 @@ class UpdateViewModel internal constructor(
         { source, onSource ->
             UpdateRepository().check(BuildConfig.UPDATE_MANIFEST_URL, BuildConfig.UPDATE_REPOSITORY, source, onSource)
         },
-        canInstallOfficialUpdates = BuildConfig.APPLICATION_ID == "com.hongguo.android",
+        canInstallOfficialUpdates = BuildConfig.APPLICATION_ID == UpdateManifestCodec.officialPackage,
         checkBetaManifest = { source, onSource ->
             UpdateRepository().checkBeta(BuildConfig.UPDATE_REPOSITORY, source, onSource)
         },
         autoCheckDelayMs = STARTUP_AUTO_CHECK_DELAY_MS,
-        updateChannelEnabled = BuildConfig.HONGGUO_UPDATES,
+        updateChannelEnabled = BuildConfig.UPDATE_MANIFEST_URL.isNotBlank(),
     )
 
     private val installer = UpdateInstaller(application)
@@ -84,8 +85,9 @@ class UpdateViewModel internal constructor(
         source = runCatching {
             UpdateSource.valueOf(preferences.getString("source", UpdateSource.AUTO.name).orEmpty())
         }.getOrDefault(UpdateSource.AUTO),
-        automaticChecksEnabled = preferences.getBoolean("automatic_checks", true),
-        betaUpdatesEnabled = preferences.getBoolean("beta_updates", false),
+        updateChannelEnabled = updateChannelEnabled,
+        automaticChecksEnabled = updateChannelEnabled && preferences.getBoolean("automatic_checks", true),
+        betaUpdatesEnabled = updateChannelEnabled && preferences.getBoolean("beta_updates", false),
         canInstallOfficialUpdates = canInstallOfficialUpdates,
     ))
     val state = mutableState.asStateFlow()
@@ -107,7 +109,7 @@ class UpdateViewModel internal constructor(
                     delay(autoCheckDelayMs)
                     if (state.value.automaticChecksEnabled && !state.value.checking &&
                         state.value.update == null && !checkWasRequestedManually) {
-                        check(false)
+                        check(manual = state.value.visible)
                     }
                 }
             } else {
@@ -123,6 +125,7 @@ class UpdateViewModel internal constructor(
     private fun permissionIntent(): Intent = createPermissionIntent?.invoke() ?: installer.permissionIntent()
 
     fun setAutomaticChecksEnabled(enabled: Boolean) {
+        if (!updateChannelEnabled) return
         preferences.edit().putBoolean("automatic_checks", enabled).apply()
         if (!enabled) delayedAutoCheckJob?.cancel()
         if (!enabled && !state.value.visible && state.value.checking) {
@@ -134,6 +137,7 @@ class UpdateViewModel internal constructor(
     }
 
     fun setBetaUpdatesEnabled(enabled: Boolean) {
+        if (!updateChannelEnabled) return
         val current = state.value
         if (current.betaUpdatesEnabled == enabled) return
         preferences.edit().putBoolean("beta_updates", enabled).apply()
@@ -143,12 +147,16 @@ class UpdateViewModel internal constructor(
             checkingJob?.cancel()
             mutableState.update { it.copy(checking = false) }
             check(checkWasRequestedManually)
+        } else if (current.visible && !current.aboutOnly && checkWasRequestedManually &&
+            !current.downloading && current.downloadedFile == null && installJob?.isActive != true) {
+            // 切换渠道后让当前页立即展示新结果，不能沿用上次检查的版本和操作按钮。
+            check(manual = true)
         } else if (!enabled && current.updateIsBeta) {
             if (current.downloading) cancelDownload()
             installJob?.cancel()
             awaitingPermission = false
             mutableState.update {
-                it.copy(visible = false, update = null, updateIsBeta = false, downloadedFile = null,
+                it.copy(visible = false, update = null, publishedRelease = null, updateIsBeta = false, downloadedFile = null,
                     downloadProgress = null, pendingAutoInstall = false, installPermissionRequired = false,
                     notice = null, error = null, status = "", activeSource = null)
             }
@@ -156,7 +164,15 @@ class UpdateViewModel internal constructor(
     }
 
     fun showUpdateDialog(about: Boolean = false) {
-        mutableState.update { it.copy(visible = true, backgroundDownloading = false, aboutOnly = about && BuildConfig.DIEMU_BRAND) }
+        val aboutOnly = about && BuildConfig.DIEMU_BRAND
+        val before = state.value
+        mutableState.update { it.copy(visible = true, backgroundDownloading = false, aboutOnly = aboutOnly) }
+        if (aboutOnly) return
+        checkWasRequestedManually = true
+        if (!before.checking && !before.visible && before.update == null && !before.downloading &&
+            before.downloadedFile == null && installJob?.isActive != true && updateChannelEnabled) {
+            check(manual = true)
+        }
     }
 
     fun consumeNotice() {
@@ -187,6 +203,7 @@ class UpdateViewModel internal constructor(
     }
 
     fun selectSource(source: UpdateSource) {
+        if (!updateChannelEnabled) return
         if (state.value.downloading || installJob?.isActive == true || source == state.value.source) return
         val recheck = state.value.checking || state.value.update == null
         ++checkVersion
@@ -200,10 +217,9 @@ class UpdateViewModel internal constructor(
 
     private fun check(manual: Boolean) {
         delayedAutoCheckJob?.cancel()
-        // d11：叠幕没有自己的发布源，不拿红果的 GitHub release 比较（以前会显示「最新正式版 0.9.3-beta.4-COUI / 已是最新版本」）。
         if (!updateChannelEnabled) {
             mutableState.update { it.copy(visible = manual, checking = false, update = null, publishedRelease = null, error = null,
-                status = "叠幕预览版暂无更新渠道") }
+                status = "暂无更新渠道") }
             return
         }
         if (state.value.checking) {
@@ -220,7 +236,7 @@ class UpdateViewModel internal constructor(
         val source = state.value.source
         val includeBeta = state.value.betaUpdatesEnabled
         checkWasRequestedManually = manual
-        mutableState.update { it.copy(visible = manual, checking = true, update = null, publishedRelease = null, updateIsBeta = false,
+        mutableState.update { it.copy(visible = manual, checking = true, noMatchingRelease = false, update = null, publishedRelease = null, updateIsBeta = false,
             downloadedFile = null, pendingAutoInstall = false, backgroundDownloading = false,
             error = null, status = "正在检查更新…", installPermissionRequired = false, activeSource = null) }
         checkingJob = viewModelScope.launch {
@@ -243,24 +259,39 @@ class UpdateViewModel internal constructor(
                         (stable == null || stable.minSdk > deviceSdk || candidate.versionCode > stable.versionCode)
                 }
                 val useBeta = beta != null
+                // 旧品牌清单不是网络错误，但不能掩盖用户选择的 Beta 渠道检查失败。
+                if (stableResult.exceptionOrNull()?.message == UpdateManifestCodec.LEGACY_RELEASE) {
+                    betaResult?.exceptionOrNull()?.let { throw it }
+                }
                 val update = beta ?: stableResult.getOrThrow()
-                val newer = canInstallOfficialUpdates && update.isNewerThan(installedVersionCode)
+                val newer = update.isNewerThan(installedVersionCode)
+                val betaFailure = betaResult?.exceptionOrNull()?.takeUnless { newer }
                 val supported = update.minSdk <= deviceSdk
-                mutableState.update { it.copy(visible = checkWasRequestedManually || (newer && supported), checking = false,
-                    update = update.takeIf { newer && supported }, publishedRelease = update, updateIsBeta = useBeta,
+                val installable = canInstallOfficialUpdates && newer && supported
+                mutableState.update { it.copy(visible = checkWasRequestedManually || installable, checking = false,
+                    update = update.takeIf { installable }, publishedRelease = update, updateIsBeta = useBeta,
                     activeSource = if (useBeta) betaSource else it.activeSource,
                     status = when {
-                        !canInstallOfficialUpdates -> "已获取正式版发布信息"
-                        !newer && betaResult?.isFailure == true -> "当前已是最新正式版本，暂时无法检查 Beta 更新"
+                        betaFailure != null -> "已检查正式版，暂时无法检查 Beta 更新"
+                        newer && !supported -> "新版本暂不支持当前系统"
+                        !canInstallOfficialUpdates -> if (useBeta) "已获取 Beta 版发布信息" else "已获取正式版发布信息"
                         !newer -> "当前已是最新版本"
-                        !supported -> "新版本暂不支持当前系统"
                         useBeta -> "发现 Beta 版本 ${update.versionName}"
                         else -> "发现新版本 ${update.versionName}"
-                    }, error = if (newer && !supported) "新版本需要更新的 Android 系统。" else null) }
+                    }, error = when {
+                        newer && !supported -> "新版本需要更新的 Android 系统。"
+                        betaFailure != null -> updateFailure(betaFailure)
+                        else -> null
+                    }) }
             } catch (error: CancellationException) { throw error }
             catch (error: Exception) {
-                if (version == checkVersion) mutableState.update { it.copy(visible = checkWasRequestedManually, checking = false,
-                    status = "暂时无法检查更新", error = updateFailure(error)) }
+                if (version != checkVersion) return@launch
+                val legacy = error.message == UpdateManifestCodec.LEGACY_RELEASE
+                mutableState.update { it.copy(
+                    visible = checkWasRequestedManually, checking = false, noMatchingRelease = legacy,
+                    status = if (legacy) "暂无适用版本" else "暂时无法检查更新",
+                    error = if (legacy) null else updateFailure(error),
+                ) }
             }
         }
     }
@@ -510,6 +541,7 @@ private suspend fun <T> updateCheckResult(check: suspend () -> T): Result<T> = t
 private fun updateFailure(error: Throwable): String {
     val causes = generateSequence(error) { it.cause }.take(6).toList()
     return when {
+        causes.any { it.message == "UPDATE_APPLICATION_MISMATCH" } -> "更新包与当前应用不匹配。"
         causes.any { it.message == "UPDATE_CHECK_TIMEOUT" } -> "当前线路连接超时，可切换加速线路后重试。"
         causes.any { it.message.orEmpty().startsWith("UPDATE_MANIFEST_") || it.message.orEmpty().startsWith("UPDATE_APK_") } ->
             "更新信息校验失败，请切换线路或稍后重试。"

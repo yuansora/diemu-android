@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_continue_short">继续观看</string>
+    <string name="shortcut_continue_long">继续观看 · 打开叠幕</string>
+    <string name="shortcut_search_short">搜索</string>
+    <string name="shortcut_search_long">搜索作品</string>
+</resources>

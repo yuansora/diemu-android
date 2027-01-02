@@ -79,7 +79,10 @@ sealed class AddOutcome {
 
 data class VodPlayRequest(val item: VodItem, val roads: List<AnimeRoad>, val road: Int, val episode: Int, val resumeMs: Long = 0L,
     /** d19：见 AnimePlayRequest.token / pinned。 */
-    val token: Long = System.nanoTime(), val pinned: Boolean = false)
+    val token: Long = System.nanoTime(), val pinned: Boolean = false,
+    /** 第 3 波：从头播放（忽略续播点，从 0 开始）。 */
+    val fromStart: Boolean = false,
+    val artwork: EpisodeArtwork = EpisodeArtwork(item.name, item.year))
 
 /**
  * d8：「影视」内容模式的仓库（单例）。网络复用 [PluginRepository.http]（同一 Cookie / 超时设置），
@@ -93,12 +96,17 @@ class VodRepository private constructor(private val app: Context) {
     private val dir = File(app.filesDir, "plugins").apply { mkdirs() }
     private val prefs = app.getSharedPreferences("plugin_sources", Context.MODE_PRIVATE)
     private val writeLock = Mutex()
+    private val builtinManifest by lazy { BuiltinSources.readManifest(app) }
+
+    private fun excludedTypes(site: VodSite): Set<String> =
+        if (site.origin != BuiltinSources.SITE_ORIGIN) emptySet()
+        else builtinManifest?.sites?.firstOrNull { it.api == site.api }?.excludedTypes.orEmpty()
 
     /** 番剧元数据（Bangumi）；动漫页面也用它。 */
     val bangumi = BangumiClient(plugin.http)
 
-    /** d16：「推荐」组（Bangumi / 豆瓣 / TVmaze）。 */
-    val recommend = RecommendRepository(plugin.http)
+    /** d16：「推荐」组（Bangumi / 豆瓣 / TVmaze / B 站 / AniList / TMDB）；首页结果 24h 本地缓存。 */
+    val recommend = RecommendRepository(plugin.http, RecDiskCache(File(dir, "rec_cache.json")))
 
     private val _sites = MutableStateFlow<List<VodSite>>(emptyList())
     val sites: StateFlow<List<VodSite>> = _sites.asStateFlow()
@@ -135,30 +143,105 @@ class VodRepository private constructor(private val app: Context) {
     private var detailJob: Job? = null
 
     init {
+        PreferredSources.init(app)
+        VodHealthManager.init(app)
+        RemoteSourceSync.init(app)
         scope.launch {
             load()
             _loaded.value = true
             importBuiltinsIfNeeded()
+            runCatching { autoBackgroundTasks() }
         }
     }
 
     /**
-     * 首启导入内置精选影视站点：只在从未导入过（builtin_vod_version）且用户没有任何已存站点时写入，
-     * 跳过网络体检（内置清单已预先筛选并实测过）。导入后记下版本号，用户之后删掉也不会再自动加回来。
+     * 启动后的低频后台任务（不阻塞首页）：
+     *  - 有订阅且距上次同步 ≥ 24h / 从未同步、且有网络 → 静默拉取远端公开多仓，只追新合并，不碰用户源；
+     *  - 影视站距上次体检 ≥ 24h / 从未体检、且有网络 → 静默跑一次活体体检（ac=list + 样片 m3u8 #EXTM3U），
+     *    只降权不删除（连续失败排队尾并标异常/超时，通过站按实测延迟升序）。
+     */
+    private suspend fun autoBackgroundTasks() {
+        val now = System.currentTimeMillis()
+        val online = RemoteSourceSync.hasNetwork(app)
+        if (RemoteSourceSync.urls().isNotEmpty() && RemoteSourceSync.shouldSync(RemoteSourceSync.lastSyncAt(), now, online)) {
+            runCatching { syncRemoteSubscriptions() }
+        }
+        val due = VodHealthManager.sitesToCheck(_sites.value, VodHealthManager.records.value, System.currentTimeMillis(), online)
+        if (due.isNotEmpty()) runCatching { VodHealthManager.checkAll(plugin.http, due) }
+    }
+
+    /** 手动触发一次体检（源管理里的「立即体检」）：检查所有已启用、非聚合、非爬虫的影视站。 */
+    suspend fun checkVodHealthNow(): Int = withContext(Dispatchers.IO) {
+        val targets = _sites.value.filter { it.enabled && !it.isAggregate && !it.isSpider }
+        VodHealthManager.checkAll(plugin.http, targets)
+    }
+
+    /**
+     * 同步远端公开多仓订阅（源管理里手动触发，或启动时距上次 ≥ 24h 且联网时静默调用）：
+     *  - 拉取每个订阅地址；TVBox 多仓（urls / storeHouse）再拉一层仓库地址（最多 8 个，失败跳过）；
+     *  - 只把新站点追加入列表末尾（按接口地址去重），绝不覆盖 / 删除 / 改写用户已有站点与启停开关；
+     *  - 只收苹果CMS JSON / XML 站点，绝不自动拉取或执行任何 jar / spider。
+     */
+    suspend fun syncRemoteSubscriptions(): RemoteSourceSync.SyncReport {
+        val urls = RemoteSourceSync.urls()
+        if (urls.isEmpty()) return RemoteSourceSync.SyncReport()
+        val now = System.currentTimeMillis()
+        val errors = ArrayList<String>()
+        val perSub = ArrayList<Pair<String, List<SourceCandidate>>>()
+        suspend fun fetch(url: String): String? = try {
+            withTimeout(20_000) { runInterruptible(Dispatchers.IO) { plugin.fetchText(url, emptyMap()) } }
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            synchronized(errors) { errors += "${hostOf(url)}：${e.message ?: "读取失败"}" }
+            null
+        }
+        for (sub in urls) {
+            val body = fetch(sub) ?: continue
+            val content = RemoteSourceSync.parseSubscription(sub, body)
+            val list = ArrayList(content.candidates)
+            content.repos.forEach { (repoName, repoUrl) ->
+                val repoBody = fetch(repoUrl) ?: return@forEach
+                list += RemoteSourceSync.parseSubscription(repoName, repoBody).candidates
+            }
+            perSub += sub to list
+        }
+        val merged = _sites.value.toMutableList()
+        var added = 0
+        for ((sub, candidates) in perSub) {
+            // 每个订阅来源分别标记 origin（方便源管理里看到来自哪个订阅）；已有接口（无论启停）直接跳过。
+            val fresh = RemoteSourceSync.mergeNewSites(merged, candidates, RemoteSourceSync.originOf(sub), now, ::idOf)
+            merged += fresh
+            added += fresh.size
+        }
+        if (added > 0) {
+            _sites.value = merged
+            persistSites()
+        }
+        val report = RemoteSourceSync.SyncReport(added = added, errors = errors)
+        RemoteSourceSync.markSynced(now, report.summary)
+        return report
+    }
+
+    /**
+     * 首启导入 / 清单版本升级内置精选影视站点：
+     *  - 首启只在从未导入过（builtin_vod_version）且用户没有任何已存站点时写入；
+     *  - 清单版本升级（如 v1 → v2 换掉实测失效的站）只替换旧的内置站点（origin="内置精选"），
+     *    用户自己添加 / 导入的站点原样保留；用户已删光内置站点时不再自动恢复。
+     * 跳过网络体检（内置清单已预先实测过）。导入后记下版本号，用户之后删掉也不会再自动加回来。
      */
     private suspend fun importBuiltinsIfNeeded() {
-        val manifest = BuiltinSources.readManifest(app) ?: return
+        val manifest = builtinManifest ?: return
         val stored = prefs.getInt(BuiltinSources.KEY_VOD_VERSION, 0)
-        if (!BuiltinSources.shouldImport(stored, manifest.version)) return
-        val added = BuiltinSources.vodSitesToImport(manifest, stored, _sites.value.size, System.currentTimeMillis()) { idOf(it) }
-        if (added.isNotEmpty()) {
+        if (!BuiltinSources.shouldImport(stored, manifest.vodVersion)) return
+        val update = BuiltinSources.planVodUpdate(manifest, stored, _sites.value, System.currentTimeMillis()) { idOf(it) }
+        if (!update.isEmpty) {
             _sites.update { list ->
-                val have = list.map { it.id }.toSet()
-                list + added.filter { it.id !in have }
+                val keep = list.filter { it.id !in update.removeIds }
+                val haveApi = keep.map { it.api }.toSet()
+                keep + update.add.filter { it.api !in haveApi }
             }
             persistSites()
         }
-        prefs.edit().putInt(BuiltinSources.KEY_VOD_VERSION, manifest.version).apply()
+        prefs.edit().putInt(BuiltinSources.KEY_VOD_VERSION, manifest.vodVersion).apply()
     }
 
     fun siteOf(id: String?): VodSite? = _sites.value.firstOrNull { it.id == id }
@@ -234,7 +317,7 @@ class VodRepository private constructor(private val app: Context) {
                 decoded.repos.map { (repoName, url) ->
                     async {
                         try {
-                            val body = withTimeout(20_000) { runInterruptible { plugin.fetchText(url, emptyMap()) } }
+                            val body = withTimeout(20_000) { runInterruptible(Dispatchers.IO) { plugin.fetchText(url, emptyMap()) } }
                             when (val inner = SourceImport.decodeConfig(body, repoName, url)) {
                                 is DecodedConfig.Sites -> inner.candidates
                                 is DecodedConfig.Repos -> { synchronized(notes) { notes += "仓库「$repoName」又是多仓配置，未展开" }; emptyList() }
@@ -337,11 +420,11 @@ class VodRepository private constructor(private val app: Context) {
     /** 一个主页源（接口或聚合）实际覆盖的接口 id。 */
     fun scopeIds(siteId: String): Set<String> = siteOf(siteId)?.let { s -> membersOf(s).map { it.id }.toSet() + s.id } ?: setOf(siteId)
 
-    private fun parseClassesAuto(text: String): List<VodCategory> =
-        if (SourceImport.isXml(text)) VodXmlParser.parseClasses(text) else VodParser.parseClasses(text)
+    private fun parseClassesAuto(text: String, excluded: Set<String> = emptySet()): List<VodCategory> =
+        if (SourceImport.isXml(text)) VodXmlParser.parseClasses(text) else VodParser.parseClasses(text, excluded)
 
-    private fun parsePageAuto(text: String, siteId: String): VodPage =
-        if (SourceImport.isXml(text)) VodXmlParser.parsePage(text, siteId) else VodParser.parsePage(text, siteId)
+    private fun parsePageAuto(text: String, siteId: String, excluded: Set<String> = emptySet()): VodPage =
+        if (SourceImport.isXml(text)) VodXmlParser.parsePage(text, siteId) else VodParser.parsePage(text, siteId, excluded)
 
     private fun xml(site: VodSite) = site.format == VodFormat.XML
     private fun pageUrl(site: VodSite, typeId: String, page: Int) = if (xml(site)) {
@@ -353,7 +436,9 @@ class VodRepository private constructor(private val app: Context) {
     private fun detailUrlOf(site: VodSite, id: String) =
         if (xml(site)) VodParser.url(site.api, "ac" to "videolist", "ids" to id) else VodParser.detailUrl(site.api, id)
 
-    private suspend fun fetchPage(site: VodSite, url: String): VodPage = runInterruptible { parsePageAuto(plugin.fetchText(url, emptyMap()), site.id) }
+    private suspend fun fetchPage(site: VodSite, url: String): VodPage = runInterruptible(Dispatchers.IO) {
+        parsePageAuto(plugin.fetchText(url, emptyMap()), site.id, excludedTypes(site))
+    }
 
     // ---- d17：按站点类型取数据（苹果CMS 走接口地址；jar 爬虫走插件进程）。 ----
 
@@ -364,7 +449,9 @@ class VodRepository private constructor(private val app: Context) {
     private val spiderHomeLists = java.util.concurrent.ConcurrentHashMap<String, List<VodItem>>()
 
     private suspend fun classesOf(site: VodSite): List<VodCategory> {
-        if (!site.isSpider) return parseClassesAuto(plugin.fetchText(VodParser.listUrl(site.api), emptyMap()))
+        if (!site.isSpider) return runInterruptible(Dispatchers.IO) {
+            parseClassesAuto(plugin.fetchText(VodParser.listUrl(site.api), emptyMap()), excludedTypes(site))
+        }
         val text = spider(site, com.hongguo.android.plugin.spider.SpiderEngine.OP_HOME)
         spiderHomeLists[site.id] = runCatching { VodParser.parsePage(text, site.id).items }.getOrDefault(emptyList())
         return VodParser.parseClasses(text)
@@ -400,12 +487,6 @@ class VodRepository private constructor(private val app: Context) {
             val page = SearchSpeed.requests.withPermit {
                 if (site.isSpider) SearchSpeed.spiders.withPermit { withTimeout(limit) { searchRaw(site, keyword) } }
                 else withTimeout(limit) { searchRaw(site, keyword) }
-            }.let { first ->
-                // beta 10 搜索纠错（纯本地）：苹果CMS 源原词一条都没有时，用繁简 / 去季号候选补搜一次，结果排在原词结果之后（这里原词为空）。
-                if (first.items.isNotEmpty() || site.isSpider) first
-                else TitleDedup.searchVariants(keyword).firstOrNull()?.let { v ->
-                    runCatching { withTimeout(limit) { SearchSpeed.requests.withPermit { searchRaw(site, v) } } }.getOrNull()?.takeIf { it.items.isNotEmpty() }
-                } ?: first
             }
             SearchSpeed.record("v|${site.id}", System.currentTimeMillis() - start, true)
             SearchSpeed.put("v|${site.id}|$keyword", page)
@@ -423,6 +504,48 @@ class VodRepository private constructor(private val app: Context) {
             throw e
         }
     }
+
+    /**
+     * beta 11 宽搜：先搜原词；原词 0 条才按 [SearchMatch.fallbackQueries] 顺序逐个补搜（归一 / 去修饰词 / 长子词），
+     * 一命中即停，正常能命中的剧集不增加任何请求。每个源各自串行，最多 3 个兜底词，避免触发站点限流。
+     */
+    private suspend fun searchWide(site: VodSite, keyword: String): VodPage {
+        val first = searchOf(site, keyword)
+        if (first.items.isNotEmpty()) return first
+        for (q in SearchMatch.fallbackQueries(keyword)) {
+            val page = try {
+                kotlinx.coroutines.delay(200)
+                searchOf(site, q)
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { continue }
+            // 兜底词的结果也要过严配：只留同一部作品的候选（TV 版 / 总集篇 / 解说都淘汰）。
+            val kept = page.items.filter { SearchMatch.score(keyword, "", it.name, it.year) != null }
+            if (kept.isNotEmpty()) return page.copy(items = kept)
+        }
+        return first
+    }
+
+    /**
+     * beta 11 详情查找（宽搜 + 严配）：按 queryPlan 顺序搜，每个词的结果都过 [SearchMatch.bestMatch] 硬过滤，
+     * 首个有命中即停；全都不通过就返回 null（宁可暂无，绝不错配）。
+     */
+    private suspend fun searchForTarget(site: VodSite, keyword: String, year: String, aliases: List<String>): VodItem? {
+        val queries = SearchMatch.queryPlan(keyword, aliases)
+        for ((i, q) in queries.withIndex()) {
+            val page = try {
+                if (i > 0) kotlinx.coroutines.delay(200)
+                searchOf(site, q)
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                if (i == 0) throw e else continue
+            }
+            val hit = SearchMatch.bestMatch(keyword, year, page.items, { it.name }, { it.year }, aliases)
+            if (hit != null) return hit
+        }
+        return null
+    }
+
+    /** 下一包：按本地活体体检结果降权（只降权不删除：失败站排队尾，通过站按实测延迟升序，待体检站排在已验通站之后）。 */
+    private fun healthOrdered(sites: List<VodSite>): List<VodSite> =
+        VodHealthManager.order(sites, VodHealthManager.records.value, { it.id }, { it.unverifiedOnSandbox })
 
     /** d19：进搜索页 / 推荐详情时后台拉起插件进程、初始化已启用的 jar 爬虫（最多 2 个同时）。 */
     fun prewarmSpiders() {
@@ -475,6 +598,57 @@ class VodRepository private constructor(private val app: Context) {
         loadHome(force = true)
     }
 
+    /** 第 3 波：源管理里上移 / 下移调整影视接口优先级顺序（持久化到 vod_sites.json 的顺序）。 */
+    fun moveSite(id: String, delta: Int) {
+        var changed = false
+        _sites.update { list ->
+            val i = list.indexOfFirst { it.id == id }
+            val j = i + delta
+            if (i < 0 || j !in list.indices) list
+            else { changed = true; list.toMutableList().apply { add(j, removeAt(i)) } }
+        }
+        if (changed) scope.launch { persistSites() }
+    }
+
+    /** 第 3 波：源管理里单独测速（只体检这一个站，记录写入 VodHealthManager）。 */
+    suspend fun checkSiteHealthNow(siteId: String): com.hongguo.android.plugin.VodHealthRecord? = withContext(Dispatchers.IO) {
+        val site = _sites.value.firstOrNull { it.id == siteId } ?: return@withContext null
+        VodHealthManager.probe(plugin.http, site)
+    }
+
+    /**
+     * 备份导入：把备份里的影视接口合并 / 覆盖到本机源列表（只含公开字段 api / name / enabled / format）。
+     * 已存在的接口按 [overwrite] 更新启停；缺失的接口补进来。返回改动的站点数。
+     */
+    internal suspend fun applyBackupSites(sources: List<com.hongguo.android.BackupVodSource>, overwrite: Boolean): Int = withContext(Dispatchers.IO) {
+        if (sources.isEmpty()) return@withContext 0
+        val now = System.currentTimeMillis()
+        var changed = 0
+        val list = _sites.value.toMutableList()
+        for (src in sources) {
+            val api = src.api.trim()
+            if (!api.startsWith("http://") && !api.startsWith("https://")) continue
+            val idx = list.indexOfFirst { !it.isAggregate && it.api.trim() == api }
+            if (idx >= 0) {
+                val cur = list[idx]
+                if (overwrite && cur.enabled != src.enabled) { list[idx] = cur.copy(enabled = src.enabled); changed++ }
+            } else {
+                val id = idOf(api)
+                if (list.none { it.id == id }) {
+                    val format = if (src.format.equals("xml", true)) VodFormat.XML else VodFormat.JSON
+                    list += VodSite(id, src.name.ifBlank { hostOf(api) }, api, "备份", src.enabled, now, format)
+                    changed++
+                }
+            }
+        }
+        if (changed > 0) {
+            _sites.value = list
+            persistSites()
+            loadHome(force = true)
+        }
+        changed
+    }
+
     fun deleteSite(id: String) {
         _sites.update { list -> list.filterNot { it.id == id }.map { s -> if (id in s.members) s.copy(members = s.members - id) else s }
             .filterNot { it.api.isEmpty() && it.members.isEmpty() } }
@@ -515,11 +689,11 @@ class VodRepository private constructor(private val app: Context) {
      * 按片名 + 年份找同一部作品，找到后接着读选集，结果都放在 [lookup]（不动搜索页的 [search] 状态）。
      * 单个接口 [MemberTimeout] 内没回来 / 出错就当没找到，静默跳过。
      */
-    fun lookupVod(title: String, year: String) {
+    fun lookupVod(title: String, year: String, aliases: List<String> = emptyList()) {
         lookupJobs.forEach { it.cancel() }
         val keyword = title.trim()
-        val targets = SearchSpeed.ordered(_sites.value.filter { it.enabled && !it.isAggregate && it.searchable &&
-            (!SearchSpeed.skipped("v|${it.id}") || SearchSpeed.cached<VodPage>("v|${it.id}|${title.trim()}") != null) }) { "v|${it.id}" }
+        val targets = PreferredSources.order(keyword, healthOrdered(SearchSpeed.ordered(_sites.value.filter { it.enabled && !it.isAggregate && it.searchable &&
+            (!SearchSpeed.skipped("v|${it.id}") || SearchSpeed.cached<VodPage>("v|${it.id}|${title.trim()}") != null) }) { "v|${it.id}" })) { "v:${it.id}" }
         _lookup.value = VodLookupUi(keyword, targets.map { VodLookupSource(it.id, it.name) })
         if (keyword.isEmpty()) return
         fun publish(next: VodLookupSource) = _lookup.update { ui ->
@@ -529,7 +703,7 @@ class VodRepository private constructor(private val app: Context) {
             scope.launch {
                 val next = try {
                     withTimeout(MemberTimeout) {
-                        val hit = searchOf(site, keyword).items.firstOrNull { TitleDedup.same(it.name, it.year, keyword, year) }
+                        val hit = searchForTarget(site, keyword, year, aliases)
                         if (hit == null) VodLookupSource(site.id, site.name, loading = false)
                         else {
                             publish(VodLookupSource(site.id, site.name, loading = true, item = hit))
@@ -589,7 +763,7 @@ class VodRepository private constructor(private val app: Context) {
     private suspend fun loadAggregateHome(site: VodSite) = coroutineScope {
         val members = membersOf(site)
         val classes = members.map { m ->
-            async { m to runCatching { withTimeout(MemberTimeout) { if (m.isSpider) classesOf(m) else runInterruptible { parseClassesAuto(plugin.fetchText(VodParser.listUrl(m.api), emptyMap())) } } }.getOrNull() }
+            async { m to runCatching { withTimeout(MemberTimeout) { classesOf(m) } }.getOrNull() }
         }.awaitAll().filter { it.second != null }
         if (classes.isEmpty()) {
             _home.value = VodHomeUi(site.id, loading = false, error = "聚合里的接口都没有响应")
@@ -674,14 +848,14 @@ class VodRepository private constructor(private val app: Context) {
         val only = onlySite?.let(::siteOf)
         if (only != null && only.isAggregate) {
             // d16 聚合搜索：各接口并发，结果逐个到达逐个合并去重；单个接口超时 / 失败静默跳过。
-            val members = SearchSpeed.ordered(membersOf(only).filter { it.searchable && !SearchSpeed.skipped("v|${it.id}") }) { "v|${it.id}" }
+            val members = PreferredSources.order(keyword, healthOrdered(SearchSpeed.ordered(membersOf(only).filter { it.searchable && !SearchSpeed.skipped("v|${it.id}") }) { "v|${it.id}" })) { "v:${it.id}" }
             _search.value = VodSearchUi(keyword, mapOf(only.id to VodRowState()))
             val raw = ArrayList<VodItem>()
             var pending = members.size
             if (members.isEmpty()) { _search.value = VodSearchUi(keyword, mapOf(only.id to VodRowState(loading = false))); return }
             searchJobs = members.map { m ->
                 scope.launch {
-                    val items = runCatching { searchOf(m, keyword).items }.getOrNull().orEmpty()
+                    val items = runCatching { searchWide(m, keyword).items }.getOrNull().orEmpty()
                     val merged = synchronized(raw) { raw += items; pending--; dedup(raw) to pending }
                     _search.update { if (it.query == keyword) it.copy(results = it.results + (only.id to VodRowState(
                         loading = merged.first.isEmpty() && merged.second > 0, items = merged.first))) else it }
@@ -689,13 +863,13 @@ class VodRepository private constructor(private val app: Context) {
             }
             return
         }
-        val targets = SearchSpeed.ordered(_sites.value.filter { !it.isAggregate && (it.enabled || it.id == onlySite) && (onlySite == null || it.id == onlySite) &&
-            (it.searchable || it.id == onlySite) && (onlySite != null || !SearchSpeed.skipped("v|${it.id}")) }) { "v|${it.id}" }
+        val targets = PreferredSources.order(keyword, healthOrdered(SearchSpeed.ordered(_sites.value.filter { !it.isAggregate && (it.enabled || it.id == onlySite) && (onlySite == null || it.id == onlySite) &&
+            (it.searchable || it.id == onlySite) && (onlySite != null || !SearchSpeed.skipped("v|${it.id}")) }) { "v|${it.id}" })) { "v:${it.id}" }
         _search.value = VodSearchUi(keyword, targets.associate { it.id to VodRowState() })
         searchJobs = targets.map { site ->
             scope.launch {
                 val row = try {
-                    VodRowState(loading = false, items = searchOf(site, keyword).items.distinctBy { it.id })
+                    VodRowState(loading = false, items = searchWide(site, keyword).items.distinctBy { it.id })
                 } catch (e: CancellationException) { throw e } catch (e: Exception) {
                     VodRowState(loading = false, error = e.message ?: "搜索失败")
                 }
@@ -742,21 +916,25 @@ class VodRepository private constructor(private val app: Context) {
 
     fun selectRoad(road: Int) = _detail.update { it.copy(road = road) }
 
-    fun playVod(item: VodItem, road: Int, episode: Int) {
+    fun playVod(
+        item: VodItem, road: Int, episode: Int, fromStart: Boolean = false,
+        artwork: EpisodeArtwork = EpisodeArtwork(item.name, item.year),
+    ) {
         val roads = item.roads
         val history = _history.value.firstOrNull { it.id == item.key }
-        val resume = if (history != null && history.road == road && history.episode == episode &&
+        val resume = if (!fromStart && history != null && history.road == road && history.episode == episode &&
             (history.durationMs <= 0 || history.positionMs < history.durationMs - 5_000)) history.positionMs else 0L
         // beta 10：跨源进度优先（见 EpisodeProgress）。
-        val shared = roads.getOrNull(road)?.episodes?.getOrNull(episode)?.let { EpisodeProgress.resumeAt(item.name, it.name, roads[road].episodes.size) } ?: 0L
-        _play.value = VodPlayRequest(item, roads, road, episode, if (shared > 0) shared else resume)
+        val shared = if (fromStart) 0L else roads.getOrNull(road)?.episodes?.getOrNull(episode)?.let { EpisodeProgress.resumeAt(item.name, it.name, roads[road].episodes.size) } ?: 0L
+        _play.value = VodPlayRequest(item, roads, road, episode, if (fromStart) 0L else if (shared > 0) shared else resume,
+            fromStart = fromStart, artwork = artwork)
     }
 
     fun switchEpisode(episode: Int) {
         val current = _play.value ?: return
         val count = current.roads.getOrNull(current.road)?.episodes?.size ?: return
         if (episode !in 0 until count) return
-        _play.value = current.copy(episode = episode, resumeMs = 0L, token = System.nanoTime(), pinned = false)
+        _play.value = current.copy(episode = episode, resumeMs = 0L, token = System.nanoTime(), pinned = false, fromStart = false)
     }
 
     fun switchRoad(road: Int) {
@@ -765,32 +943,28 @@ class VodRepository private constructor(private val app: Context) {
         // beta 10：换线路 = 同一集接着播（集号对上才续，对不上从该线路第 1 集从头）；进度由播放页从跨源进度表取。
         val ep = matchEpisodeIndex(current.roads, current.road, current.episode, road)
         _play.value = current.copy(road = road, episode = ep ?: 0, resumeMs = 0L,
-            token = System.nanoTime(), pinned = true)
+            token = System.nanoTime(), pinned = true, fromStart = false)
     }
 
     /** d19：自动选 / 换线路胜出后改到那条线路（不换 token）。 */
     fun setRoadSilently(road: Int, episode: Int, resumeMs: Long) {
         val current = _play.value ?: return
         if (road !in current.roads.indices) return
-        _play.value = current.copy(road = road, episode = episode, resumeMs = resumeMs)
+        _play.value = current.copy(road = road, episode = episode, resumeMs = resumeMs, fromStart = false)
     }
 
-    /** d19：直链可达检查（取前 2 字节，6 秒内有响应就算可达）。线路竞速里用来挑最快响应的那条。 */
-    suspend fun probeMedia(url: String, headers: Map<String, String>): Boolean = kotlinx.coroutines.withContext(Dispatchers.IO) {
-        try {
-            val client = plugin.http.newBuilder().callTimeout(6, java.util.concurrent.TimeUnit.SECONDS).build()
-            val b = okhttp3.Request.Builder().url(url).header("Range", "bytes=0-1")
-            headers.forEach { (k, v) -> b.header(k, v) }
-            client.newCall(b.build()).execute().use { it.code < 400 || it.code == 416 }
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { false }
-    }
+    /** d19：播放地址可达检查（取前 2 字节，6 秒内有响应就算可达）。
+     *  播放器重做包：改为和线路竞速同一个首分片探测（m3u8 验文本 + 首个分片可达；直链验 2xx 且不是网页），单线 5 秒。 */
+    suspend fun probeMedia(url: String, headers: Map<String, String>): Boolean = StreamProbe.probe(plugin.http, url, headers).ok
 
     fun recordProgress(request: VodPlayRequest, positionMs: Long, durationMs: Long) {
+        if (com.hongguo.android.DiemuPrefs.incognito) return
         val episode = request.roads.getOrNull(request.road)?.episodes?.getOrNull(request.episode) ?: return
         val entry = VodHistoryEntry(request.item.siteId, request.item.id, request.item.name, request.item.pic, request.road, request.episode,
             episode.name, positionMs, durationMs, System.currentTimeMillis())
         EpisodeProgress.record(request.item.name, episode.name, request.roads.getOrNull(request.road)?.episodes?.size ?: 1, positionMs, durationMs)
         _history.update { list -> (listOf(entry) + list.filterNot { it.id == entry.id }).take(MaxHistory) }
+        com.hongguo.android.RecentContinueStore.record(app, request.item.name, episode.name, positionMs, durationMs, request.item.pic)
         scope.launch { persistHistory() }
     }
 
@@ -821,7 +995,7 @@ class VodRepository private constructor(private val app: Context) {
                     o.optString("format").ifEmpty { VodFormat.JSON },
                     o.optJSONArray("members")?.let { m -> (0 until m.length()).map { m.optString(it) } }.orEmpty(),
                     spiderKey = o.optString("spiderKey"), spiderApi = o.optString("spiderApi"), ext = o.optString("ext"), jar = o.optString("jar"),
-                    searchable = o.optBoolean("searchable", true))
+                    searchable = o.optBoolean("searchable", true), unverifiedOnSandbox = o.optBoolean("unverifiedOnSandbox", false))
             }
         }
         read("vod_configs.json")?.let { text ->
@@ -852,7 +1026,8 @@ class VodRepository private constructor(private val app: Context) {
     private suspend fun persistSites() = write("vod_sites.json", JSONArray().apply {
         _sites.value.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("api", it.api).put("origin", it.origin)
             .put("enabled", it.enabled).put("addedAt", it.addedAt).put("format", it.format).put("members", JSONArray(it.members))
-            .put("spiderKey", it.spiderKey).put("spiderApi", it.spiderApi).put("ext", it.ext).put("jar", it.jar).put("searchable", it.searchable)) }
+            .put("spiderKey", it.spiderKey).put("spiderApi", it.spiderApi).put("ext", it.ext).put("jar", it.jar).put("searchable", it.searchable)
+            .put("unverifiedOnSandbox", it.unverifiedOnSandbox)) }
     }.toString())
 
     private suspend fun persistConfigs() = write("vod_configs.json", JSONArray().apply {

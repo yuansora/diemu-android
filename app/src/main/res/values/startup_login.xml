@@ -2,4 +2,7 @@
 <resources>
     <string name="startup_login_title">欢迎使用红果</string>
     <string name="startup_login_skip">暂不登录</string>
+    <string name="diemu_account_title">叠幕账号</string>
+    <string name="diemu_login_unavailable">此版本暂不支持登录</string>
+    <string name="diemu_login_local">可继续在本机观看、收藏和保存进度。</string>
 </resources>

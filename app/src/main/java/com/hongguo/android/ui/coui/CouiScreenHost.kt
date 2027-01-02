@@ -36,7 +36,10 @@ fun CouiScreenHost(
     val backdrop = rememberPageBackdrop()
     val materialBackdrop = rememberMaterialBackdropProvider(backdrop)
     val popupBlur = rememberPopupMaterialBlur(backdrop)
-    CompositionLocalProvider(LocalPageBackdrop provides backdrop) {
+    CompositionLocalProvider(
+        LocalPageBackdrop provides backdrop, LocalPopupMaterialBlur provides popupBlur,
+        LocalPanelMaterialBlur provides popupBlur,
+    ) {
         Scaffold(
             modifier = modifier,
             topBar = {

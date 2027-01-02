@@ -3,7 +3,11 @@ package com.hongguo.android
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.FlowRowScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,12 +26,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hongguo.android.ui.coui.couiVerticalScroll
 import io.github.suqi8.coui.kmp.basic.Badge
@@ -203,7 +209,7 @@ private fun MoreIconButton(
 private fun MoreSubviewHeader(
     title: String,
     onBack: () -> Unit,
-    end: @Composable () -> Unit = { Spacer(Modifier.width(36.dp)) },
+    end: (@Composable () -> Unit)? = null,
 ) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         MoreIconButton(COUIIcons.Back, "返回", onBack, Modifier.align(Alignment.CenterStart))
@@ -211,11 +217,38 @@ private fun MoreSubviewHeader(
             title,
             style = COUITheme.textStyles.headlineXS,
             color = COUITheme.colorScheme.labelPrimary,
-            maxLines = 1,
+            maxLines = 2,
+            textAlign = TextAlign.Center,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 96.dp),
+            modifier = Modifier.padding(horizontal = if (end == null) 44.dp else 96.dp),
         )
-        Box(Modifier.align(Alignment.CenterEnd)) { end() }
+        if (end != null) Box(Modifier.align(Alignment.CenterEnd)) { end() }
+    }
+}
+
+/** 保持同一行等宽。在窄面板或大字号下换行，避免把相邻的清晰度、倍速截成相同的前缀。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MoreOptionGrid(
+    columns: Int = 4,
+    itemWidth: Dp = 64.dp,
+    content: @Composable FlowRowScope.() -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val gap = 8.dp
+        val minWidth = itemWidth * LocalDensity.current.fontScale
+        val count = when {
+            maxWidth >= minWidth * columns + gap * (columns - 1) -> columns
+            maxWidth >= minWidth * 2 + gap -> 2
+            else -> 1
+        }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalArrangement = Arrangement.spacedBy(gap),
+            maxItemsInEachRow = count,
+            content = content,
+        )
     }
 }
 
@@ -289,80 +322,69 @@ private fun MoreMainView(
         MoreIconButton(COUIIcons.Close, "关闭更多设置", onDismiss)
     }
 
-    // 3×2 快捷开关：COUI Button（胶囊、COUI 按压遮罩与缩放）；开启态用主题色半透明底 + 主题色字。
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MoreActionTile(
-                icon = COUIIcons.Timer,
-                label = state.sleepTimer.badgeText ?: "定时关闭",
-                active = state.sleepTimer.isActive,
-                tag = "player_more_sleep_timer",
-                modifier = Modifier.weight(1f),
-                onClick = onOpenTimer,
-            )
-            MoreActionTile(
-                icon = COUIIcons.Music,
-                label = if (state.backgroundPlayback) "后台已开" else "后台播放",
-                active = state.backgroundPlayback,
-                tag = "player_more_background_playback",
-                modifier = Modifier.weight(1f),
-                onClick = onToggleBackgroundPlayback,
-            )
-            MoreActionTile(
-                icon = AppIcons.PictureInPicture, // COUI 2.1.0 没有画中画图标，保留
-                label = "小窗播放",
-                active = false,
-                enabled = pipSupported,
-                tag = "player_more_pip",
-                modifier = Modifier.weight(1f),
-                onClick = { onDismiss(); onEnterPiP() },
-            )
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MoreActionTile(
-                icon = COUIIcons.Messages,
-                label = "弹幕设置",
-                active = false,
-                showDot = state.danmaku.enabled,
-                tag = "player_more_danmaku_settings",
-                modifier = Modifier.weight(1f),
-                onClick = onOpenDanmaku,
-            )
-            MoreActionTile(
-                icon = COUIIcons.Hide,
-                label = if (isPortrait) (if (portraitImmersive) "退出沉浸" else "竖屏沉浸") else "清屏播放",
-                active = isPortrait && portraitImmersive,
-                tag = "player_more_clean_screen",
-                modifier = Modifier.weight(1f),
-                onClick = { onDismiss(); onCleanScreen() },
-            )
-            MoreActionTile(
-                icon = COUIIcons.Redo,
-                label = if (state.autoPlayNext) "自动连播" else "连播已关",
-                active = state.autoPlayNext,
-                tag = "player_more_auto_next",
-                modifier = Modifier.weight(1f),
-                onClick = onToggleAutoPlayNext,
-            )
-        }
+    MoreOptionGrid(columns = 3, itemWidth = 90.dp) {
+        MoreActionTile(
+            icon = COUIIcons.Timer,
+            label = state.sleepTimer.badgeText ?: "定时关闭",
+            active = state.sleepTimer.isActive,
+            tag = "player_more_sleep_timer",
+            modifier = Modifier.weight(1f),
+            onClick = onOpenTimer,
+        )
+        MoreActionTile(
+            icon = COUIIcons.Music,
+            label = if (state.backgroundPlayback) "后台已开" else "后台播放",
+            active = state.backgroundPlayback,
+            tag = "player_more_background_playback",
+            modifier = Modifier.weight(1f),
+            onClick = onToggleBackgroundPlayback,
+        )
+        MoreActionTile(
+            icon = AppIcons.PictureInPicture, // COUI 2.1.0 没有画中画图标，保留
+            label = "小窗播放",
+            active = false,
+            enabled = pipSupported,
+            tag = "player_more_pip",
+            modifier = Modifier.weight(1f),
+            onClick = { onDismiss(); onEnterPiP() },
+        )
+        MoreActionTile(
+            icon = COUIIcons.Messages,
+            label = "弹幕设置",
+            active = false,
+            showDot = state.danmaku.enabled,
+            tag = "player_more_danmaku_settings",
+            modifier = Modifier.weight(1f),
+            onClick = onOpenDanmaku,
+        )
+        MoreActionTile(
+            icon = COUIIcons.Hide,
+            label = if (isPortrait) (if (portraitImmersive) "退出沉浸" else "竖屏沉浸") else "清屏播放",
+            active = isPortrait && portraitImmersive,
+            tag = "player_more_clean_screen",
+            modifier = Modifier.weight(1f),
+            onClick = { onDismiss(); onCleanScreen() },
+        )
+        MoreActionTile(
+            icon = COUIIcons.Redo,
+            label = if (state.autoPlayNext) "自动连播" else "连播已关",
+            active = state.autoPlayNext,
+            tag = "player_more_auto_next",
+            modifier = Modifier.weight(1f),
+            onClick = onToggleAutoPlayNext,
+        )
     }
 
-    // 离线缓存入口：COUI 卡片 + ArrowPreference（右侧数值、COUI 箭头）。
+    // 离线缓存入口：COUI 卡片 + ArrowPreference。
     if (onOpenDownload != null && !state.offlinePlayback) {
         Card(Modifier.fillMaxWidth()) {
             ArrowPreference(
                 title = "离线缓存剧集",
+                summary = if (downloadedCount > 0) "已缓存 $downloadedCount 集" else null,
                 modifier = Modifier.testTag("player_more_download"),
                 startAction = {
                     Icon(COUIIcons.Download, contentDescription = null, tint = COUITheme.colorScheme.primary,
                         modifier = Modifier.size(24.dp))
-                },
-                endActions = {
-                    Text(
-                        if (downloadedCount > 0) "已缓存 $downloadedCount 集" else "选择剧集下载",
-                        style = COUITheme.textStyles.bodyS,
-                        color = if (downloadedCount > 0) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondary,
-                    )
                 },
                 onClick = {
                     onDismiss()
@@ -372,11 +394,11 @@ private fun MoreMainView(
         }
     }
 
-    // 清晰度：COUI 卡片 + 一排 COUI Chip。
+    // 清晰度
     if (!state.offlinePlayback) Card(Modifier.fillMaxWidth(), insideMargin = MoreCardPadding) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             MoreCardTitle("清晰度", moreQualityHint(state.playbackQuality))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MoreOptionGrid {
                 MoreQualityOrder.forEach { quality ->
                     MoreChoiceChip(
                         text = moreQualityShortLabel(quality),
@@ -390,21 +412,19 @@ private fun MoreMainView(
         }
     }
 
-    // 倍速：COUI 卡片 + 4×2 COUI Chip，覆盖全部 8 档。
+    // 倍速
     Card(Modifier.fillMaxWidth(), insideMargin = MoreCardPadding) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             MoreCardTitle("播放倍速", "长按画面临时 ${playbackSpeedLabel(holdSpeed)}")
-            PlaybackSpeeds.chunked(4).forEach { rowSpeeds ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    rowSpeeds.forEach { speed ->
-                        MoreChoiceChip(
-                            text = playbackSpeedLabel(speed),
-                            selected = state.effectivePlaybackSpeed == speed,
-                            tag = "player_more_speed_${playbackSpeedLabel(speed)}",
-                            modifier = Modifier.weight(1f),
-                            onClick = { onSelectSpeed(speed) },
-                        )
-                    }
+            MoreOptionGrid {
+                PlaybackSpeeds.forEach { speed ->
+                    MoreChoiceChip(
+                        text = playbackSpeedLabel(speed),
+                        selected = state.effectivePlaybackSpeed == speed,
+                        tag = "player_more_speed_${playbackSpeedLabel(speed)}",
+                        modifier = Modifier.weight(1f),
+                        onClick = { onSelectSpeed(speed) },
+                    )
                 }
             }
         }
@@ -622,7 +642,7 @@ private fun MoreTimerCustomView(
                         modifier = Modifier.weight(1f),
                     )
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MoreOptionGrid {
                     listOf(Triple(0, 20, "20分"), Triple(0, 45, "45分"), Triple(1, 30, "1.5小时"), Triple(2, 0, "2小时")).forEach { (h, m, label) ->
                         MoreChoiceChip(label, durHours == h && durMinutes == m, "player_custom_timer_quick_${h}_$m", Modifier.weight(1f)) {
                             durHours = h; durMinutes = m
@@ -681,6 +701,7 @@ private fun MoreTimerCustomView(
         },
         modifier = Modifier.fillMaxWidth().testTag("player_sleep_timer_custom_confirm"),
         minWidth = 0.dp,
+        maxLines = 2,
         colors = ButtonDefaults.textButtonColorsPrimary(),
         material = ButtonMaterial.None,
         materialBackdrop = false,

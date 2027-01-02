@@ -8,6 +8,7 @@ package com.hongguo.android
 // - 对话框：AlertDialog → OverlayDialog + DialogButtonBar（删除放 neutral 红色槽）。
 // - Switch / RadioButton / 分段 / 进度条 / 按钮 / 提示条 / 空状态 → COUI 对应组件。
 
+import com.hongguo.android.ui.coui.couiHorizontalScroll
 import com.hongguo.android.ui.collectCouiPressedAsState
 import io.github.suqi8.coui.kmp.utils.couiTouchFeedback
 import android.content.ActivityNotFoundException
@@ -48,7 +49,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -259,6 +259,7 @@ internal fun DownloadEpisodePicker(
     }
 
     WindowBottomSheet(
+        enablePullUp = false,
         show = visible,
         title = "离线缓存",
         endAction = {
@@ -605,6 +606,8 @@ internal fun DownloadManagerScreen(
     }
 
     val dramaListState = rememberLazyListState()
+    // 第 5 波：顶部分段胶囊「正在下载 / 已下载」。
+    var centerTab by rememberSaveable { mutableStateOf(0) }
     var selectedDramaId by rememberSaveable { mutableStateOf<String?>(null) }
     val selectedDrama = dramas.firstOrNull { it.id == selectedDramaId }
 
@@ -643,11 +646,19 @@ internal fun DownloadManagerScreen(
     val seriesLevel = selectedDrama == null
     val colors = COUITheme.colorScheme
     val styles = COUITheme.textStyles
+    // 第 5 波：正在下载 = 未完成任务（下载中 / 排队 / 暂停 / 失败）；已下载 = 已完成任务。
+    val shownDramas = remember(dramas, centerTab) {
+        val wantCompleted = centerTab == 1
+        dramas.mapNotNull { d ->
+            val tasks = d.tasks.filter { (it.state == DownloadState.COMPLETED) == wantCompleted }
+            if (tasks.isEmpty()) null else DramaDownloads(d.id, tasks)
+        }
+    }
 
     // 两级各自一份顶栏状态：进入缓存详情时大标题从展开态开始。
     key(seriesLevel) {
         DownloadPageScaffold(
-            title = if (seriesLevel) "下载管理" else "缓存详情",
+            title = if (seriesLevel) "下载" else "缓存详情",
             backLabel = if (seriesLevel) "返回我的" else "返回下载管理",
             backTag = if (seriesLevel) "downloads_back" else "download_series_back",
             onBack = {
@@ -663,7 +674,7 @@ internal fun DownloadManagerScreen(
             modifier = Modifier.testTag("downloads_screen"),
             snackbarHostState = snackbarHostState,
             actions = {
-                if (dramas.isNotEmpty()) {
+                if (selectedDrama != null || shownDramas.isNotEmpty()) {
                     // 原手绘「管理 / 完成」胶囊 → COUI TextButton（顶栏文字按钮）。
                     TextButton(
                         text = if (editing) "完成" else "管理",
@@ -696,7 +707,7 @@ internal fun DownloadManagerScreen(
                     val allIds = selectedDrama?.tasks?.map(OfflineDownload::id)
                     val selectedCount = if (allIds == null) selectedSeriesIds.size else selectedTaskIds.size
                     val allSelected = if (allIds == null) {
-                        selectedSeriesIds.size == dramas.size
+                        selectedSeriesIds.size == shownDramas.size
                     } else {
                         selectedTaskIds.size == allIds.size && allIds.isNotEmpty()
                     }
@@ -707,7 +718,7 @@ internal fun DownloadManagerScreen(
                         bottomClearance = navClearance,
                         onToggleAll = {
                             if (allIds == null) {
-                                selectedSeriesIds = if (selectedSeriesIds.size == dramas.size) emptyList() else dramas.map(DramaDownloads::id)
+                                selectedSeriesIds = if (selectedSeriesIds.size == shownDramas.size) emptyList() else shownDramas.map(DramaDownloads::id)
                             } else {
                                 selectedTaskIds = if (selectedTaskIds.size == allIds.size) emptyList() else allIds
                             }
@@ -725,6 +736,21 @@ internal fun DownloadManagerScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = listPadding,
                     ) {
+                        item(key = "segmented") {
+                            SegmentButton(
+                                items = listOf("正在下载", "已下载"),
+                                selectedIndex = centerTab,
+                                onSelectedIndexChange = { tab ->
+                                    if (centerTab != tab) {
+                                        selectedSeriesIds = emptyList()
+                                        editing = false
+                                        centerTab = tab
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                                    .padding(top = 6.dp, bottom = 4.dp).testTag("downloads_segmented"),
+                            )
+                        }
                         managerNotices(
                             message = permissionError ?: errorNotice,
                             waitingForWifi = summary.waitingForWifi,
@@ -741,8 +767,17 @@ internal fun DownloadManagerScreen(
                                     )
                                 }
                             }
+                        } else if (shownDramas.isEmpty()) {
+                            item(key = "empty_tab") {
+                                Box(Modifier.fillParentMaxHeight(0.55f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    EmptyState(
+                                        title = if (centerTab == 0) "暂无下载任务" else "暂无已下载",
+                                        subtitle = if (centerTab == 0) "在剧集详情页或播放器的「更多设置」里缓存剧集" else "下载完成的剧集会出现在这里",
+                                    )
+                                }
+                            }
                         } else {
-                            if (summary.inProgressCount > 0 || summary.pausedCount > 0 || summary.failedCount > 0) {
+                            if (centerTab == 0 && (summary.inProgressCount > 0 || summary.pausedCount > 0 || summary.failedCount > 0)) {
                                 item(key = "transfer") {
                                     GlobalTransferBar(
                                         summary = summary,
@@ -752,7 +787,7 @@ internal fun DownloadManagerScreen(
                                     )
                                 }
                             }
-                            items(dramas, key = DramaDownloads::id) { drama ->
+                            items(shownDramas, key = DramaDownloads::id) { drama ->
                                 val checked = drama.id in selectedSeriesIds
                                 DownloadDramaCard(
                                     drama = drama,
@@ -977,13 +1012,13 @@ internal fun DownloadManagerScreen(
                     val count = if (seriesLevel) selectedSeriesIds.size else selectedTaskIds.size
                     DownloadConfirmDialog(
                         title = if (seriesLevel) "批量删除缓存剧集？" else "批量删除所选剧集？",
-                        message = if (seriesLevel) "将删除所选 $count 部剧的全部缓存视频与下载记录。" else "将删除所选 $count 集缓存视频与下载记录。",
+                        message = if (seriesLevel) "将删除所选 $count 部剧在当前分类中的视频与下载记录。" else "将删除所选 $count 集缓存视频与下载记录。",
                         confirmText = "确认删除",
                         tag = "confirm_batch_delete",
                         onDismiss = { batchDeleteConfirm = false },
                         onConfirm = {
                             if (seriesLevel) {
-                                val ids = downloads.filter { it.series.id in selectedSeriesIds }.map { it.id }
+                                val ids = shownDramas.filter { it.id in selectedSeriesIds }.flatMap { it.tasks }.map { it.id }
                                 manager.deleteMany(ids)
                                 selectedSeriesIds = emptyList()
                             } else {
@@ -1232,7 +1267,7 @@ private fun SeriesDetailHeroCard(
 
             if (drama.activeCount > 0 || drama.queuedCount > 0 || drama.pausedCount > 0 || drama.failedCount > 0) {
                 Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    Modifier.fillMaxWidth().couiHorizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (drama.activeCount > 0 || drama.queuedCount > 0) {

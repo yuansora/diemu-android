@@ -154,12 +154,12 @@ class Sync17Test {
         assertEquals(false, prefs.values["detail_poster_tint"])
         PosterTintPreference.write(prefs, true)
         assertTrue(PosterTintPreference.read(prefs))
-        // 设置行就在「外观」页主题色下面。
-        val screen = src("MyScreen.kt")
-        val accent = screen.indexOf("model.setThemeAccent(ThemeAccent.entries[it])")
-        // d10：取色开关整合进 DiemuSettings 的「海报取色」组，紧跟主题色之后调用。
+        // 「海报取色」组紧跟外观主题入口；色球在点击后打开的弹窗内。
+        val screen = src("MyScreen.kt").substringAfter("internal fun ThemeStyleScreen(", "").substringBefore("\n}")
+        val theme = screen.indexOf("themeDialog = true")
         val tint = screen.indexOf("DiemuTintSettings(state, model)")
-        assertTrue(accent in 0 until tint)
+        assertTrue(theme in 0 until tint)
+        assertTrue(screen.contains("if (themeDialog) ThemePickerDialog(state, model)"))
         assertTrue(src("DiemuSettings.kt").contains("onCheckedChange = model::setDetailPosterTint"))
     }
 

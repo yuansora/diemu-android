@@ -17,11 +17,13 @@ class LibraryStore internal constructor(
     private val preferences: SharedPreferences,
     private val snapshotKey: String = SNAPSHOT_KEY,
     loadImmediately: Boolean = true,
+    private val appContext: Context? = null,
 ) {
     constructor(context: Context) : this(context, loadImmediately = true)
     internal constructor(context: Context, loadImmediately: Boolean) : this(
         context.applicationContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE),
         loadImmediately = loadImmediately,
+        appContext = context.applicationContext,
     )
     private val mutableState: MutableStateFlow<LibrarySnapshot>
     val state: StateFlow<LibrarySnapshot>
@@ -48,7 +50,7 @@ class LibraryStore internal constructor(
     private fun reloadLocked() {
         try { mutableState.value = LibraryCodec.decodeChecked(preferences.getString(snapshotKey, null)) }
         catch (_: Exception) {
-            mutableState.value = mutableState.value.copy(storageError = "本机片单读取失败，原数据已保留，已暂停写入。请稍后重试读取。")
+            mutableState.value = mutableState.value.copy(storageError = "本机记录读取失败，原数据已保留，已暂停写入。请稍后重试读取。")
         } finally {
             loaded = true
         }
@@ -58,7 +60,7 @@ class LibraryStore internal constructor(
     fun forHistoryOwner(ownerId: String?): LibraryStore {
         if (ownerId == null) return this
         return synchronized(LOCK) {
-            accountStores.getOrPut(ownerId) { LibraryStore(preferences, "account_history_$ownerId") }
+            accountStores.getOrPut(ownerId) { LibraryStore(preferences, "account_history_$ownerId", appContext = appContext) }
         }
     }
 
@@ -68,8 +70,11 @@ class LibraryStore internal constructor(
     }
 
     /** Call only after a real rendered first frame, never after selecting/preparing an episode. */
-    fun recordPlayback(card: DramaCard, episodeId: String, episodeIndex: Int, positionMs: Long) =
+    fun recordPlayback(card: DramaCard, episodeId: String, episodeIndex: Int, positionMs: Long) {
+        // 第 3 波：无痕模式下暂停写入本机观看历史。
+        if (DiemuPrefs.incognito) return
         change { LibraryCodec.recordPlayback(it, card, episodeId, episodeIndex, positionMs, System.currentTimeMillis()) }
+    }
 
     /**
      * Updates only matching existing episodes; does not resurrect a deleted history entry.
@@ -82,9 +87,11 @@ class LibraryStore internal constructor(
      * encode + apply, so their on-disk timing is unchanged.
      */
     fun updatePosition(card: DramaCard, episodeId: String, episodeIndex: Int, positionMs: Long, completed: Boolean = false,
-                       immediatePersist: Boolean = true) =
+                       immediatePersist: Boolean = true) {
+        if (DiemuPrefs.incognito) return
         change({ LibraryCodec.updatePosition(it, card, episodeId, episodeIndex, positionMs, System.currentTimeMillis(), completed) },
             immediatePersist = immediatePersist || completed)
+    }
 
     fun deleteHistory(id: String) = change { LibraryCodec.deleteHistory(it, id) }
     fun clearHistory() = change(LibraryCodec::clearHistory)
@@ -98,6 +105,9 @@ class LibraryStore internal constructor(
     }
     fun clearFavorites() = change(LibraryCodec::clearFavorites)
     fun refreshCard(card: DramaCard) = change { LibraryCodec.refreshCard(it, card) }
+
+    /** 备份导入：整份替换为给定的收藏 / 观看历史快照（已规范化）。 */
+    fun importSnapshot(snapshot: LibrarySnapshot) = change { LibraryCodec.normalize(snapshot) }
 
     private fun change(transform: (LibrarySnapshot) -> LibrarySnapshot) = change(transform, immediatePersist = true)
 
@@ -125,6 +135,8 @@ class LibraryStore internal constructor(
                 ensureWriterLocked()
             }
             mutableState.value = next
+            // 第 4 波：短剧观看记录变化时顺手刷新桌面小部件。
+            appContext?.let { ctx -> runCatching { DiemuWidgetProvider.refresh(ctx) } }
         }
     }
 

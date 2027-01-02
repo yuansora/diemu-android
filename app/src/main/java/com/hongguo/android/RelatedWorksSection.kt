@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import io.github.suqi8.coui.kmp.utils.rememberCOUIFlingBehavior
 import com.hongguo.android.ui.couiClickable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -83,7 +84,7 @@ internal fun RelatedWorksSection(
             modifier = Modifier.padding(horizontal = horizontalPadding.dp),
             color = COUITheme.colorScheme.labelPrimary
         )
-        LazyRow(Modifier.fillMaxWidth().testTag("related_works"), contentPadding = PaddingValues(horizontal = horizontalPadding.dp),
+        LazyRow(flingBehavior = rememberCOUIFlingBehavior(), modifier = Modifier.fillMaxWidth().testTag("related_works"), contentPadding = PaddingValues(horizontal = horizontalPadding.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(state.related, key = { it.series.id }) { work ->
                 val reservedCard = account.reservationCard(work.series.id)

@@ -27,10 +27,19 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import com.hongguo.android.ui.coui.LocalPageBackdrop
+import com.hongguo.android.ui.coui.rememberMaterialBackdropProvider
+import com.hongguo.android.ui.coui.rememberPopupMaterialBlur
+import io.github.suqi8.coui.kmp.effect.LocalMaterialBackdrop
+import io.github.suqi8.coui.kmp.effect.LocalPanelMaterialBlur
+import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,7 +55,6 @@ import io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -71,6 +79,7 @@ import io.github.suqi8.coui.kmp.basic.CardDefaults
 import io.github.suqi8.coui.kmp.basic.PageIndicator
 import io.github.suqi8.coui.kmp.basic.PageIndicatorDefaults
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.basic.TopAppBarDefaults
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -78,7 +87,9 @@ import kotlinx.coroutines.flow.collectLatest
 /** d8 首页轮播的一页（照 CapyPlayer 录屏 0:05–0:10：铺到状态栏下的大图 + 片名 + 年份行）。 */
 internal data class CinemaSlide(val key: String, val title: String, val meta: String, val image: String,
     /** d19（推荐页照卡皮巴拉）：评分行（各家「名 ★分」，有几家给几家）与两行简介；为空不占位，其他首页不受影响。 */
-    val ratings: List<Pair<String, String>> = emptyList(), val summary: String = "")
+    val ratings: List<Pair<String, String>> = emptyList(), val summary: String = "",
+    /** 首页提质：透明剧名 Logo（TMDB images.logos）。加载成功只显示 Logo，不再叠文字片名；为空 / 失败才用文字。 */
+    val logo: String = "")
 
 /**
  * d11「取色别的页面不会随轮播图变化」：全局取色种子 = 轮播当前页（与首页底色同一个 currentPage，整页与底栏 / 其他页同步变）。
@@ -89,11 +100,13 @@ internal fun CarouselTintSeed(slides: List<CinemaSlide>, pager: androidx.compose
     if (!enabled) return
     val context = LocalContext.current
     LaunchedEffect(slides, DiemuPrefs.appTint) { if (DiemuPrefs.appTint) slides.forEach { PosterColors.ensureUrgent(context, it.image) } }
-    // d14（真机截图 1000025991 +「颜色啊」：首页已换色、发现页还是上一张的颜色）根因：以前 pager.currentPage 只在
+    // d14（真机截图 1000025991 +「颜色啊」：首页已换色、发现页还是上一张的颜色）根因：以前轮播页号只在
     // SideEffect 的 lambda 里读——那不是组合期读取，翻页不会让本函数重组；它的参数（slides、pager）又没变，父级重组时被
     // 跳过，SideEffect 不再执行，全局种子停在旧图上。首页自己的底色另走一条（url ≠ 种子时的本地补间），所以只有首页变色。
     // 现在在组合期读当前页，翻页即重组、同一帧写入种子。
-    val url = carouselSeedUrl(slides.map { it.image }, pager.currentPage)
+    // 第三十八轮（推荐页减负）：只跟稳定页（settledPage）取色——滑动过程中目标不来回跳，落定后才切一次；
+    // 颜色结果按 url 缓存在 PosterColors（ensureUrgent 对已取过的地址直接跳过），不在滑动里重复解码。
+    val url = carouselSeedUrl(slides.map { it.image }, pager.settledPage)
     androidx.compose.runtime.SideEffect { AppTintSeed.url = url }
 }
 
@@ -120,7 +133,11 @@ internal const val CinemaCarouselParallax = 0.45f
 internal fun cinemaHomeBarProgress(firstIndex: Int, firstOffsetPx: Int, fadeDistancePx: Float): Float = when {
     firstIndex > 0 -> 1f
     fadeDistancePx <= 0f -> 0f
-    else -> ((firstOffsetPx - fadeDistancePx * 0.6f) / (fadeDistancePx * 0.4f)).coerceIn(0f, 1f)
+    else -> {
+        val t = ((firstOffsetPx - fadeDistancePx * 0.6f) / (fadeDistancePx * 0.4f)).coerceIn(0f, 1f)
+        // 凝光和标题同步缓入、缓出，进度只由滚动位置决定。
+        t * t * (3f - 2f * t)
+    }
 }
 
 /** d9：轮播片名 / 页点随上滑淡出——滚过轮播高度的 35% 时完全消失，片名不会压到下面的内容上。纯函数，便于单测。 */
@@ -138,6 +155,7 @@ internal fun cinemaPageTone(url: String?): Color {
     val context = LocalContext.current
     val enabled = DiemuPrefs.appTint && !url.isNullOrBlank()
     @Suppress("UNUSED_VARIABLE") val revision = PosterColors.revision.intValue
+    // 只对当前稳定页的 url 取色（LaunchedEffect 按 url 触发；PosterColors 以 url 为键缓存，已取过不重复解码）。
     if (enabled) LaunchedEffect(url) { PosterColors.ensure(context, url!!) }
     val palette = if (enabled) PosterColors.palette(url!!) else null
     // d11：翻到的那张还没取到色时保留上一张的底色（不先闪回默认底色）。
@@ -157,14 +175,30 @@ internal fun cinemaPageTone(url: String?): Color {
     return tone
 }
 
+/** 第 5 波（收尾）：首页文字恒定中性高对比色——只有背景淡彩渐变随 Hero 主海报轮播变化，字色绝不跟着主色染。 */
+internal object HomeInk {
+    val LightPrimary = Color(0xFF14181F)
+    val LightSecondary = Color(0xFF5F646C)
+    val LightTertiary = Color(0xFF7A808A)
+    val DarkPrimary = Color(0xFFF7F9FC)
+    val DarkSecondary = Color(0xFFBCC3CE)
+    val DarkTertiary = Color(0xFF8E96A3)
+
+    @Composable fun primary(): Color = if (COUITheme.colorScheme.isDark) DarkPrimary else LightPrimary
+    @Composable fun secondary(): Color = if (COUITheme.colorScheme.isDark) DarkSecondary else LightSecondary
+    @Composable fun tertiary(): Color = if (COUITheme.colorScheme.isDark) DarkTertiary else LightTertiary
+}
+
 /**
  * d8 首页骨架（短剧 / 影视 / 动漫共用）：整页底色 [tone]；列表顶到状态栏下（第一项通常是 [CinemaCarousel]）；
  * 顶部浮层 = 状态栏 + 小标题 + 来源胶囊 + 操作，随滚动淡入底色。悬浮底栏 / 搜索附件仍由 MainActivity 的 COUI 版提供。
+ * [bottomTone] 给推荐首页的淡彩渐变（顶 [tone] → 底 [bottomTone]）；其他页不传 = 纯色底与以前一致。
  */
 @Composable
 internal fun CinemaHomePage(
     list: LazyListState,
     tone: Color,
+    bottomTone: Color = tone,
     title: String,
     pill: String?,
     fadeDistance: Dp,
@@ -184,7 +218,8 @@ internal fun CinemaHomePage(
     val blur = LocalCouiBlurEnabled.current && isRuntimeShaderSupported()
     val backdrop = if (blur) rememberLayerBackdrop(rememberGraphicsLayer(), backgroundColor = tone) else null
     val glowFullPx = with(density) { 60.dp.toPx() }
-    Box(modifier.fillMaxSize().background(tone)) {
+    Box(modifier.fillMaxSize().background(if (bottomTone == tone) Brush.verticalGradient(listOf(tone, tone))
+        else Brush.verticalGradient(listOf(tone, bottomTone)))) {
         Box(Modifier.fillMaxSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
             CouiLazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -197,73 +232,80 @@ internal fun CinemaHomePage(
         val atTop by remember(list) { derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset < 8 } }
         LaunchedEffect(atTop) { if (atTop) NavReveal.tick++ }
         val progress = { if (!overImage) 1f else cinemaHomeBarProgress(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset, fadePx) }
-        Box(Modifier.fillMaxWidth().testTag("cinema_home_bar")) {
-            Box(Modifier.matchParentSize().graphicsLayer { alpha = progress() }) {
-                if (backdrop != null) {
-                    TopAppBarGlow(
-                        backdrop = backdrop,
-                        scrollOffsetPx = { progress() * glowFullPx },
-                        isDark = colors.isDark,
-                        baseColor = tone,
-                        enabled = true,
-                    )
-                } else {
-                    // 不支持模糊：同 COUI 回退，栏区不透明底色，延伸带留空。
-                    Box(Modifier.matchParentSize().padding(bottom = TopAppBarGlowDefaults.ExtraHeight).background(tone))
+        val popupBlur = rememberPopupMaterialBlur(backdrop)
+        CompositionLocalProvider(
+            LocalPageBackdrop provides backdrop,
+            LocalMaterialBackdrop provides rememberMaterialBackdropProvider(backdrop),
+            LocalPanelMaterialBlur provides popupBlur,
+            LocalPopupMaterialBlur provides popupBlur,
+        ) {
+            Box(Modifier.fillMaxWidth().testTag("cinema_home_bar")) {
+                if (overImage) {
+                    // 窗口按主题选择状态栏图标。遮罩固定在控件下方，不随海报视差滚走。
+                    val veil = if (colors.isDark) Color.Black else Color.White
+                    val scrim = remember(veil) {
+                        Brush.verticalGradient(
+                            0f to veil.copy(alpha = .70f),
+                            .72f to veil.copy(alpha = .60f),
+                            1f to veil.copy(alpha = 0f),
+                        )
+                    }
+                    Box(Modifier.matchParentSize().graphicsLayer {
+                        // 凝光接近实色再撤掉遮罩，避免两层各半透明时露出高反差海报。
+                        val p = progress()
+                        alpha = 1f - p * p
+                    }.background(scrim))
                 }
-            }
-            Column(Modifier.fillMaxWidth()) {
-                Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars))
-                Row(
-                    // d13（用户截图 1000025971「那个按钮位置不太对要和别的页面对齐」）：照 COUI TopAppBar 的槽位——
-                    // 收起高 52dp（TopAppBarDefaults.CollapsedHeight）、左右 16dp（HorizontalPaddingCompact，源胶囊图标圆与
-                    // 返回钮同一条竖线：胶囊自带 2dp 起始内距，所以这里 14dp）、action 之间 ActionItemSpacing。
-                    Modifier.fillMaxWidth().height(io.github.suqi8.coui.kmp.basic.TopAppBarDefaults.CollapsedHeight)
-                        .padding(start = if (LocalHomeSourceChip.current != null) 14.dp else 20.dp,
-                            end = io.github.suqi8.coui.kmp.basic.TopAppBarDefaults.HorizontalPaddingCompact),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    // 操作图标：压在轮播大图上是白色，顶栏凝光出来后换成主文字色。
-                    val p = if (!overImage) 1f else cinemaHomeBarProgressState(list, fadePx)
-                    val sourceChip = LocalHomeSourceChip.current
-                    if (sourceChip != null) {
-                        // d11 统一首页：左上角源胶囊常驻（CapyPlayer 同位），取代「首页 / 动漫 / 影视」标题与来源小胶囊。
-                        // d13：根因——以前胶囊 weight(1f, fill = false) 再加一个 Spacer.weight(1f)，两者平分剩余宽度、胶囊又不占满，
-                        // 多出来的半份空白被留在行尾，右上「观看历史」钮因此被推离右边缘约 40dp（与其他页面的顶栏 action 不对齐）。
-                        // 现在胶囊这一格占满剩余宽度（内容靠左），action 贴在 COUI 的 16dp 右边距上。
-                        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { sourceChip(lerp(Color.White, colors.labelPrimary, p)) }
+                Box(Modifier.matchParentSize().graphicsLayer { alpha = progress() }) {
+                    if (backdrop != null) {
+                        TopAppBarGlow(
+                            backdrop = backdrop,
+                            scrollOffsetPx = { progress() * glowFullPx },
+                            isDark = colors.isDark,
+                            baseColor = tone,
+                            enabled = true,
+                        )
                     } else {
-                        Text(title, color = colors.labelPrimary, style = COUITheme.textStyles.headlineXS.copy(fontWeight = FontWeight.Bold),
-                            maxLines = 1, modifier = Modifier.graphicsLayer { alpha = progress() })
-                        if (!pill.isNullOrBlank()) {
-                            Spacer(Modifier.width(10.dp))
-                            CinemaSourcePill(pill, onPill, Modifier.graphicsLayer { alpha = progress() })
+                        // 不支持模糊：同 COUI 回退，栏区不透明底色，延伸带留空。
+                        Box(Modifier.matchParentSize().padding(bottom = TopAppBarGlowDefaults.ExtraHeight).background(tone))
+                    }
+                }
+                Column(Modifier.fillMaxWidth()) {
+                    Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars))
+                    Row(
+                        // 源胶囊和右侧操作统一按 TopAppBar 的槽位留白。
+                        Modifier.fillMaxWidth().height(TopAppBarDefaults.CollapsedHeight)
+                            .padding(start = if (LocalHomeSourceChip.current != null) TopAppBarDefaults.HorizontalPaddingCompact else 20.dp,
+                                end = TopAppBarDefaults.HorizontalPaddingCompact),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val sourceChip = LocalHomeSourceChip.current
+                        if (sourceChip != null) {
+                            // d11 统一首页：左上角源胶囊常驻（CapyPlayer 同位），取代「首页 / 动漫 / 影视」标题与来源小胶囊。
+                            // d13：根因——以前胶囊 weight(1f, fill = false) 再加一个 Spacer.weight(1f)，两者平分剩余宽度、胶囊又不占满，
+                            // 多出来的半份空白被留在行尾，右上「观看历史」钮因此被推离右边缘约 40dp（与其他页面的顶栏 action 不对齐）。
+                            // 现在胶囊这一格占满剩余宽度（内容靠左），action 贴在 COUI 的 16dp 右边距上。
+                            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { sourceChip() }
+                        } else {
+                            Text(title, color = HomeInk.primary(), style = COUITheme.textStyles.headlineXS.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1, modifier = Modifier.graphicsLayer { alpha = progress() })
+                            if (!pill.isNullOrBlank()) {
+                                Spacer(Modifier.width(10.dp))
+                                CinemaSourcePill(pill, onPill, Modifier.graphicsLayer { alpha = progress() })
+                            }
+                        }
+                        if (sourceChip == null) Spacer(Modifier.weight(1f))
+                        Row(horizontalArrangement = Arrangement.spacedBy(TopAppBarDefaults.ActionItemSpacing),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            actions(HomeInk.primary())
                         }
                     }
-                    if (sourceChip == null) Spacer(Modifier.weight(1f))
-                    Row(horizontalArrangement = Arrangement.spacedBy(io.github.suqi8.coui.kmp.basic.TopAppBarDefaults.ActionItemSpacing),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        actions(lerp(Color.White, colors.labelPrimary, p))
-                    }
+                    // COUI 凝光的延伸带（TopAppBarGlowDefaults.ExtraHeight）：内容在这里渐进变清晰，不再硬切。
+                    Spacer(Modifier.height(TopAppBarGlowDefaults.ExtraHeight))
                 }
-                // COUI 凝光的延伸带（TopAppBarGlowDefaults.ExtraHeight）：内容在这里渐进变清晰，不再硬切。
-                Spacer(Modifier.height(TopAppBarGlowDefaults.ExtraHeight))
             }
         }
     }
-}
-
-@Composable
-private fun cinemaHomeBarProgressState(list: LazyListState, fadePx: Float): Float {
-    val p by remember(list, fadePx) {
-        androidx.compose.runtime.derivedStateOf {
-            val raw = cinemaHomeBarProgress(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset, fadePx)
-            // 只在 0 / 0.5 / 1 三档重组，图标色在档间不会随每像素滚动重组。
-            when { raw >= 0.99f -> 1f; raw <= 0.01f -> 0f; else -> 0.5f }
-        }
-    }
-    val animated by androidx.compose.animation.core.animateFloatAsState(p, AppMotion.fadeSpec(), label = "cinemaBarIcon")
-    return animated
 }
 
 /** 顶部来源胶囊（录屏左上「服务器」胶囊）：COUI 卡片底色小胶囊。 */
@@ -277,7 +319,7 @@ internal fun CinemaSourcePill(text: String, onClick: (() -> Unit)?, modifier: Mo
         colors = CardDefaults.defaultColors(),
         modifier = modifier.testTag("cinema_source_pill"),
     ) {
-        Text(text, color = colors.labelSecondary, style = COUITheme.textStyles.bodyXS, maxLines = 1)
+        Text(text, color = HomeInk.secondary(), style = COUITheme.textStyles.bodyXS, maxLines = 1)
     }
 }
 
@@ -337,30 +379,38 @@ internal fun CinemaCarousel(
                 val request = rememberCrossfadeRequest(slide.image)
                 if (request != null) AsyncImage(request, slide.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
                     alignment = Alignment.TopCenter)
-                // 顶部压暗（状态栏 / 白色图标可读），底部渐隐进整页底色。
-                Box(Modifier.fillMaxWidth().height(height * 0.28f).background(
-                    Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.36f), 1f to Color.Transparent)))
                 // d13（用户截图 1000025975「轮番图和下面这里过渡自然一点」）：更长、更缓的渐隐（缓入曲线多段色标），
                 // 海报溶进取色底，不再在 62% 处陡然变实。
                 Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(height * 0.62f).background(CinemaFadeBrush(tone)))
                 Column(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 28.dp).padding(bottom = 34.dp)
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 30.dp)
                         .graphicsLayer { alpha = cinemaCarouselTextAlpha(scrolled(), heightPx) },
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(slide.title, color = colors.labelPrimary, textAlign = TextAlign.Center,
-                        style = COUITheme.textStyles.headlineL.copy(fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Black),
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (slide.meta.isNotBlank()) Text(slide.meta, color = colors.labelSecondary, style = COUITheme.textStyles.bodyS,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (slide.ratings.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        slide.ratings.forEach { (name, score) ->
-                            Text("$name ★ $score", color = colors.labelPrimary, style = COUITheme.textStyles.bodyXS.copy(fontWeight = FontWeight.SemiBold), maxLines = 1)
+                    // Capy 录屏（96e395b t=06~09s）：大号片名 → 「年份 · 类型」→ 紧凑评分徽标行 → 2 行浅色截断简介 → 细圆点。
+                    // 首页提质：有透明剧名 Logo（TMDB images.logos）且加载成功时只显示 Logo，不再叠文字片名（零重影）；
+                    // 没有 Logo 或加载失败才用文字标题。
+                    val logo = slide.logo.trim()
+                    if (logo.isNotEmpty()) {
+                        var logoFailed by remember(logo) { mutableStateOf(false) }
+                        if (!logoFailed) {
+                            val logoRequest = rememberCrossfadeRequest(logo)
+                            if (logoRequest != null) AsyncImage(logoRequest, slide.title,
+                                Modifier.fillMaxWidth(0.72f).height(64.dp).testTag("cinema_slide_logo"),
+                                contentScale = ContentScale.Fit, onError = { logoFailed = true })
                         }
+                        if (logoFailed) CinemaSlideTitle(slide.title, colors)
+                    } else CinemaSlideTitle(slide.title, colors)
+                    if (slide.meta.isNotBlank()) Text(slide.meta, color = HomeInk.primary().copy(alpha = .84f), fontSize = 14.sp, lineHeight = 18.sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (slide.ratings.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(top = 2.dp)) {
+                        slide.ratings.take(4).forEach { (name, score) -> CinemaRatingChip(name, score) }
                     }
-                    if (slide.summary.isNotBlank()) Text(slide.summary, color = colors.labelSecondary, style = COUITheme.textStyles.bodyXS,
-                        textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (slide.summary.isNotBlank()) Text(slide.summary, color = HomeInk.secondary().copy(alpha = .86f),
+                        fontSize = 13.5.sp, lineHeight = 19.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp))
                 }
             }
         }
@@ -374,9 +424,17 @@ internal fun CinemaCarousel(
             pagerState = pager,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)
                 .graphicsLayer { alpha = cinemaCarouselTextAlpha(scrolled(), heightPx) }.testTag("cinema_carousel_dots"),
-            colors = PageIndicatorDefaults.colors(dotColor = colors.labelTertiary, traceColor = colors.labelPrimary),
+            colors = PageIndicatorDefaults.colors(dotColor = Color.White.copy(alpha = 0.55f), traceColor = Color.White),
         )
     }
+}
+
+/** 轮播文字标题（只在没有 Logo 或 Logo 加载失败时渲染；有 Logo 时绝不与文字叠影）。 */
+@Composable
+private fun CinemaSlideTitle(title: String, colors: io.github.suqi8.coui.kmp.theme.Colors) {
+    Text(title, color = HomeInk.primary(), textAlign = TextAlign.Center,
+        style = COUITheme.textStyles.headlineL.copy(fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Black),
+        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("cinema_slide_title"))
 }
 
 /**
@@ -403,13 +461,13 @@ internal fun CinemaCategoryCard(
                 DiemuImageScrim()
             } else if (icon != null) androidx.compose.foundation.Image(
                 icon, null,
-                colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(if (selected) colors.primary else colors.labelSecondary),
+                colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(if (selected) colors.primary else HomeInk.secondary()),
                 modifier = Modifier.align(Alignment.TopStart).padding(DiemuMaterial.CardPadding).size(22.dp),
             )
             Column(Modifier.align(Alignment.BottomStart).padding(DiemuMaterial.CardPadding)) {
-                Text(title, color = if (request != null) Color.White else if (selected) colors.primaryText else colors.labelPrimary,
+                Text(title, color = if (request != null) Color.White else if (selected) colors.primaryText else HomeInk.primary(),
                     style = COUITheme.textStyles.headlineXS.copy(fontWeight = FontWeight.Bold), maxLines = 1)
-                if (!subtitle.isNullOrBlank()) Text(subtitle, color = if (request != null) Color.White.copy(alpha = 0.8f) else colors.labelSecondary,
+                if (!subtitle.isNullOrBlank()) Text(subtitle, color = if (request != null) Color.White.copy(alpha = 0.8f) else HomeInk.secondary(),
                     style = DiemuMaterial.CardSub, maxLines = 1)
             }
         }

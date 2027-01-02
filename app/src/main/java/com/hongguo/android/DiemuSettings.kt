@@ -49,7 +49,7 @@ internal fun DiemuTintSettings(state: HongguoUiState, model: HongguoViewModel) {
         item {
             SwitchPreference(
                 title = "界面跟随海报取色",
-                summary = "首页轮播当前海报的颜色带到发现、片单、我的和设置，随轮播翻页平滑变化",
+                summary = "首页轮播当前海报的颜色带到观看页和设置，随轮播翻页平滑变化",
                 checked = DiemuPrefs.appTint,
                 modifier = Modifier.testTag("app_poster_tint"),
                 onCheckedChange = DiemuPrefs::updateAppTint,
@@ -87,6 +87,15 @@ internal fun DiemuDisplaySettings() {
                 checked = DiemuPrefs.hideStatusBar,
                 modifier = Modifier.testTag("hide_status_bar"),
                 onCheckedChange = DiemuPrefs::updateHideStatusBar,
+            )
+        }
+        // 第 3 波：OLED 纯黑（深色模式下背景 #000000）。
+        item {
+            SwitchPreference(
+                title = "OLED 纯黑",
+                checked = DiemuPrefs.oledBlack,
+                modifier = Modifier.testTag("oled_black"),
+                onCheckedChange = DiemuPrefs::updateOledBlack,
             )
         }
     }

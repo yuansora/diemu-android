@@ -26,6 +26,12 @@ internal fun roadSniffTimeoutMs(candidateCount: Int): Long = if (candidateCount 
  */
 internal fun roadWebSniffTimeoutMs(candidateCount: Int): Long = if (candidateCount > 1) 14_000L else 20_000L
 
+/**
+ * 播放器重做包：播中「连续卡顿」多久算这条线卡死、自动换下一条（HTTP 403 / 404 / 断连错误不等，立即换）。
+ * 8 秒：正常 CDN 抖一下缓 3–5 秒能自己恢复，超过 8 秒基本是这条线死了。
+ */
+internal const val PluginStallFailoverMs = 8_000L
+
 /** 选集名归一化：「第01集」「01」「EP1」→「1」；没有数字就用去空白的原名。纯函数。 */
 internal fun episodeMatchKey(name: String): String =
     // beta 10：集号解析统一到 EpisodeProgress（中文数字、EP/E、完结、v2、清晰度 / 年份剔除）；认不出时用规整后的原名。
@@ -86,9 +92,12 @@ internal class RoadRace(val candidates: List<Pair<Int, Int>>) {
     /** 预检没过、先记下地址（见 [unverified]）。 */
     fun softFail(road: Int, url: String) { if (road !in failed) unverified = unverified + (road to url) }
 
-    /** 已经没有线路在解析、也没人胜出时，按候选顺序取第一条「未验证」的线路让它胜出；返回 (线路, 地址)。 */
-    fun promoteUnverified(): Pair<Int, String>? {
-        if (winner != null || probing().isNotEmpty()) return null
+    /**
+     * 已经没有线路在解析、也没人胜出时，按候选顺序取第一条「未验证」的线路让它胜出；返回 (线路, 地址)。
+     * 2027-01-01 紧急修复：[force] = 已有未验证地址时不等慢速网页嗅探（WebView 14 秒）跑完，短宽限后直接先播它。
+     */
+    fun promoteUnverified(force: Boolean = false): Pair<Int, String>? {
+        if (winner != null || (!force && probing().isNotEmpty())) return null
         val road = candidates.map { it.first }.firstOrNull { it in unverified && it !in failed } ?: return null
         val url = unverified.getValue(road)
         unverified = unverified - road
@@ -120,7 +129,7 @@ internal object RoadMemory {
         return roads.indexOfFirst { it.name == name }.takeIf { it >= 0 }
     }
     fun put(context: Context, key: String, roadName: String) {
-        if (roadName.isBlank()) return
+        if (roadName.isBlank() || com.hongguo.android.DiemuPrefs.incognito) return
         prefs(context).edit().putString(key, roadName).apply()
     }
 }

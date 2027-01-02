@@ -1,17 +1,18 @@
 {
-    "api": "4",
+    "api": "5",
     "type": "anime",
-    "name": "7sefun",
-    "version": "1.3",
+    "name": "AGE",
+    "version": "1.6",
     "muliSources": true,
+    "adBlocker": true,
     "useWebview": true,
     "useNativePlayer": true,
     "userAgent": "",
-    "baseURL": "https://www.7sefun.top/",
-    "searchURL": "https://www.7sefun.top/vodsearch/-------------.html?wd=@keyword",
-    "searchList": "//div[2]/div[2]/div[2]/div[2]/div",
-    "searchName": "//div[2]/text()",
-    "searchResult": "//a",
-    "chapterRoads": "//div[2]/div[2]/div[2]/div/div[2]/div[1]//div",
-    "chapterResult": "//a"
+    "baseURL": "https://www.agedm.io/",
+    "searchURL": "https://www.agedm.io/search?query=@keyword",
+    "searchList": "//div[2]/div/section/div/div/div/div",
+    "searchName": "//div/div[2]/h5/a",
+    "searchResult": "//div/div[2]/h5/a",
+    "chapterRoads": "//div[2]/div/section/div/div[2]/div[2]/div[2]/div",
+    "chapterResult": "//ul/li/a"
 }

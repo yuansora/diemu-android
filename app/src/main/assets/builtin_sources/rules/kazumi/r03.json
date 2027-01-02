@@ -1,52 +1,25 @@
 {
-  "api": "10",
+  "api": "5",
   "type": "anime",
-  "name": "cyfz",
-  "version": "1.1",
+  "name": "Fantuan",
+  "version": "3.0",
   "muliSources": true,
   "useWebview": true,
   "useNativePlayer": true,
   "usePost": false,
   "useLegacyParser": false,
-  "adBlocker": false,
+  "adBlocker": true,
   "userAgent": "",
-  "baseURL": "https://www.cyfz.org",
-  "searchURL": "",
-  "searchList": "",
-  "searchName": "",
-  "searchResult": "",
-  "chapterRoads": "",
-  "chapterResult": "",
+  "baseURL": "https://acgfta.com/",
+  "searchURL": "https://acgfta.com/anime/search?q=@keyword",
+  "searchList": "//div[contains(@class,'ft-poster')]",
+  "searchName": "//a",
+  "searchResult": "//a",
+  "chapterRoads": "//div[contains(@class,'ft-ep-pane')]",
+  "chapterResult": "//a",
   "referer": "",
-  "searchMode": "api",
-  "chapterMode": "api",
-  "searchApiConfig": {
-    "request": {
-      "method": "GET",
-      "url": "https://www.cyfz.org/index.php/ajax/suggest",
-      "query": { "mid": "1", "wd": "@keyword", "limit": "30" }
-    },
-    "listPath": "$.list[*]",
-    "namePath": "$.name",
-    "sourcePath": "$.id"
-  },
-  "chapterApiConfig": {
-    "request": {
-      "method": "GET",
-      "url": "https://www.cyfz.org/api.php/app/video_detail",
-      "query": { "id": "@source" }
-    },
-    "format": "delimited",
-    "roadNamesPath": "$.data.vod_play_from",
-    "roadEpisodesPath": "$.data.vod_play_url",
-    "roadSeparator": "$$$",
-    "episodeSeparator": "#",
-    "fieldSeparator": "$",
-    "episodePage": {
-      "url": "https://www.cyfz.org/vodplay/@source-@episodeNumber-@roadNumber.html",
-      "query": {}
-    }
-  },
+  "searchMode": "xpath",
+  "chapterMode": "xpath",
   "antiCrawlerConfig": {
     "enabled": false,
     "captchaType": 1,

@@ -3,6 +3,7 @@ package com.hongguo.android.plugin
 
 import android.content.Context
 import kotlinx.coroutines.async
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -15,8 +16,10 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -66,12 +69,15 @@ object SourceHealth {
         .connectTimeout(5, TimeUnit.SECONDS).readTimeout(6, TimeUnit.SECONDS).callTimeout(7, TimeUnit.SECONDS).build()
 
     /** 一次 HTTP：返回 (状态码, 正文)；网络层失败抛出原异常。 */
-    private fun fetch(http: OkHttpClient, url: String, headers: Map<String, String> = emptyMap(), form: FormBody? = null): Pair<Int, String> {
+    private fun fetch(http: OkHttpClient, url: String, headers: Map<String, String> = emptyMap(), form: FormBody? = null, jsonBody: String? = null): Pair<Int, String> {
         val b = Request.Builder().url(url)
         if (headers.keys.none { it.equals("User-Agent", true) }) b.header("User-Agent", KazumiRuleEngine.DEFAULT_USER_AGENT)
         headers.forEach { (k, v) -> b.header(k, v) }
-        if (form != null) b.post(form)
-        client(http).newCall(b.build()).execute().use { r -> return r.code to (r.body?.string().orEmpty()) }
+        if (jsonBody != null) b.post(jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
+        else if (form != null) b.post(form)
+        val request = b.build()
+        // 系统代理下连接失败时自动回退 Proxy.NO_PROXY 直连重试一次。
+        return DirectFallback.execute(client(http), request) { r -> r.code to (r.body?.string().orEmpty()) }
     }
 
     /** 网络层失败的归类（纯函数，单测覆盖）：域名解析失败 = 失效；其余 = 暂时连不上。 */
@@ -105,7 +111,7 @@ object SourceHealth {
 
     /** 苹果CMS 接口（JSON / XML）。 */
     suspend fun checkVod(http: OkHttpClient, site: VodSite): Health = withRetry {
-        val (code, body) = runInterruptible { fetch(http, VodParser.listUrl(site.api)) }
+        val (code, body) = runInterruptible(Dispatchers.IO) { fetch(http, VodParser.listUrl(site.api)) }
         classifyStatus(code)?.let { return@withRetry it }
         val text = body.trim().removePrefix("\uFEFF")
         val ok = runCatching { if (SourceImport.isXml(text)) VodXmlParser.parseClasses(text) else VodParser.parseClasses(text) }.getOrNull() != null ||
@@ -139,18 +145,25 @@ object SourceHealth {
 
     /** Kazumi 规则：搜索页可达且不是验证页时，两次测试搜索列表 XPath 都无结果 = 失效。 */
     suspend fun checkRule(http: OkHttpClient, rule: KazumiRule): Health {
-        if (!rule.supported) return Health.Dead("API 模式规则，暂不支持")
-        if (rule.searchUrl.isBlank() || rule.searchList.isBlank() || rule.searchName.isBlank() || rule.searchResult.isBlank())
+        if (!rule.supported) return Health.Dead("此规则类型暂不支持")
+        if (rule.searchMode.ifBlank { "xpath" } == "api") {
+            val cfg = rule.searchApi
+            if (cfg == null || cfg.request.url.isBlank() || cfg.listPath.isBlank() || cfg.namePath.isBlank() || cfg.sourcePath.isBlank())
+                return Health.Dead("规则字段不全")
+        } else if (rule.searchUrl.isBlank() || rule.searchList.isBlank() || rule.searchName.isBlank() || rule.searchResult.isBlank()) {
             return Health.Dead("规则字段不全")
+        }
+        val ruleHttp = if (rule.directConnection) http.newBuilder().proxy(java.net.Proxy.NO_PROXY).build() else http
         var reachable = 0
         for (keyword in ProbeKeywords) {
             val h = withRetry {
                 val req = KazumiRuleEngine.searchRequest(rule, keyword)
-                val form = if (req.method == "POST") FormBody.Builder().apply { req.form.forEach { (k, v) -> add(k, v) } }.build() else null
-                val (code, body) = runInterruptible { fetch(http, req.url, KazumiRuleEngine.headers(rule), form) }
+                val form = if (req.method == "POST" && req.jsonBody == null) FormBody.Builder().apply { req.form.forEach { (k, v) -> add(k, v) } }.build() else null
+                val (code, body) = runInterruptible(Dispatchers.IO) { fetch(ruleHttp, req.url, KazumiRuleEngine.headers(rule), form, req.jsonBody) }
                 classifyStatus(code)?.let { return@withRetry it }
                 if (looksChallenge(body)) return@withRetry Health.Ok
-                val parse = KazumiRuleEngine.parseSearch(body, rule)
+                // 接口模式返回非 JSON（或 HTML 拦截页）时算「说不准」保留，不能误删。
+                val parse = runCatching { KazumiRuleEngine.parseSearch(body, rule) }.getOrNull() ?: return@withRetry Health.Ok
                 if (parse.captcha || parse.items.isNotEmpty()) Health.Ok else Health.Dead("测试搜索无结果，规则已失效")
             }
             when (h) {

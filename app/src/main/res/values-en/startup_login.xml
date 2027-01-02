@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="startup_login_skip">Skip</string>
+    <string name="diemu_account_title">Diemu account</string>
+    <string name="diemu_login_unavailable">Sign-in is unavailable in this version</string>
+    <string name="diemu_login_local">You can still watch, save favorites and keep your progress on this device.</string>
+</resources>

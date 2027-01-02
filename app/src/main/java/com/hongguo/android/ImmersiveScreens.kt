@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import com.hongguo.android.ui.coui.couiHorizontalScroll
 import kotlin.math.roundToInt
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalDensity
@@ -30,7 +31,6 @@ import androidx.compose.ui.text.TextStyle
 import com.hongguo.android.comments.SeriesReviewFormat
 import androidx.compose.runtime.remember
 import androidx.compose.ui.draw.alpha
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -974,6 +974,7 @@ internal fun ImmersiveTheater(state: HongguoUiState, model: HongguoViewModel) {
             // 模糊按 CouiBlur.kt 接 panelBlur，没有页面背景层时退回不透明底色。
             val sheetBlur = panelBlur(MaterialBlurDefaults::bottomSheet)
             OverlayBottomSheet(
+                enablePullUp = false,
                 show = showFilters,
                 onDismissRequest = { model.discardBrowseDraft(); showFilters = false },
                 backgroundModifier = sheetBlur?.backgroundModifier ?: Modifier,
@@ -1073,7 +1074,7 @@ private fun TheaterFilters(state: HongguoUiState, model: HongguoViewModel, stack
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) { Chips() }
     } else {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Chips() }
+        Row(Modifier.fillMaxWidth().couiHorizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Chips() }
     }
 }
 
@@ -1135,7 +1136,7 @@ internal fun FilterSheetContent(state: HongguoUiState, model: HongguoViewModel, 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(group.label, color = colors.labelSecondary, style = styles.bodyS)
                 val selected = state.browseDraft.options[group.key].orEmpty()
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.couiHorizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     group.options.forEach { option ->
                         DarkChip(option.label, if (option.id.isBlank()) selected.isBlank() else selected == option.id,
                             "sheet_filter_${group.key}_${option.id}") { model.selectFilter(group.key, option.id) }
@@ -1179,10 +1180,6 @@ private fun DarkLoading(label: String) {
     }
 }
 
-@Composable
-internal fun ImmersiveLibrary(state: HongguoUiState, model: HongguoViewModel, accountModel: AccountViewModel) {
-    CinemaChaseScreen(state = state, model = model, accountModel = accountModel, rootTag = "immersive_library")
-}
 @Composable
 internal fun RemoveBadge(description: String, modifier: Modifier, onClick: () -> Unit) {
     val colors = COUITheme.colorScheme

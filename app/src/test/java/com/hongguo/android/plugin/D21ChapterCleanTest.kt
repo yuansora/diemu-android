@@ -54,4 +54,55 @@ class D21ChapterCleanTest {
         val roads = KazumiRuleEngine.cleanRoads(listOf(listOf(AnimeEpisode("正片", "https://x.invalid/v/a.html"), AnimeEpisode("正片", "https://x.invalid/v/a.html"))))
         assertEquals(1, roads.single().episodes.size)
     }
+
+    @Test fun keepsEpisodeArtWithItsLinkWhenReordering() {
+        val html = """<div class="box"><img src="/series.jpg">
+            <a href="/play/3521-1-2.html" data-cover="//cdn.example.invalid/2.jpg">第02集</a>
+            <a href="/play/3521-1-1.html"><img src="data:image/gif;base64,aa" data-src="./1.jpg">第01集</a>
+            <a href="/play/3521-1-3.html">第03集</a></div>"""
+        val episodes = KazumiRuleEngine.parseChapters(html, rule, "/detail/3521.html").single().episodes
+        assertEquals(listOf("https://anime.example.invalid/detail/1.jpg", "https://cdn.example.invalid/2.jpg", ""), episodes.map { it.cover })
+    }
+
+    @Test fun stillsNeverUseSeriesPlaceholdersOrAnotherSeason() {
+        val paths = listOf("https://a.invalid/poster", "https://a.invalid/poster", "https://a.invalid/3", "file:///tmp/1", "")
+        assertEquals(listOf(null, null, paths[2], null, null), EpisodeCovers.uniqueStills(paths))
+        val tmdb = """{"season_number":2,"episodes":[
+            {"season_number":2,"episode_number":1,"still_path":"/one.jpg"},
+            {"season_number":1,"episode_number":2,"still_path":"/wrong.jpg"},
+            {"season_number":2,"episode_number":3,"still_path":null}]}"""
+        assertEquals(mapOf("1" to "https://image.tmdb.org/t/p/w300/one.jpg"), TmdbProvider.parseSeasonStills(tmdb, 2))
+        assertTrue(TmdbProvider.parseSeasonStills(tmdb, 1).isEmpty())
+        val maze = """[{"season":2,"number":1,"image":{"medium":null,"original":"https://a.invalid/1"}},
+            {"season":1,"number":2,"image":{"original":"https://a.invalid/wrong"}}]"""
+        assertEquals(mapOf("1" to "https://a.invalid/1"), EpisodeCovers.parseTvmazeEpisodes(maze, 2))
+        assertEquals("show", EpisodeCovers.baseTitle("Show S02"))
+        assertEquals("3", EpisodeCovers.coverNumber("S02E03", 2))
+        assertEquals(null, EpisodeCovers.coverNumber("S01E03", 2))
+        assertEquals(null, EpisodeCovers.coverNumber("SP03", 2))
+        assertEquals(null, EpisodeCovers.coverNumber("第3集 预告", 2))
+        assertEquals("12", EpisodeCovers.coverNumber("第十二集", 2))
+    }
+
+    @Test fun playerKeepsTheDetailsArtworkAcrossSourceAliasesAndRoadChanges() {
+        val artwork = RecItem("tmdb", "42", "列车 第二季", "", year = "2026", mediaType = "tv").episodeArtwork()
+        val anime = AnimePlayRequest(AnimeSearchItem("源", "别名", "/show"), emptyList(), 0, 0, artwork = artwork)
+        val vod = VodPlayRequest(VodItem("站", "1", "另一个名字"), emptyList(), 0, 0, artwork = artwork)
+        val expected = EpisodeCovers.frameKey("列车 第二季", "第3集", "2026")
+        for (current in listOf(anime.copy(road = 1, episode = 2).artwork, vod.copy(episode = 2).artwork)) {
+            assertEquals(expected, current.frameKeys("S02E03", "别名").first())
+            assertEquals(EpisodeCovers.remoteKey("列车 第二季", "2026", null, "42"), current.remoteKey)
+            assertTrue(expected != current.copy(year = "2025").frameKeys("第3集", "别名").first())
+            assertEquals(listOf(expected), current.frameKeys("第3集", "列车 第一季"))
+        }
+    }
+
+    @Test fun stillsUseOnlySeriesIdsAndPreserveTheSourceYearWithoutRecommendations() {
+        val movie = RecItem("tmdb", "91", "来信", "", mediaType = "movie")
+        assertEquals(null, movie.episodeArtwork().tmdbId)
+        assertEquals("91", movie.copy(providerId = "tvmaze").episodeArtwork().tvmazeId)
+        val vod = VodPlayRequest(VodItem("站", "1", "来信", year = "2024"), emptyList(), 0, 0)
+        assertEquals(EpisodeArtwork("来信", "2024"), vod.artwork)
+        assertEquals(listOf("来信@2024#3", "别名@2024#3"), vod.artwork.frameKeys("第3集", "别名"))
+    }
 }

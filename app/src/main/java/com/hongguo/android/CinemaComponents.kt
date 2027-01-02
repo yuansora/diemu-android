@@ -1,8 +1,12 @@
 package com.hongguo.android
 
+import io.github.suqi8.coui.kmp.utils.rememberCOUIFlingBehavior
+import com.hongguo.android.ui.coui.couiHorizontalScroll
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,7 +30,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,6 +71,7 @@ import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
 import io.github.suqi8.coui.kmp.icon.extended.Play
+import io.github.suqi8.coui.kmp.icon.extended.Image
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import com.hongguo.android.ui.DiemuMaterial
 import com.hongguo.android.ui.DiemuCard
@@ -100,6 +108,10 @@ internal object CinemaHeroGeometry {
 
     /** 图层跟随正常上滚（负值）；下拉（正值）时图层固定不动。 */
     fun layerTranslation(heroTopPx: Float): Float = min(heroTopPx, 0f)
+
+    /** 第 4 波：下拉时海报等比微放大（最多 1.12×），配合深色底无缝融色不露白雾断层。纯函数。 */
+    fun pullScale(heroTopPx: Float, slotPx: Float): Float =
+        if (heroTopPx <= 0f || slotPx <= 0f) 1f else (1f + (heroTopPx / slotPx) * 0.12f).coerceAtMost(1.12f)
 }
 
 /**
@@ -127,6 +139,10 @@ internal fun CinemaHeroBackdrop(
             .graphicsLayer {
                 alpha = if (visible()) 1f else 0f
                 translationY = CinemaHeroGeometry.layerTranslation(heroTopPx())
+                val scale = CinemaHeroGeometry.pullScale(heroTopPx(), slotPx)
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
                 compositingStrategy = CompositingStrategy.Offscreen
             }
             .drawWithContent {
@@ -156,30 +172,76 @@ internal fun CinemaHeroBackdrop(
     }
 }
 
-/** hero 槽位里压在海报渐隐带上的大号片名与元信息（没有 Logo 图，用大字）。 */
+/** hero 槽位里压在海报渐隐带上的大号片名与元信息。 */
 @Composable
-internal fun BoxScope.CinemaTitleBlock(title: String, meta: List<String>, secondary: String? = null) {
+internal fun BoxScope.CinemaTitleBlock(
+    title: String,
+    meta: List<String>,
+    secondary: String? = null,
+    statusTag: String? = null,
+    /** 第 4.1 刀：透明剧名 Logo（TMDB images.logos）。加载成功时只显示 Logo，绝不再叠白色大字标题。 */
+    logoUrl: String? = null,
+) {
     val colors = COUITheme.colorScheme
     Column(
         Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = DiemuMaterial.PageMargin).padding(bottom = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(
-            title,
-            color = colors.labelPrimary,
-            style = COUITheme.textStyles.headlineM.copy(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Black),
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.testTag("cinema_title"),
-        )
+        val logo = logoUrl?.trim().orEmpty()
+        if (logo.isNotEmpty()) {
+            var logoFailed by remember(logo) { mutableStateOf(false) }
+            if (!logoFailed) {
+                val request = rememberCrossfadeRequest(logo)
+                if (request != null) {
+                    AsyncImage(
+                        model = request,
+                        contentDescription = title,
+                        contentScale = ContentScale.Fit,
+                        onError = { logoFailed = true },
+                        modifier = Modifier.fillMaxWidth(0.72f).height(64.dp).testTag("cinema_title_logo"),
+                    )
+                }
+            }
+            // 只有 Logo 加载失败才退回文字标题（同一时刻只存在一种标题，不会叠影）。
+            if (logoFailed) CinemaTitleText(title, colors)
+        } else {
+            CinemaTitleText(title, colors)
+        }
         val line = meta.filter { it.isNotBlank() }.joinToString(" · ")
-        if (line.isNotEmpty()) Text(line, color = colors.labelSecondary, style = COUITheme.textStyles.bodyS,
+        if (line.isNotEmpty()) Text(line, color = HomeInk.secondary(), style = COUITheme.textStyles.bodyS,
             textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (!secondary.isNullOrBlank()) Text(secondary, color = colors.labelSecondary, style = COUITheme.textStyles.bodyXS,
+        if (!secondary.isNullOrBlank()) Text(secondary, color = HomeInk.secondary(), style = COUITheme.textStyles.bodyXS,
             textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (!statusTag.isNullOrBlank()) {
+            Text(
+                statusTag,
+                color = colors.primaryText,
+                style = COUITheme.textStyles.bodyXS.copy(fontWeight = FontWeight.SemiBold),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(colors.primary.copy(alpha = 0.14f))
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .testTag("cinema_status_tag"),
+            )
+        }
     }
+}
+
+/** 文字标题（仅在没有 Logo 或 Logo 加载失败时渲染）。 */
+@Composable
+private fun CinemaTitleText(title: String, colors: io.github.suqi8.coui.kmp.theme.Colors) {
+    Text(
+        title,
+        color = HomeInk.primary(),
+        style = COUITheme.textStyles.headlineM.copy(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Black),
+        textAlign = TextAlign.Center,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.testTag("cinema_title"),
+    )
 }
 
 /**
@@ -188,17 +250,35 @@ internal fun BoxScope.CinemaTitleBlock(title: String, meta: List<String>, second
  * 材质层（边缘光），外面又叠了一圈 CircleShape 描边——描边是正圆角、按钮是 COUI 超椭圆，两条轮廓错开。
  * 现在就是 COUI 自己的主色按钮：buttonColorsPrimary（取色后的主色 + onPrimary），材质 Auto → Primary 预设，不加任何描边阴影。
  */
+/** 第 4.1 刀：不可播白胶囊的禁用态配色（浅灰半透明底 + 亮白字，深色海报底上也清晰可读）。 */
+internal val WhitePillDisabledBg = Color(0x40FFFFFF)
+internal val WhitePillDisabledText = Color(0xFFF2F5F9)
+
 @Composable
-internal fun CinemaPlayPill(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, loading: Boolean = false) {
-    val content = if (enabled || loading) COUITheme.colorScheme.onPrimary else COUITheme.colorScheme.disabledOnPrimaryButton
+internal fun CinemaPlayPill(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, loading: Boolean = false,
+                            whitePill: Boolean = false) {
+    // 第 4.1 刀（真机录屏：详情页「暂无可播放资源」禁用胶囊变成黑底黑字完全看不清）：
+    // 白胶囊禁用态改清晰高对比的浅灰半透明胶囊 + 亮白字；绝不深字压深底。
+    val disabled = !enabled && !loading
+    val content = when {
+        whitePill && disabled -> WhitePillDisabledText
+        whitePill -> Color(0xFF10151C)
+        enabled || loading -> COUITheme.colorScheme.onPrimary
+        else -> COUITheme.colorScheme.disabledOnPrimaryButton
+    }
     Button(
         onClick = onClick,
         // 加载中仍用主色实底（不是禁用灰），只是点不动。
         enabled = enabled,
         cornerRadius = 26.dp,
         minHeight = 52.dp,
-        colors = if (loading) ButtonDefaults.buttonColorsPrimary(disabledColor = COUITheme.colorScheme.primary,
-            disabledContentColor = COUITheme.colorScheme.onPrimary) else ButtonDefaults.buttonColorsPrimary(),
+        colors = if (whitePill) ButtonDefaults.buttonColors(
+            color = Color.White,
+            disabledColor = WhitePillDisabledBg,
+            contentColor = Color(0xFF10151C),
+            disabledContentColor = WhitePillDisabledText,
+        ) else if (loading) ButtonDefaults.buttonColorsPrimary(disabledColor = COUITheme.colorScheme.primary,
+                disabledContentColor = COUITheme.colorScheme.onPrimary) else ButtonDefaults.buttonColorsPrimary(),
         // d12 边距统一：主按钮左右与页面同为 16dp（原来 86% 宽，左右各 ~28dp，和下面卡片对不齐）。
         modifier = modifier
             .padding(horizontal = DiemuMaterial.PageMargin)
@@ -243,22 +323,25 @@ internal fun CinemaRoundAction(
         IconButton(
             onClick = onClick,
             enabled = enabled,
-            backgroundColor = colors.cardBackground,
+            backgroundColor = if (colors.isDark) colors.backgroundWithCard.copy(alpha = .42f) else colors.cardBackground,
             cornerRadius = DiemuMaterial.ActionSize / 2,
             minWidth = DiemuMaterial.ActionSize,
             minHeight = DiemuMaterial.ActionSize,
         ) {
             if (iconContent != null) iconContent()
-            else Icon(icon, label, tint = if (active) colors.primaryText else colors.labelPrimary, modifier = Modifier.size(22.dp))
+            else Icon(icon, label, tint = if (active) colors.primaryText else HomeInk.primary(), modifier = Modifier.size(22.dp))
         }
-        Text(label, color = if (active) colors.primaryText else colors.labelSecondary, style = COUITheme.textStyles.bodyXS,
+        Text(label, color = if (active) colors.primaryText else HomeInk.secondary(), style = COUITheme.textStyles.bodyXS,
             maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
     }
 }
 
 @Composable
 internal fun CinemaActionRow(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Row(modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly,
+    // 横滑：快捷圆钮多了也不会挤出屏幕（5 个钮在 360dp 屏上可滑）。
+    Row(modifier.fillMaxWidth().couiHorizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.Top) { content() }
 }
 
@@ -267,10 +350,10 @@ internal fun CinemaActionRow(modifier: Modifier = Modifier, content: @Composable
 internal fun CinemaSummary(text: String, expanded: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
     Text(
         text,
-        color = COUITheme.colorScheme.labelSecondary,
+        color = HomeInk.secondary(),
         style = COUITheme.textStyles.bodyM.copy(lineHeight = 21.sp),
         textAlign = TextAlign.Center,
-        maxLines = if (expanded) Int.MAX_VALUE else 2,
+        maxLines = if (expanded) Int.MAX_VALUE else if (text.any { it.code in 0x4E00..0x9FFF }) 2 else 1,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
             .fillMaxWidth()
@@ -281,6 +364,31 @@ internal fun CinemaSummary(text: String, expanded: Boolean, onToggle: () -> Unit
             .padding(horizontal = DiemuMaterial.PageMargin, vertical = 4.dp)
             .testTag("cinema_summary"),
     )
+}
+
+/**
+ * 轮播评分行里的一枚（Capy 录屏 t=06~09s 的紧凑横向评分行）：左侧小品牌徽标盖 + 右侧分数（TMDB 72% / Bangumi 8.3）。
+ * 只显示真实读到的评分，没有就不画，不造假分数。
+ */
+@Composable
+internal fun CinemaRatingChip(name: String, value: String, modifier: Modifier = Modifier) {
+    val colors = COUITheme.colorScheme
+    val label: String; val bg: Color
+    when {
+        name.startsWith("TMDB", true) -> { label = "TMDB"; bg = Color(0xFF01B4E4) }
+        name.startsWith("Bangumi", true) -> { label = "BGM"; bg = Color(0xFFF09199) }
+        name.contains("豆瓣") -> { label = "豆瓣"; bg = Color(0xFF2E9B4F) }
+        name.startsWith("TVmaze", true) -> { label = "TVm"; bg = Color(0xFF3B5BA9) }
+        name.startsWith("AniList", true) -> { label = "AL"; bg = Color(0xFF02A9FF) }
+        name.contains("哔哩") || name.contains("B站") -> { label = "BILI"; bg = Color(0xFFFB7299) }
+        else -> { label = name.take(4); bg = HomeInk.tertiary() }
+    }
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(Modifier.clip(RoundedCornerShape(4.dp)).background(bg).padding(horizontal = 4.dp, vertical = 1.5.dp), contentAlignment = Alignment.Center) {
+            Text(label, color = Color.White, fontSize = 8.sp, lineHeight = 10.sp, fontWeight = FontWeight.Black, maxLines = 1)
+        }
+        Text(value, color = HomeInk.primary(), fontSize = 15.sp, lineHeight = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
 }
 
 /** 分区标题：「热门电影 129 ›」。[onMore] 为空时不显示箭头、不可点。 */
@@ -297,10 +405,10 @@ internal fun CinemaSectionHeader(title: String, count: Int? = null, onMore: (() 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(title, color = colors.labelPrimary, style = DiemuMaterial.SectionTitle,
+        Text(title, color = HomeInk.primary(), style = DiemuMaterial.SectionTitle,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-        if (count != null && count > 0) Text("$count", color = colors.labelSecondary, style = COUITheme.textStyles.bodyS)
-        if (onMore != null) Icon(COUIIcons.ChevronForward, null, tint = colors.labelSecondary, modifier = Modifier.size(16.dp))
+        if (count != null && count > 0) Text("$count", color = HomeInk.secondary(), style = COUITheme.textStyles.bodyS)
+        if (onMore != null) Icon(COUIIcons.ChevronForward, null, tint = HomeInk.secondary(), modifier = Modifier.size(16.dp))
         Spacer(Modifier.weight(1f))
         trailing()
     }
@@ -309,10 +417,31 @@ internal fun CinemaSectionHeader(title: String, count: Int? = null, onMore: (() 
 @Composable
 internal fun rememberCrossfadeRequest(url: String): ImageRequest? {
     val context = LocalContext.current
-    return remember(context, url) {
+    val dataSaver = DiemuPrefs.dataSaver
+    return remember(context, url, dataSaver) {
         // d10：同一地址的小图（卡片上已显示的那张）在内存缓存里就先垫上，详情大图不再从空容器等起；没有缓存时照常淡入。
         url.trim().takeIf { it.isNotEmpty() }?.let {
-            ImageRequest.Builder(context).data(it).placeholderMemoryCacheKey(it).crossfade(AppMotion.ImageCrossfadeMillis).build()
+            ImageRequest.Builder(context).data(it).placeholderMemoryCacheKey(it).crossfade(AppMotion.ImageCrossfadeMillis)
+                .apply { if (dataSaver) size(200) }.build()
+        }
+    }
+}
+
+/**
+ * 指定显示尺寸的图片请求：明确告诉 Coil 解码尺寸（dp → px），小卡片 / 叠图不再按原图或全屏尺寸解码。
+ * 尺寸不同会各占一条 Coil 内存缓存键，所以只在推荐页这类固定尺寸的大图复用场景使用。
+ */
+@Composable
+internal fun rememberSizedRequest(url: String, width: Dp, height: Dp): ImageRequest? {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val dataSaver = DiemuPrefs.dataSaver
+    return remember(context, url, width, height, density.density, dataSaver) {
+        val scale = if (dataSaver) .55f else 1f
+        val w = with(density) { width.roundToPx() }.let { (it * scale).toInt() }.coerceAtLeast(1)
+        val h = with(density) { height.roundToPx() }.let { (it * scale).toInt() }.coerceAtLeast(1)
+        url.trim().takeIf { it.isNotEmpty() }?.let {
+            ImageRequest.Builder(context).data(it).size(w, h).crossfade(AppMotion.ImageCrossfadeMillis).build()
         }
     }
 }
@@ -343,9 +472,9 @@ internal fun CinemaPosterCard(
             }
         }
         Column(Modifier.padding(horizontal = 2.dp)) {
-            Text(title, color = colors.labelPrimary, style = DiemuMaterial.CardTitle,
+            Text(title, color = HomeInk.primary(), style = DiemuMaterial.CardTitle,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!subtitle.isNullOrBlank()) Text(subtitle, color = colors.labelSecondary, style = DiemuMaterial.CardSub,
+            if (!subtitle.isNullOrBlank()) Text(subtitle, color = HomeInk.secondary(), style = DiemuMaterial.CardSub,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -400,9 +529,9 @@ internal fun CinemaContinueCard(
             }
         }
         Column(Modifier.padding(horizontal = 2.dp)) {
-            Text(title, color = colors.labelPrimary, style = DiemuMaterial.CardTitle,
+            Text(title, color = HomeInk.primary(), style = DiemuMaterial.CardTitle,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!subtitle.isNullOrBlank()) Text(subtitle, color = colors.labelSecondary, style = DiemuMaterial.CardSub,
+            if (!subtitle.isNullOrBlank()) Text(subtitle, color = HomeInk.secondary(), style = DiemuMaterial.CardSub,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -421,7 +550,7 @@ internal fun <T> CinemaRow(
     // 行停在原来那张上，新卡只露出右半截。首项变了就回到行首。
     val firstKey = items.firstOrNull()?.let(key)
     androidx.compose.runtime.LaunchedEffect(firstKey) { if (state.firstVisibleItemIndex <= 1) state.scrollToItem(0) }
-    LazyRow(
+    LazyRow(flingBehavior = rememberCOUIFlingBehavior(),
         modifier = modifier.fillMaxWidth(),
         state = state,
         contentPadding = PaddingValues(horizontal = DiemuMaterial.PageMargin),
@@ -445,22 +574,23 @@ internal fun CinemaEpisodeStrip(
     modifier: Modifier = Modifier,
     tagPrefix: String = "cinema_episode",
     downloaded: (Int) -> Boolean = { false },
-    /**
-     * d13（用户截图 1000025973「我想要选集那展示那集的图片」）：每集的图。源 / 规则没有单集图时调用方传作品海报（裁成 16:9）兜底；
-     * 为空时退回旧的纯文字卡。
-     */
+    /** 集卡已看态（当前集以外）。 */
+    watched: (Int) -> Boolean = { false },
+    /** 当前集的播放进度（0..1），画底部细进度条。 */
+    progress: (Int) -> Float? = { null },
+    /** 仅使用对应集的剧照；整组无图时显示文字卡，单集缺图时保留占位。 */
     image: (Int) -> String? = { null },
 ) {
     val colors = COUITheme.colorScheme
     if (labels.indices.any { !image(it).isNullOrBlank() }) {
-        CinemaEpisodeImageStrip(labels, titles, current, onClick, modifier, tagPrefix, downloaded, image)
+        CinemaEpisodeImageStrip(labels, titles, current, onClick, modifier, tagPrefix, downloaded, image, watched, progress)
         return
     }
     val state = rememberLazyListState(initialFirstVisibleItemIndex = ((current ?: 0) - 1).coerceAtLeast(0))
     LaunchedEffect(labels.size) {
         if (current != null && current in labels.indices) state.scrollToItem((current - 1).coerceAtLeast(0))
     }
-    LazyRow(
+    LazyRow(flingBehavior = rememberCOUIFlingBehavior(),
         modifier = modifier.fillMaxWidth().testTag("${tagPrefix}_strip"),
         state = state,
         contentPadding = PaddingValues(horizontal = DiemuMaterial.PageMargin),
@@ -477,7 +607,7 @@ internal fun CinemaEpisodeStrip(
                     .testTag("${tagPrefix}_$index"),
             ) {
                 Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).padding(12.dp)) {
-                    Text(label, color = if (selected) colors.primaryText else colors.labelPrimary,
+                    Text(label, color = if (selected) colors.primaryText else HomeInk.primary(),
                         style = COUITheme.textStyles.headlineXS.copy(fontWeight = FontWeight.Bold),
                         maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.TopStart))
                     val sub = titles.getOrNull(index)
@@ -487,14 +617,23 @@ internal fun CinemaEpisodeStrip(
                         Text(
                             when {
                                 selected -> "正在看"
+                                watched(index) -> "已看"
                                 downloaded(index) -> "已下载"
                                 else -> sub.orEmpty()
                             },
-                            color = if (selected) colors.primaryText else colors.labelSecondary,
+                            color = if (selected) colors.primaryText else HomeInk.secondary(),
                             style = COUITheme.textStyles.bodyXS, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
+                val p = progress(index)
+                if (p != null && p > 0f) LinearProgressIndicator(
+                    progress = p.coerceIn(0f, 1f),
+                    height = 3.dp,
+                    colors = ProgressIndicatorDefaults.progressIndicatorColors(foregroundColor = colors.primary,
+                        backgroundColor = colors.container4),
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }
@@ -511,13 +650,15 @@ private fun CinemaEpisodeImageStrip(
     tagPrefix: String,
     downloaded: (Int) -> Boolean,
     image: (Int) -> String?,
+    watched: (Int) -> Boolean = { false },
+    progress: (Int) -> Float? = { null },
 ) {
     val colors = COUITheme.colorScheme
     val state = rememberLazyListState(initialFirstVisibleItemIndex = ((current ?: 0) - 1).coerceAtLeast(0))
     LaunchedEffect(labels.size) {
         if (current != null && current in labels.indices) state.scrollToItem((current - 1).coerceAtLeast(0))
     }
-    LazyRow(
+    LazyRow(flingBehavior = rememberCOUIFlingBehavior(),
         modifier = modifier.fillMaxWidth().testTag("${tagPrefix}_strip"),
         state = state,
         contentPadding = PaddingValues(horizontal = DiemuMaterial.PageMargin),
@@ -529,17 +670,32 @@ private fun CinemaEpisodeImageStrip(
                 DiemuImageCard(onClick = { onClick(index) }, selected = selected) {
                     Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(colors.cardBackground)) {
                         val request = image(index)?.takeIf { it.isNotBlank() }?.let { rememberCrossfadeRequest(it) }
-                        if (request != null) AsyncImage(request, label, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        var failed by remember(request) { mutableStateOf(false) }
+                        if (request == null || failed) {
+                            Icon(COUIIcons.Image, null, Modifier.align(Alignment.Center).size(28.dp), tint = colors.labelTertiary)
+                        } else {
+                            AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+                                onError = { failed = true })
+                        }
                         DiemuImageScrim()
                         if (selected) CinemaBadge("正在看", Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 8.dp), leadingPlay = true)
+                        else if (watched(index)) CinemaBadge("已看", Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 8.dp))
                         else if (downloaded(index)) CinemaBadge("已下载", Modifier.align(Alignment.BottomStart).padding(start = 8.dp, bottom = 8.dp))
+                        val p = progress(index)
+                        if (p != null && p > 0f) LinearProgressIndicator(
+                            progress = p.coerceIn(0f, 1f),
+                            height = 3.dp,
+                            colors = ProgressIndicatorDefaults.progressIndicatorColors(foregroundColor = Color.White,
+                                backgroundColor = Color.White.copy(alpha = 0.28f)),
+                            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                        )
                     }
                 }
                 Column(Modifier.padding(horizontal = 2.dp)) {
-                    Text(label, color = if (selected) colors.primaryText else colors.labelPrimary, style = DiemuMaterial.CardTitle,
+                    Text(label, color = if (selected) colors.primaryText else HomeInk.primary(), style = DiemuMaterial.CardTitle,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val sub = titles.getOrNull(index)
-                    if (!sub.isNullOrBlank()) Text(sub, color = colors.labelSecondary, style = DiemuMaterial.CardSub,
+                    if (!sub.isNullOrBlank()) Text(sub, color = HomeInk.secondary(), style = DiemuMaterial.CardSub,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }

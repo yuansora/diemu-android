@@ -35,7 +35,7 @@ internal fun LegacyImportNotice() {
         onDismissRequest = dismiss,
         customContent = {
             Text(
-                if (current.keys > 0) "观看记录、追剧进度、收藏、片单和设置已搬到${BuildConfig.APP_DISPLAY_NAME}。登录状态不会迁移，需要时请重新登录。确认记录都在后，可以卸载红果。"
+                if (current.keys > 0) "观看记录、追剧进度、收藏 / 历史和设置已搬到${BuildConfig.APP_DISPLAY_NAME}。登录状态不会迁移，需要时请重新登录。确认记录都在后，可以卸载红果。"
                 else "红果里没有需要搬过来的记录。可以卸载红果了。",
                 modifier = Modifier.padding(horizontal = 24.dp).testTag("legacy_import_notice"),
                 style = COUITheme.textStyles.bodyM,

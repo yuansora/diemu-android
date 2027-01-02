@@ -17,7 +17,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -73,11 +72,15 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.layout.onSizeChanged
 import com.hongguo.android.ui.coui.rememberPageBackdrop
+import com.hongguo.android.ui.coui.LocalPageBackdrop
+import com.hongguo.android.ui.coui.rememberMaterialBackdropProvider
 import com.hongguo.android.ui.coui.rememberPopupMaterialBlur
+import io.github.suqi8.coui.kmp.effect.LocalMaterialBackdrop
+import io.github.suqi8.coui.kmp.effect.LocalPanelMaterialBlur
+import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
 import androidx.compose.runtime.CompositionLocalProvider
 import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
-import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -502,7 +505,6 @@ internal fun AccountScreen(
     }
 
     val backdrop = rememberPageBackdrop()
-    val popupBlur = rememberPopupMaterialBlur(backdrop)
     // The top bar's scroll behavior, fed by whichever list is recorded under the
     // bar (the identity pane in the wide layout, the main list in portrait) — the
     // same one-behavior wiring every COUI bar uses, so the bar's glow tracks the
@@ -511,42 +513,22 @@ internal fun AccountScreen(
     val density = LocalDensity.current
     var titleHeight by remember(statusTop) { mutableStateOf(statusTop + 62.dp) }
     val recordedPane = if (backdrop == null) Modifier else Modifier.layerBackdrop(backdrop)
-    val titleBar: @Composable () -> Unit = {
-        CompositionLocalProvider(LocalPopupMaterialBlur provides popupBlur) {
-            AccountCinemaTopBar(
-                statusTop = statusTop,
-                overHero = !wide && heroUnderBar,
-                signedIn = signedIn,
-                busy = state.busy,
-                onBack = { accountModel.cancelLogin(); onBack() },
-                onRefresh = accountModel::refresh,
-                onAccountSettings = onAccountSettings,
-                onLogout = { logoutRequested = true },
-                modifier = Modifier.onSizeChanged { titleHeight = with(density) { it.height.toDp() } },
-                backdrop = backdrop,
-                startup = startup,
-                scrollBehavior = accountScrollBehavior,
-            )
-        }
-    }
-    Row(Modifier.fillMaxSize().background(COUITheme.colorScheme.backgroundWithCard)) {
-        if (wide) {
-            Box(Modifier.weight(1f).fillMaxHeight()) {
+    // Record both panes, but keep the bar and overlay host out of their own samples.
+    Box(Modifier.fillMaxSize().background(COUITheme.colorScheme.backgroundWithCard)) {
+        Row(Modifier.fillMaxSize().then(recordedPane)) {
+            if (wide) {
                 CouiLazyColumn(
                     state = identityList,
-                    modifier = Modifier.fillMaxSize().then(recordedPane)
+                    modifier = Modifier.weight(1f).fillMaxHeight()
                         .nestedScroll(accountScrollBehavior.nestedScrollConnection)
                         .testTag("account_wide_identity"),
                     contentPadding = PaddingValues(top = titleHeight),
                 ) { identityItems() }
-                titleBar()
+                Box(Modifier.width(1.dp).fillMaxHeight().background(COUITheme.colorScheme.divider))
             }
-            Box(Modifier.width(1.dp).fillMaxHeight().background(COUITheme.colorScheme.divider))
-        }
-        Box(Modifier.weight(1f).fillMaxHeight()) {
             CouiLazyColumn(
                 state = if (wide) rightList else portraitList,
-                modifier = Modifier.fillMaxSize().then(if (wide) Modifier else recordedPane)
+                modifier = Modifier.weight(1f).fillMaxHeight()
                     .then(if (wide) Modifier else Modifier.nestedScroll(accountScrollBehavior.nestedScrollConnection))
                     .testTag("account_screen"),
                 contentPadding = PaddingValues(top = if (wide) statusTop else titleHeight, bottom = 28.dp),
@@ -554,27 +536,47 @@ internal fun AccountScreen(
                 if (!wide) identityItems()
                 contentItems()
             }
-            if (!wide) titleBar()
+        }
+        val popupBlur = rememberPopupMaterialBlur(backdrop)
+        CompositionLocalProvider(
+            LocalPageBackdrop provides backdrop,
+            LocalMaterialBackdrop provides rememberMaterialBackdropProvider(backdrop),
+            LocalPanelMaterialBlur provides popupBlur,
+            LocalPopupMaterialBlur provides popupBlur,
+        ) {
+            AccountCinemaTopBar(
+                statusTop = statusTop,
+                overHero = heroUnderBar,
+                signedIn = signedIn,
+                busy = state.busy,
+                onBack = { accountModel.cancelLogin(); onBack() },
+                onRefresh = accountModel::refresh,
+                onAccountSettings = onAccountSettings,
+                onLogout = { logoutRequested = true },
+                modifier = Modifier.fillMaxWidth(if (wide) .5f else 1f).onSizeChanged { titleHeight = with(density) { it.height.toDp() } },
+                backdrop = backdrop,
+                startup = startup,
+                scrollBehavior = accountScrollBehavior,
+            )
+            AccountConfirmationDialogs(
+                logoutRequested, { logoutRequested = false },
+                {
+                    logoutRequested = false
+                    if (accountModel.sessionKey == sessionKey && accountModel.state.value.sessionStatus == sessionStatus) accountModel.logout()
+                },
+                removeTarget, { removeTarget = null },
+                { entry ->
+                    removeTarget = null
+                    if (onRemoveFavorite != null) onRemoveFavorite(entry.card)
+                    else accountModel.setFavorite(entry.card, false, ownerKey)
+                },
+                accountLabel = if (state.sessionStatus == AccountSessionStatus.WEBSITE_ONLY)
+                    state.websiteProfile?.nickname?.let { "官网账号「$it」的本机登录会话" } ?: "本机保存的官网登录会话"
+                else state.profile?.let { "${it.nickname.ifBlank { "${BrandText.user}" }}（账号 ${it.id}）" },
+                localReset = localResetRequired,
+            )
         }
     }
-
-    AccountConfirmationDialogs(
-        logoutRequested, { logoutRequested = false },
-        {
-            logoutRequested = false
-            if (accountModel.sessionKey == sessionKey && accountModel.state.value.sessionStatus == sessionStatus) accountModel.logout()
-        },
-        removeTarget, { removeTarget = null },
-        { entry ->
-            removeTarget = null
-            if (onRemoveFavorite != null) onRemoveFavorite(entry.card)
-            else accountModel.setFavorite(entry.card, false, ownerKey)
-        },
-        accountLabel = if (state.sessionStatus == AccountSessionStatus.WEBSITE_ONLY)
-            state.websiteProfile?.nickname?.let { "官网账号「$it」的本机登录会话" } ?: "本机保存的官网登录会话"
-        else state.profile?.let { "${it.nickname.ifBlank { "${BrandText.user}" }}（账号 ${it.id}）" },
-        localReset = localResetRequired,
-    )
 }
 
 // Round 15's fixed blue field behind these lists (AccountHeroBackdrop) was
@@ -611,26 +613,14 @@ private fun AccountCinemaTopBar(
     var menuOpen by remember { mutableStateOf(false) }
     val menuHaptics = rememberAppHaptics()
 
-    // The bar is a real COUI SmallTopAppBar — the same pinned bar every other page
-    // uses — not the hand-rolled Box + Row it replaces, whose glow was hand-placed
-    // at a fixed 30dp offset (fully frosted at rest, whatever the scroll) and whose
-    // refresh / menu buttons were hand-drawn circles (clip + background + border +
-    // clickable). The glow now sits in the bar's glow slot through the shared
-    // topBarGlow wiring, driven by the page's COUIScrollBehavior; over the cinema
-    // hero the bar keeps its animated solid primary and no glow, as before. The
-    // bar's buttons are the library's glass capsules in BOTH states since round
-    // 15 — the app-wide standard construction (CouiBackButton / IconButton with
-    // their defaults: material panel on, no fill disc, library 40dp size) — the
-    // same treatment the detail page's back button gets over its hero. The
-    // earlier over-hero exception (animated backgroundColor discs with the
-    // panel off) made this bar's back button the only non-capsule one in the
-    // app and was removed on the user's instruction.
+    // Use the hero's own top tone while it passes under the bar, so the glow
+    // and title transition together instead of replacing the bar at the threshold.
     SmallTopAppBar(
         title = if (startup) stringResource(R.string.startup_login_title) else "我的账号",
         modifier = modifier,
-        color = if (!overHero && backdrop != null) Color.Transparent else barBg,
+        color = if (backdrop != null) Color.Transparent else barBg,
         titleColor = titleColor,
-        glow = if (!overHero && scrollBehavior != null) topBarGlow(scrollBehavior, backdrop) else null,
+        glow = scrollBehavior?.let { topBarGlow(it, backdrop, baseColor = barBg) },
         navigationIcon = {
             if (!startup) {
                 CouiBackButton(

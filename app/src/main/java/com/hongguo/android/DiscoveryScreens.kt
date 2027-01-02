@@ -1,10 +1,11 @@
 package com.hongguo.android
 
+import io.github.suqi8.coui.kmp.utils.rememberCOUIFlingBehavior
+import com.hongguo.android.ui.coui.couiHorizontalScroll
 import com.hongguo.android.ui.couiClickable
 import com.hongguo.android.ui.AppMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -221,7 +222,7 @@ private fun WarmContinueRail(entries: List<LibraryEntry>, onOpen: (LibraryEntry)
             },
         )
         Card(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
-            LazyRow(
+            LazyRow(flingBehavior = rememberCOUIFlingBehavior(),
                 modifier = Modifier.fillMaxWidth().padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -300,7 +301,7 @@ internal fun CategoryScreen(state: HongguoUiState, model: HongguoViewModel) {
             scope = scope,
             header = {
                 item(key = "category_genres", span = { GridItemSpan(maxLineSpan) }) {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth().couiHorizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         listOf("short_play" to "短剧", "comic_series" to "漫剧", "ai_series" to "AI 剧").forEach { (genre, label) ->
                             SelectorChip(label, state.browseDraft.genre == genre, "genre_$genre") { model.changeGenre(genre) }
                         }
@@ -349,7 +350,7 @@ internal fun CategoryScreen(state: HongguoUiState, model: HongguoViewModel) {
                                             Text(group.label, style = COUITheme.textStyles.bodyS,
                                                 color = COUITheme.colorScheme.labelSecondary)
                                             val selected = state.browseDraft.options[group.key].orEmpty()
-                                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            LazyRow(flingBehavior = rememberCOUIFlingBehavior(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 item {
                                                     SelectorChip("全部", selected.isBlank(), "filter_${group.key}_") { model.selectFilter(group.key, "") }
                                                 }

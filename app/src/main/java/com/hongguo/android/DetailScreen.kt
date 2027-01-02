@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import io.github.suqi8.coui.kmp.utils.rememberCOUIFlingBehavior
 import com.hongguo.android.ui.couiClickable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
@@ -93,6 +94,8 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -104,6 +107,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.hongguo.account.AccountViewModel
+import com.hongguo.android.ui.diemuSelected
+import io.github.suqi8.coui.kmp.squircle.SquircleShape
 import io.github.suqi8.coui.kmp.basic.TextButton
 import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.ChipTabRow
@@ -972,8 +977,69 @@ private fun DetailSummary(
     }
 }
 
+/** 详情与播放器共用的集号格。剧照仅作背景，缺图或加载失败时集号仍可见。 */
+@Composable
+internal fun EpisodeGridTile(
+    episode: Episode,
+    selected: Boolean,
+    cached: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    overVideo: Boolean = false,
+) {
+    val colors = COUITheme.colorScheme
+    val request = rememberCrossfadeRequest(episode.cover)
+    var loaded by remember(request) { mutableStateOf(false) }
+    val radius = 12.dp
+    Surface(
+        onClick = onClick,
+        shape = SquircleShape(radius),
+        color = when {
+            selected -> colors.primary
+            overVideo -> colors.labelOnColor.copy(alpha = .10f)
+            else -> colors.container4
+        },
+        modifier = modifier.diemuSelected(selected && loaded, radius).semantics {
+            this.selected = selected
+            if (cached) stateDescription = "已缓存"
+        },
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (request != null) {
+                AsyncImage(
+                    model = request, contentDescription = null,
+                    modifier = Modifier.matchParentSize(), contentScale = ContentScale.Crop,
+                    onSuccess = { loaded = true }, onError = { loaded = false },
+                )
+            }
+            if (loaded) {
+                Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                    0f to Color.Transparent, 1f to Color.Black.copy(alpha = .76f),
+                )))
+            }
+            Text(
+                text = episode.index.toString(),
+                style = COUITheme.textStyles.bodyM,
+                color = when {
+                    loaded -> colors.labelOnColor
+                    selected -> colors.onPrimary
+                    overVideo -> colors.labelOnColor
+                    else -> colors.labelPrimary
+                },
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                maxLines = 1,
+                modifier = if (loaded) Modifier.align(Alignment.BottomStart).padding(start = 10.dp, bottom = 6.dp) else Modifier,
+            )
+            if (cached) {
+                Box(Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 9.dp).size(6.dp).clip(CircleShape)
+                    .background(if (selected) colors.labelOnColor else if (overVideo) colors.primary else StatusOk))
+            }
+        }
+    }
+}
+
 /**
- * 选集：范围 Tab、正序 / 倒序与 6 列网格。竖屏作为主列表的分节，横屏放进右栏列表，
+ * 选集：范围 Tab、正序 / 倒序；有剧照用三列，无图保留紧凑集号网格。竖屏作为主列表的分节，横屏放进右栏列表，
  * 两种布局共用这一份实现（避免复制两份选集网格）。
  */
 private fun LazyListScope.detailEpisodes(
@@ -1074,7 +1140,8 @@ private fun LazyListScope.detailEpisodes(
     }
 
     val activeIndices = ranges.getOrElse(currentRange) { emptyList() }
-    items(activeIndices.chunked(6), key = { "ep_row_${it.first()}_$reverseOrder" }) { row ->
+    val columns = if (detail.episodes.any { it.cover.isNotBlank() }) 3 else 6
+    items(activeIndices.chunked(columns), key = { "ep_row_${it.first()}_$reverseOrder" }) { row ->
         Row(
             modifier = Modifier.animateItem(
                 fadeInSpec = null,
@@ -1084,37 +1151,18 @@ private fun LazyListScope.detailEpisodes(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             row.forEach { index ->
-                val selected = episodePosition == index
-                val cached = detail.episodes[index].id in downloadedEpisodeIds
-                Surface(
+                val episode = detail.episodes[index]
+                EpisodeGridTile(
+                    episode = episode,
+                    selected = episodePosition == index,
+                    cached = episode.id in downloadedEpisodeIds,
                     onClick = { onPlay(index) },
-                    shape = CircleShape,
-                    color = if (selected) COUITheme.colorScheme.primary else COUITheme.colorScheme.container4,
-                    modifier = Modifier.weight(1f).heightIn(min = 44.dp).testTag("episode_$index"),
-                ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "${detail.episodes[index].index}",
-                            style = COUITheme.textStyles.bodyM,
-                            color = if (selected) COUITheme.colorScheme.onPrimary else COUITheme.colorScheme.labelPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            modifier = Modifier.padding(vertical = 10.dp),
-                        )
-                        if (cached) {
-                            Box(
-                                Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(4.dp)
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(if (selected) OnOrange else StatusOk)
-                            )
-                        }
-                    }
-                }
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        .then(if (columns == 3) Modifier.aspectRatio(16f / 9f) else Modifier)
+                        .testTag("episode_$index"),
+                )
             }
-            repeat(6 - row.size) { Spacer(Modifier.weight(1f)) }
+            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
         }
     }
 }
@@ -1221,7 +1269,7 @@ internal fun CastSection(cast: List<CastMember>) {
             style = COUITheme.textStyles.headlineXS.copy(fontWeight = FontWeight.Bold),
             color = COUITheme.colorScheme.labelPrimary
         )
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        LazyRow(flingBehavior = rememberCOUIFlingBehavior(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             items(cast, key = { it.id }) { member ->
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1539,8 +1587,7 @@ private fun CinemaDramaPortrait(
                                 onClick = { model.playEpisode(ordered[it]) },
                                 tagPrefix = "episode",
                                 downloaded = { detail.episodes[ordered[it]].id in downloadedEpisodeIds },
-                                // d13：红果接口没有单集封面，用剧的封面（16:9 裁切）。
-                                image = { detail.cover.ifBlank { state.selectedCard?.cover.orEmpty() } },
+                                image = { detail.episodes[ordered[it]].cover },
                             )
                         }
                     }

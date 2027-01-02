@@ -5,6 +5,10 @@ import com.hongguo.account.AccountSessionStatus
 
 internal enum class StartupLoginRoute { LOADING, LOGIN, HOME }
 
+// 叠幕与旧版短剧账号独立；服务不可用或已登录时直接进入首页。
+internal fun diemuStartupRoute(completed: Boolean, configured: Boolean, hasSession: Boolean): StartupLoginRoute =
+    if (!completed && configured && !hasSession) StartupLoginRoute.LOGIN else StartupLoginRoute.HOME
+
 internal fun startupLoginRoute(completed: Boolean, session: AccountSessionStatus, hasLocalProfile: Boolean): StartupLoginRoute = when {
     completed || hasLocalProfile || session == AccountSessionStatus.LOGGED_IN ||
         session == AccountSessionStatus.WEBSITE_ONLY -> StartupLoginRoute.HOME

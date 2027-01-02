@@ -50,6 +50,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -71,10 +72,15 @@ import kotlin.math.roundToInt
  * inconsistently on Android 15+/ColorOS AIDL audio HALs).
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-internal fun createVideoPlayer(context: Context, loadControl: DefaultLoadControl): ExoPlayer {
+internal fun createVideoPlayer(context: Context, loadControl: DefaultLoadControl, preferSoftwareDecode: Boolean = false): ExoPlayer {
     val app = context.applicationContext
     // Media3's default PCM output lets Sonic adjust playback speed while preserving pitch.
     val renderers = DefaultRenderersFactory(app).setEnableDecoderFallback(true)
+    if (preferSoftwareDecode) {
+        // 第 3 波：设置里的「优先软解」——优先软件解码器，不做扩展渲染器加载。
+        renderers.setMediaCodecSelector(MediaCodecSelector.PREFER_SOFTWARE)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
+    }
     val audioAttributes = AudioAttributes.Builder()
         .setUsage(C.USAGE_MEDIA)
         .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)

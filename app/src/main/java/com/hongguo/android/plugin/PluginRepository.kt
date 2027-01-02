@@ -20,13 +20,16 @@ import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.FormBody
 import okhttp3.HttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.net.Proxy
 import java.nio.charset.Charset
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -98,6 +101,9 @@ data class AnimePlayRequest(
     val token: Long = System.nanoTime(),
     /** d19：用户在播放器选集面板里手动选的线路——先试它。 */
     val pinned: Boolean = false,
+    /** 第 3 波：从头播放（忽略续播点，从 0 开始）。 */
+    val fromStart: Boolean = false,
+    val artwork: EpisodeArtwork = EpisodeArtwork(item.name),
 )
 
 /**
@@ -105,6 +111,9 @@ data class AnimePlayRequest(
  * 本地文件做法）与一个 SharedPreferences（内容模式、每日检查时间）。网络用自己的 OkHttpClient，Cookie 与
  * WebView 的 CookieManager 共用（用户在验证页里过的验证对后续请求生效）。红果接口完全不经过这里。
  */
+/** 第 5 波：读取动漫选集（章节页）的硬超时——10 秒没回来就判失败，卡片显示「加载失败 · 点按重试」，不再无限「读取选集…」。 */
+internal const val AnimeChapterTimeoutMs = 10_000L
+
 class PluginRepository private constructor(private val app: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val dir = File(app.filesDir, "plugins").apply { mkdirs() }
@@ -121,6 +130,9 @@ class PluginRepository private constructor(private val app: Context) {
         .followRedirects(true)
         .cookieJar(WebViewCookieJar)
         .build()
+
+    /** 规则带 directConnection=true（如囧次元，拦海外 / 代理 IP）时用：不走系统代理直连源站，共用同一个连接池与 Cookie。 */
+    val directHttp: OkHttpClient = http.newBuilder().proxy(Proxy.NO_PROXY).build()
 
     // d11：主页源（一个首页，显示当前主页源的内容）。冷启动同步读偏好，首页第一帧就按它渲染，不再先出别的页再切。
     // 老版本没存过主页源时，从「内容模式」+「默认启动页」迁移一次。
@@ -163,6 +175,10 @@ class PluginRepository private constructor(private val app: Context) {
     val animePlay: StateFlow<AnimePlayRequest?> = _animePlay.asStateFlow()
     private val _loaded = MutableStateFlow(false)
     val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
+    // 规则源频道 / 分类自动识别（有则展示筛选条，无则为空、页面退回搜索）。
+    private val _animeChannels = MutableStateFlow<List<String>>(emptyList())
+    val animeChannels: StateFlow<List<String>> = _animeChannels.asStateFlow()
+    @Volatile private var channelsProbed = false
 
     /** 「发现」里点了某条规则：下一次打开动漫搜索时只在这条规则里搜。 */
     @Volatile var pendingAnimeScope: String? = null
@@ -171,13 +187,41 @@ class PluginRepository private constructor(private val app: Context) {
 
     private var searchJobs: List<Job> = emptyList()
     private var detailJob: Job? = null
+    /** beta 11：每个动漫规则最近一次搜索请求的时间（限流规则冷却判断用）。 */
+    private val ruleQueryAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private fun ruleCanQueryNow(rule: KazumiRule, now: Long = System.currentTimeMillis()): Boolean {
+        val last = ruleQueryAt[rule.name] ?: return true
+        return now - last >= SearchPacing.minGapMs(rule.name)
+    }
+
+    /** beta 11 宽搜 + 严配：原词先搜；没有严配命中（或 0 条）才按有序兜底词逐个补搜，一命中即停。 */
+    private suspend fun matchAnimeRule(rule: KazumiRule, keyword: String, aliases: List<String>): Pair<AnimeSearchItem?, Boolean> {
+        var captcha = false
+        for ((i, q) in SearchMatch.queryPlan(keyword, aliases).withIndex()) {
+            if (i > 0) {
+                if (captcha) break
+                if (!ruleCanQueryNow(rule)) break
+            }
+            try {
+                val parse = KazumiRuleEngine.parseSearch(searchText(rule, q), rule)
+                captcha = parse.captcha
+                val hit = SearchMatch.bestMatch(keyword, "", parse.items, { it.name }, { "" }, aliases)
+                if (hit != null) return hit to captcha
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                if (i == 0) throw e
+            }
+        }
+        return null to captcha
+    }
 
     init {
         EpisodeProgress.init(app)
+        PreferredSources.init(app)
         scope.launch {
             load()
+            runCatching { importBuiltinsIfNeeded() }
             _loaded.value = true
-            importBuiltinsIfNeeded()
             autoCheckRepos()
         }
     }
@@ -299,41 +343,55 @@ class PluginRepository private constructor(private val app: Context) {
     }
 
     /**
-     * 首启导入内置动漫规则：只在从未导入过（builtin_rule_version）且用户没有任何规则 / 规则仓库时，
-     * 从 assets 写入两个内置规则仓库（带 index 快照）和当前引擎支持的 XPath 规则；导入后记下版本号，
-     * 用户之后删掉规则也不会再自动加回来。不跑网络体检（这些规则已预先筛选过）。
+     * 首启导入 / 清单升级内置动漫规则：
+     *  - 首启（builtin_rule_version == 0）只在用户还没有任何规则 / 规则仓库时，从 assets 写入内置规则仓库
+     *    （带 index 快照）和清单里实测通过的 XPath 规则；
+     *  - 清单升级（如 v2 → v3 重筛失效规则）只替换 builtin 标记的旧内置规则（同名的保留启停开关），
+     *    用户自己导入的规则原样保留；用户已删光内置规则时不再自动恢复；
+     *  - 升级时只刷新已有内置仓库的索引快照，不把用户删掉的仓库加回来。
+     * 导入后记下版本号，用户之后删掉规则也不会再自动加回来。不跑网络体检（这些规则已预先实测过）。
      */
     private suspend fun importBuiltinsIfNeeded() {
         val manifest = BuiltinSources.readManifest(app) ?: return
         val stored = prefs.getInt(BuiltinSources.KEY_RULE_VERSION, 0)
-        if (!BuiltinSources.shouldImport(stored, manifest.version)) return
+        val repairEnabled = !prefs.getBoolean(KEY_RULE_REPAIR_V7, false) && _rules.value.isEmpty()
+        // v7 bundles rules/assets with the builtin_sources/ prefix; installs that recorded v7 while installing zero
+        // rules (path bug) are repaired once so 动漫规则 isn't empty on already-upgraded devices.
+        if (!BuiltinSources.shouldImport(stored, manifest.version) && !repairEnabled) return
         val now = System.currentTimeMillis()
-        if (BuiltinSources.shouldImportRules(manifest, stored, _rules.value.size, _repos.value.size)) {
-            val repoSnapshots = BuiltinSources.ruleRepos(manifest) { repo ->
-                BuiltinSources.readAsset(app, BuiltinSources.indexAssetPath(repo))
+        val install = BuiltinSources.planRuleInstall(manifest, stored, _rules.value, _repos.value,
+            loadAsset = { path -> BuiltinSources.readAsset(app, path) }, now = now, repairEmptyRules = repairEnabled)
+        val plan = install.plan
+        if (!plan.isEmpty) {
+            _rules.update { list ->
+                val keep = list.filter { r -> !(r.builtin && r.rule.name in plan.removeNames) }
+                val have = keep.map { it.rule.name }.toSet()
+                keep + plan.add.filter { it.rule.name !in have }.map { i ->
+                    InstalledRule(i.rule, enabled = i.enabled, repoUrl = i.repoUrl, sourceUrl = i.sourceUrl, installedAt = now, builtin = true)
+                }
             }
-            if (repoSnapshots.isNotEmpty()) {
-                _repos.update { list -> list + repoSnapshots.filter { r -> list.none { it.indexUrl == r.indexUrl } } }
+            persistRules()
+        }
+        val snapshots = install.repoSnapshots
+        if (snapshots.isNotEmpty()) {
+            val firstImport = install.firstImport
+            val builtinUrls = snapshots.map { it.indexUrl }.toSet()
+            val old = _repos.value.filter { it.indexUrl in builtinUrls }
+            val refreshed = if (firstImport) snapshots else {
+                val refreshExisting = snapshots.filter { s -> old.any { it.indexUrl == s.indexUrl } }
+                    .map { s -> s.copy(lastChecked = old.first { it.indexUrl == s.indexUrl }.lastChecked) }
+                // 新加入的内置规则来自本次新增的仓库（如 v3 的两个社区仓库）时，把仓库也加上；用户删掉的旧仓库不加回。
+                val addNew = snapshots.filter { s -> old.none { it.indexUrl == s.indexUrl } && plan.add.any { it.repoUrl == s.indexUrl } }
+                refreshExisting + addNew
+            }
+            if (firstImport || refreshed.isNotEmpty()) {
+                _repos.update { list -> list.filter { it.indexUrl !in builtinUrls } + refreshed }
                 persistRepos()
             }
-            val installs = BuiltinSources.rulesToInstall(manifest, _rules.value.map { it.rule.name }.toSet()) { repo, file ->
-                BuiltinSources.readAsset(app, BuiltinSources.ruleAssetPath(repo, file))
-            }
-            if (installs.isNotEmpty()) {
-                _rules.update { list ->
-                    val have = list.map { it.rule.name }.toSet()
-                    list + installs.filter { it.rule.name !in have }.map { i ->
-                        InstalledRule(i.rule, enabled = true, repoUrl = i.repoUrl, sourceUrl = i.sourceUrl, installedAt = now)
-                    }
-                }
-                persistRules()
-            }
-            // 内置仓库的 index 是打包时的快照：把每日自动检查的计时起点推迟到现在，首启不额外请求 GitHub。
-            prefs.edit().putInt(BuiltinSources.KEY_RULE_VERSION, manifest.version).putLong(KEY_AUTO_CHECK, now).apply()
-        } else {
-            // 老用户已有自己的规则 / 仓库：不动用户数据，只记下版本，之后删除也不会被自动补回。
-            prefs.edit().putInt(BuiltinSources.KEY_RULE_VERSION, manifest.version).apply()
         }
+        // 内置仓库的 index 是打包时的快照：把每日自动检查的计时起点推迟到现在，首启不额外请求 GitHub。
+        prefs.edit().putInt(BuiltinSources.KEY_RULE_VERSION, manifest.version).putLong(KEY_AUTO_CHECK, now)
+            .putBoolean(KEY_RULE_REPAIR_V7, true).apply()
     }
 
     /** d19：新导入的规则后台体检；确定失效的删掉，结果交给源管理页告知。仓库自动更新不走这里（只管添加时）。 */
@@ -380,6 +438,32 @@ class PluginRepository private constructor(private val app: Context) {
         scope.launch { persistRules() }
     }
 
+    /** 第 3 波：源管理里上移 / 下移调整规则优先级顺序（持久化到 rules.json 的顺序）。 */
+    fun moveRule(name: String, delta: Int) {
+        var changed = false
+        _rules.update { list ->
+            val i = list.indexOfFirst { it.rule.name == name }
+            val j = i + delta
+            if (i < 0 || j !in list.indices) list
+            else { changed = true; list.toMutableList().apply { add(j, removeAt(i)) } }
+        }
+        if (changed) scope.launch { persistRules() }
+    }
+
+    /** 备份导入：按规则名还原启停开关（名称对不上的规则跳过）。返回改动数。 */
+    fun applyBackupRuleStates(states: Map<String, Boolean>): Int {
+        if (states.isEmpty()) return 0
+        var changed = 0
+        _rules.update { list ->
+            list.map { r ->
+                val want = states[r.rule.name]
+                if (want != null && want != r.enabled) { changed++; r.copy(enabled = want) } else r
+            }
+        }
+        if (changed > 0) scope.launch { persistRules() }
+        return changed
+    }
+
     fun deleteRule(name: String) {
         _rules.update { list -> list.filterNot { it.rule.name == name } }
         scope.launch { persistRules() }
@@ -388,8 +472,10 @@ class PluginRepository private constructor(private val app: Context) {
     private suspend fun installRule(rule: KazumiRule, repoUrl: String, sourceUrl: String) {
         _rules.update { list ->
             val existing = list.firstOrNull { it.rule.name == rule.name }
+            // 手动导入 / 仓库导入的规则不算内置规则：清单升级不碰它（原本就是内置的保持 builtin）。
             val entry = InstalledRule(rule, enabled = existing?.enabled ?: true, repoUrl = repoUrl.ifEmpty { existing?.repoUrl.orEmpty() },
-                sourceUrl = sourceUrl.ifEmpty { existing?.sourceUrl.orEmpty() }, installedAt = System.currentTimeMillis())
+                sourceUrl = sourceUrl.ifEmpty { existing?.sourceUrl.orEmpty() }, installedAt = System.currentTimeMillis(),
+                builtin = existing?.builtin ?: false)
             if (existing != null) list.map { if (it.rule.name == rule.name) entry else it } else list + entry
         }
         persistRules()
@@ -416,10 +502,16 @@ class PluginRepository private constructor(private val app: Context) {
                         RuleSearchState(loading = false, error = "连续失败，本次已跳过")
                     else {
                         val parse = KazumiRuleEngine.parseSearch(searchText(rule, keyword), rule)
-                        // beta 10 搜索纠错：原词在这个源一条都没有时，用本地候选（繁简 / 去季号）补搜一次，排在后面。
-                        val extra = if (parse.items.isEmpty() && !parse.captcha) TitleDedup.searchVariants(keyword).firstNotNullOfOrNull { v ->
-                            runCatching { KazumiRuleEngine.parseSearch(searchText(rule, v), rule).items }.getOrNull()?.takeIf { it.isNotEmpty() }
-                        }.orEmpty() else emptyList()
+                        // beta 11 宽搜：原词在这个源一条都没有时，按有序兜底词逐个补搜（一命中即停；限流规则冷却内不补发）。
+                        var extra: List<AnimeSearchItem> = emptyList()
+                        if (parse.items.isEmpty() && !parse.captcha) {
+                            for (v in SearchMatch.fallbackQueries(keyword)) {
+                                if (!ruleCanQueryNow(rule)) break
+                                val r = runCatching { KazumiRuleEngine.parseSearch(searchText(rule, v), rule) }.getOrNull() ?: continue
+                                val kept = r.items.filter { SearchMatch.score(keyword, "", it.name, "") != null }
+                                if (kept.isNotEmpty()) { extra = kept; break }
+                            }
+                        }
                         RuleSearchState(loading = false, items = parse.items + extra, captcha = parse.captcha)
                     }
                 } catch (e: CancellationException) {
@@ -459,6 +551,29 @@ class PluginRepository private constructor(private val app: Context) {
 
     fun ruleOf(name: String): KazumiRule? = _rules.value.firstOrNull { it.rule.name == name }?.rule
 
+    /**
+     * 自动探测规则源频道 / 分类（只做一次）：先读规则 JSON 里的 channels/categories，
+     * 再抓启用规则里第一条的 baseURL 首页 HTML 识别常见频道；都拿不到就保持空（不报错、不空转）。
+     */
+    fun probeAnimeChannels() {
+        if (channelsProbed) return
+        channelsProbed = true
+        val enabled = _rules.value.filter { it.enabled && it.rule.supported }
+        val declared = enabled.flatMap { KazumiCategories.parseRuleChannels(it.rule.rawJson) }
+        val base = enabled.firstOrNull { it.rule.baseUrl.startsWith("http") }?.rule?.baseUrl.orEmpty()
+        scope.launch {
+            var html = emptyList<String>()
+            if (base.isNotBlank()) {
+                html = try {
+                    val text = fetchText(base, KazumiRuleEngine.headers(enabled.first { it.rule.baseUrl == base }.rule))
+                    KazumiCategories.detectFromHtml(text, base)
+                } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+            }
+            val channels = KazumiCategories.combine(declared, html)
+            _animeChannels.value = channels
+        }
+    }
+
     fun openAnime(item: AnimeSearchItem, preferredRoad: Int = 0) {
         detailJob?.cancel()
         _animeDetail.value = AnimeDetailUi(item = item, loading = true, road = preferredRoad)
@@ -469,10 +584,16 @@ class PluginRepository private constructor(private val app: Context) {
         }
         detailJob = scope.launch {
             val next = try {
-                val html = fetchText(KazumiRuleEngine.chapterUrl(rule, item.src), KazumiRuleEngine.headers(rule))
+                val html = kotlinx.coroutines.withTimeout(AnimeChapterTimeoutMs) {
+                    kotlinx.coroutines.withContext(Dispatchers.IO) {
+                        fetchText(KazumiRuleEngine.chapterUrl(rule, item.src), KazumiRuleEngine.headers(rule), direct = rule.directConnection)
+                    }
+                }
                 val roads = KazumiRuleEngine.parseChapters(html, rule, item.src)
                 if (roads.isEmpty()) AnimeDetailUi(item, error = "没有找到剧集（规则可能已失效）")
                 else AnimeDetailUi(item, roads = roads, road = preferredRoad.coerceIn(0, roads.size - 1))
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                AnimeDetailUi(item, error = "读取选集超时（加载失败 · 点按重试）")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -488,11 +609,13 @@ class PluginRepository private constructor(private val app: Context) {
      * d9：打开动漫详情。[title] 是要搜的片名（只把片名发给规则站点）；[pinnedItem] 不为空时（继续观看 / 搜索结果）
      * 这条规则直接用它、不再搜索，其余规则照常后台搜索作为「其他源」。每条规则一张卡，结果到一个更新一个。
      */
-    fun openAnimeSubject(title: String, subject: BangumiSubject? = null, pinnedItem: AnimeSearchItem? = null, preferredRoad: Int = 0) {
+    fun openAnimeSubject(title: String, subject: BangumiSubject? = null, pinnedItem: AnimeSearchItem? = null, preferredRoad: Int = 0, aliases: List<String> = emptyList()) {
         val keyword = title.trim()
         subjectJobs.forEach { it.cancel() }
-        val rules = SearchSpeed.ordered(_rules.value.filter { it.enabled || it.rule.name == pinnedItem?.ruleName }.map { it.rule }) { "a|${it.name}" }
-            .sortedByDescending { it.name == pinnedItem?.ruleName }
+        val subjectAliases = (aliases + listOfNotNull(subject?.name, subject?.nameCn)).map { it.trim() }
+            .filter { it.isNotEmpty() && it != keyword }.distinct()
+        val rules = PreferredSources.order(keyword, SearchSpeed.ordered(_rules.value.filter { it.enabled || it.rule.name == pinnedItem?.ruleName }.map { it.rule }) { "a|${it.name}" }
+            .sortedByDescending { it.name == pinnedItem?.ruleName }) { "a:${it.name}" }
         _animeSubject.value = AnimeSubjectUi(
             title = keyword,
             subject = subject,
@@ -513,21 +636,27 @@ class PluginRepository private constructor(private val app: Context) {
                         else -> {
                             var captcha = false
                             val item = pinned ?: run {
-                                val parse = KazumiRuleEngine.parseSearch(searchText(rule, keyword), rule)
-                                captcha = parse.captcha
-                                bestAnimeMatch(keyword, parse.items)
+                                val (hit, sawCaptcha) = matchAnimeRule(rule, keyword, subjectAliases)
+                                captcha = sawCaptcha
+                                hit
                             }
                             if (item == null) AnimeSourceState(rule.name, loading = false, captcha = captcha)
                             else {
                                 // 先把「找到了」放出去（卡片立即出现标题），再读线路与选集。
                                 publishSource(keyword, AnimeSourceState(rule.name, loading = true, item = item))
                                 val roads = KazumiRuleEngine.parseChapters(
-                                    fetchText(KazumiRuleEngine.chapterUrl(rule, item.src), KazumiRuleEngine.headers(rule)), rule, item.src)
+                                    kotlinx.coroutines.withTimeout(AnimeChapterTimeoutMs) {
+                                        kotlinx.coroutines.withContext(Dispatchers.IO) {
+                                            fetchText(KazumiRuleEngine.chapterUrl(rule, item.src), KazumiRuleEngine.headers(rule))
+                                        }
+                                    }, rule, item.src)
                                 if (roads.isEmpty()) AnimeSourceState(rule.name, loading = false, item = item, error = "没有读到剧集")
                                 else AnimeSourceState(rule.name, loading = false, item = item, roads = roads)
                             }
                         }
                     }
+                } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                    AnimeSourceState(rule.name, loading = false, item = pinned, error = "加载失败 · 点按重试")
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -565,14 +694,21 @@ class PluginRepository private constructor(private val app: Context) {
         publishSource(keyword, AnimeSourceState(ruleName))
         subjectJobs = subjectJobs + scope.launch {
             val state = try {
-                val parse = KazumiRuleEngine.parseSearch(requestSearch(rule, keyword), rule)
-                val item = bestAnimeMatch(keyword, parse.items)
-                if (item == null) AnimeSourceState(ruleName, loading = false, captcha = parse.captcha)
+                val subjectAliases = listOfNotNull(ui.subject?.name, ui.subject?.nameCn).map { it.trim() }
+                    .filter { it.isNotEmpty() && it != keyword }.distinct()
+                val (item, captcha) = matchAnimeRule(rule, keyword, subjectAliases)
+                if (item == null) AnimeSourceState(ruleName, loading = false, captcha = captcha)
                 else {
                     val roads = KazumiRuleEngine.parseChapters(
-                        fetchText(KazumiRuleEngine.chapterUrl(rule, item.src), KazumiRuleEngine.headers(rule)), rule, item.src)
+                        kotlinx.coroutines.withTimeout(AnimeChapterTimeoutMs) {
+                            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                                fetchText(KazumiRuleEngine.chapterUrl(rule, item.src), KazumiRuleEngine.headers(rule))
+                            }
+                        }, rule, item.src)
                     AnimeSourceState(ruleName, loading = false, item = item, roads = roads, error = if (roads.isEmpty()) "没有读到剧集" else null)
                 }
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                AnimeSourceState(ruleName, loading = false, error = "加载失败 · 点按重试")
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 AnimeSourceState(ruleName, loading = false, error = e.readable())
             }
@@ -580,35 +716,41 @@ class PluginRepository private constructor(private val app: Context) {
         }
     }
 
-    fun playAnime(item: AnimeSearchItem, roads: List<AnimeRoad>, road: Int, episode: Int, pinned: Boolean = false) {
+    fun playAnime(
+        item: AnimeSearchItem, roads: List<AnimeRoad>, road: Int, episode: Int,
+        pinned: Boolean = false, fromStart: Boolean = false, artwork: EpisodeArtwork = EpisodeArtwork(item.name),
+    ) {
         val history = _animeHistory.value.firstOrNull { it.id == animeHistoryId(item.ruleName, item.src) }
-        val resume = if (history != null && history.road == road && history.episode == episode &&
+        val resume = if (!fromStart && history != null && history.road == road && history.episode == episode &&
             (history.durationMs <= 0 || history.positionMs < history.durationMs - 5_000)) history.positionMs else 0L
         // beta 10：跨源进度优先（同一作品同一集在别的源 / 线路上看到哪，这里就从哪接着播，回退 3 秒）。
-        val shared = roads.getOrNull(road)?.episodes?.getOrNull(episode)?.let { EpisodeProgress.resumeAt(item.name, it.name, roads[road].episodes.size) } ?: 0L
-        _animePlay.value = AnimePlayRequest(item, roads, road, episode, if (shared > 0) shared else resume, pinned = pinned)
+        val shared = if (fromStart) 0L else roads.getOrNull(road)?.episodes?.getOrNull(episode)?.let { EpisodeProgress.resumeAt(item.name, it.name, roads[road].episodes.size) } ?: 0L
+        _animePlay.value = AnimePlayRequest(item, roads, road, episode, if (fromStart) 0L else if (shared > 0) shared else resume,
+            pinned = pinned, fromStart = fromStart, artwork = artwork)
     }
 
     /** d19：自动选线路 / 自动换线路胜出后，把请求改到那条线路（不换 token，播放页不重来）。 */
     fun setAnimeRoadSilently(road: Int, episode: Int, resumeMs: Long) {
         val current = _animePlay.value ?: return
         if (road !in current.roads.indices) return
-        _animePlay.value = current.copy(road = road, episode = episode, resumeMs = resumeMs)
+        _animePlay.value = current.copy(road = road, episode = episode, resumeMs = resumeMs, fromStart = false)
     }
 
     fun switchEpisode(episode: Int) {
         val current = _animePlay.value ?: return
         val count = current.roads.getOrNull(current.road)?.episodes?.size ?: return
         if (episode !in 0 until count) return
-        _animePlay.value = current.copy(episode = episode, resumeMs = 0L, token = System.nanoTime(), pinned = false)
+        _animePlay.value = current.copy(episode = episode, resumeMs = 0L, token = System.nanoTime(), pinned = false, fromStart = false)
     }
 
     fun recordAnimeProgress(request: AnimePlayRequest, positionMs: Long, durationMs: Long) {
+        if (com.hongguo.android.DiemuPrefs.incognito) return
         val episode = request.roads.getOrNull(request.road)?.episodes?.getOrNull(request.episode) ?: return
         val entry = AnimeHistoryEntry(request.item.ruleName, request.item.name, request.item.src, request.road, request.episode,
             episode.name, positionMs, durationMs, System.currentTimeMillis())
         EpisodeProgress.record(request.item.name, episode.name, request.roads.getOrNull(request.road)?.episodes?.size ?: 1, positionMs, durationMs)
         _animeHistory.update { list -> (listOf(entry) + list.filterNot { it.id == entry.id }).take(MAX_HISTORY) }
+        com.hongguo.android.RecentContinueStore.record(app, request.item.name, episode.name, positionMs, durationMs, request.item.cover)
         scope.launch { persistAnimeHistory() }
     }
 
@@ -643,9 +785,10 @@ class PluginRepository private constructor(private val app: Context) {
 
     private suspend fun fetchSearchTimed(rule: KazumiRule, keyword: String): String {
         val start = System.currentTimeMillis()
+        ruleQueryAt[rule.name] = start
         try {
             val text = SearchSpeed.requests.withPermit {
-                kotlinx.coroutines.withTimeout(SearchSpeed.SourceTimeoutMs) { kotlinx.coroutines.runInterruptible { requestSearch(rule, keyword) } }
+                kotlinx.coroutines.withTimeout(SearchSpeed.SourceTimeoutMs) { kotlinx.coroutines.runInterruptible(Dispatchers.IO) { requestSearch(rule, keyword) } }
             }
             SearchSpeed.record("a|${rule.name}", System.currentTimeMillis() - start, true)
             SearchSpeed.put("a|${rule.name}|$keyword", text)
@@ -661,22 +804,32 @@ class PluginRepository private constructor(private val app: Context) {
 
     private fun requestSearch(rule: KazumiRule, keyword: String): String {
         val request = KazumiRuleEngine.searchRequest(rule, keyword)
-        return if (request.method == "POST") {
-            val form = FormBody.Builder().apply { request.form.forEach { (k, v) -> add(k, v) } }.build()
-            fetchText(request.url, KazumiRuleEngine.headers(rule), form)
-        } else fetchText(request.url, KazumiRuleEngine.headers(rule))
+        val headers = KazumiRuleEngine.headers(rule)
+        val direct = rule.directConnection
+        return when {
+            request.jsonBody != null -> fetchText(request.url, headers + mapOf("Content-Type" to "application/json"), null, direct, jsonBody = request.jsonBody)
+            request.method == "POST" -> {
+                val form = FormBody.Builder().apply { request.form.forEach { (k, v) -> add(k, v) } }.build()
+                fetchText(request.url, headers, form, direct)
+            }
+            else -> fetchText(request.url, headers, null, direct)
+        }
     }
 
-    fun fetchText(url: String, headers: Map<String, String>, form: FormBody? = null): String {
+    fun fetchText(url: String, headers: Map<String, String>, form: FormBody? = null, direct: Boolean = false, jsonBody: String? = null): String {
         val builder = Request.Builder().url(url)
         if (headers.keys.none { it.equals("User-Agent", true) }) builder.header("User-Agent", KazumiRuleEngine.DEFAULT_USER_AGENT)
         headers.forEach { (k, v) -> builder.header(k, v) }
-        if (form != null) builder.post(form)
-        http.newCall(builder.build()).execute().use { response ->
+        if (jsonBody != null) builder.post(jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType()))
+        else if (form != null) builder.post(form)
+        val request = builder.build()
+        val client = if (direct) directHttp else http
+        // 网络层失败（含开 VPN / 系统代理时）自动换 NO_PROXY 直连重试一次；HTTP 错误不重试。
+        return DirectFallback.execute(client, request) { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             val body = response.body ?: throw IOException("内容为空")
             val bytes = body.bytes()
-            return decodeText(bytes, body.contentType()?.charset())
+            decodeText(bytes, body.contentType()?.charset())
         }
     }
 
@@ -688,8 +841,13 @@ class PluginRepository private constructor(private val app: Context) {
             _rules.value = (0 until array.length()).mapNotNull { i ->
                 val o = array.getJSONObject(i)
                 runCatching {
-                    InstalledRule(KazumiRuleEngine.parseRule(o.getString("rule")), o.optBoolean("enabled", true),
-                        o.optString("repoUrl"), o.optString("sourceUrl"), o.optLong("installedAt"))
+                    val rule = KazumiRuleEngine.parseRule(o.getString("rule"))
+                    val repoUrl = o.optString("repoUrl")
+                    // 老版本存下的 rules.json 没有 builtin 字段：按「内置仓库 + v1 自动安装名单」推断。
+                    val builtin = if (o.has("builtin")) o.optBoolean("builtin", false)
+                        else BuiltinSources.isLegacyBuiltinRule(rule.name, repoUrl)
+                    InstalledRule(rule, o.optBoolean("enabled", true), repoUrl, o.optString("sourceUrl"),
+                        o.optLong("installedAt"), builtin = builtin)
                 }.getOrNull()
             }
         }
@@ -715,7 +873,7 @@ class PluginRepository private constructor(private val app: Context) {
     private suspend fun persistRules() = writeJson("rules.json", JSONArray().apply {
         _rules.value.forEach { r ->
             put(JSONObject().put("rule", r.rule.rawJson).put("enabled", r.enabled).put("repoUrl", r.repoUrl)
-                .put("sourceUrl", r.sourceUrl).put("installedAt", r.installedAt))
+                .put("sourceUrl", r.sourceUrl).put("installedAt", r.installedAt).put("builtin", r.builtin))
         }
     }.toString())
 
@@ -759,6 +917,8 @@ class PluginRepository private constructor(private val app: Context) {
         private const val KEY_DEFAULT_REC = "home_default_recommend_v1"
         private const val KEY_HOME_VISITS = "home_source_visits"
         private const val KEY_AUTO_CHECK = "repo_auto_check_at"
+        // v7 曾经因为 assets 路径缺 builtin_sources/ 前缀导致内置规则一条都没装上，装一次补上（只补一次）。
+        private const val KEY_RULE_REPAIR_V7 = "builtin_rule_repair_v7"
         private const val MAX_HISTORY = 200
         private const val HOUR_MS = 3_600_000L
         private const val DAY_MS = 24 * HOUR_MS
@@ -814,11 +974,6 @@ private object WebViewCookieJar : CookieJar {
     }
 }
 
-/** d9：规则搜索结果里挑和片名最像的一条（相似度同 Bangumi 匹配）；都不像时取第一条（规则站点的片名常带季数后缀）。 */
-internal fun bestAnimeMatch(title: String, items: List<AnimeSearchItem>): AnimeSearchItem? {
-    if (items.isEmpty()) return null
-    // beta 10：再用本地模糊同名（季号、缩写子序列、编辑距离）兜底，取两者较高。
-    val scored = items.map { it to maxOf(BangumiParser.similarity(title, it.name), TitleDedup.fuzzy(title, it.name)) }
-    val best = scored.maxByOrNull { it.second }!!
-    return if (best.second > 0.3) best.first else items.first()
-}
+/** d9：规则搜索结果里挑和片名最像的一条；beta 11 起改走「宽搜 + 严配」硬过滤（宁可暂无，绝不错配）。 */
+internal fun bestAnimeMatch(title: String, items: List<AnimeSearchItem>): AnimeSearchItem? =
+    SearchMatch.bestMatch(title, "", items, { it.name }, { "" })

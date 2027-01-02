@@ -31,6 +31,10 @@ data class BangumiSubject(
     val airDate: String,
     /** 搜索结果里的播出平台（TV / WEB / OVA / 剧场版 …），日历条目里没有。 */
     val platform: String = "",
+    /** 放送星期（1=周一 … 7=周日；日历条目有，搜索没有为 0）。 */
+    val airWeekday: Int = 0,
+    /** 总集数（没有为 0）。 */
+    val eps: Int = 0,
 ) {
     val title: String get() = nameCn.ifBlank { name }
 }
@@ -57,6 +61,8 @@ object BangumiParser {
             summary = o.optString("summary").trim(),
             airDate = o.optString("air_date").ifBlank { o.optString("date") }.trim(),
             platform = o.optString("platform").trim(),
+            airWeekday = o.optInt("air_weekday", 0).coerceIn(0, 7),
+            eps = o.optInt("eps", o.optInt("total_episodes", 0)).coerceAtLeast(0),
         )
     }
 

@@ -23,6 +23,7 @@ internal class WatchTimeTracker(
     private val elapsedMillis: () -> Long,
     private val localNow: () -> ZonedDateTime,
     private val scope: CoroutineScope,
+    private val canRecord: () -> Boolean = { !DiemuPrefs.incognito },
 ) {
     constructor(store: WatchStatsStore) : this(
         store::addMillis, store::flush, store::clear, SystemClock::elapsedRealtime,
@@ -50,7 +51,7 @@ internal class WatchTimeTracker(
 
         fun update(playing: Boolean, hasMedia: Boolean, visible: Boolean, seeking: Boolean) {
             if (current !== this) return
-            val watching = playing && hasMedia && visible && !seeking
+            val watching = playing && hasMedia && visible && !seeking && canRecord()
             if (watching && startedAt == null) {
                 startedAt = elapsedMillis()
                 checkpointJob = scope.launch {
@@ -85,7 +86,7 @@ internal class WatchTimeTracker(
             val now = elapsedMillis()
             startedAt = now
             val duration = now - start
-            if (duration <= 0L) return
+            if (duration <= 0L || !canRecord()) return
             needsFlush = true
 
             // Wall time only assigns the monotonic duration to local calendar days.

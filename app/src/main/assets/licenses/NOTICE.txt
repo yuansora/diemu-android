@@ -1,11 +1,11 @@
 # Sources and notices
 
-This Android application is distributed under GPL-3.0-only. See LICENSE.
+Diemu (叠幕) is a fork of https://github.com/OOIUa/hongguo-android and is distributed under GPL-3.0-only. See LICENSE and the accompanying GPL-3.0.txt.
 
 The protocol and media core are adapted from sunnysky123/hongguo-web:
 
 - Java baseline: v1.0.7, commit a54a5de88c77ea81b8d5d39bdfec51cecebb40c3.
-- Current behavior reference: v1.1.4, commit 71d25c2e23c2663d9bc7f1e52a4ed44fd878050b.
+- Behavior reference for the original port: v1.1.4, commit 71d25c2e23c2663d9bc7f1e52a4ed44fd878050b.
 - Source: https://github.com/sunnysky123/hongguo-web
 - Copyright (c) 2026 sunnysky123. The upstream MIT notice is preserved in app/src/main/assets/licenses/hongguo-web-MIT.txt.
 
@@ -15,9 +15,21 @@ Upstream PureSign, Sm3 and WebSource identify jackotom/hongguo-drama as an imple
 
 Android adaptations replace desktop configuration, console handling, HTTP service routing, process launching and FFmpeg invocation. The Android application calls the protocol and media core in its own process and reads prepared media as local files.
 
-AndroidX, Kotlin, Kotlin Coroutines and Coil are used as build/runtime dependencies. Their original dependency metadata and license notices remain applicable. The Gradle wrapper is from Gradle 8.13.
+## Android dependencies and build tools
 
-Complete application source, build scripts and modifications accompany the test APK in this project directory. No signing private key, local SDK configuration or build cache is part of the source distribution.
+The app uses the following libraries and modules. See app/build.gradle.kts for the dependency declarations and the original projects for their notices.
+
+- COUI (https://github.com/suqi8/coui): coui-ui-android, coui-preference-android, coui-icons-android, coui-blur-android, coui-squircle-android, coui-navigation3-ui-android and coui-nav-android.
+- AndroidX: activity-compose, lifecycle-viewmodel-compose, lifecycle-runtime-compose, navigation3-runtime-android and navigationevent-compose-android.
+- Jetpack Compose: ui, ui-tooling-preview, foundation and material3. The compose-bom platform supplies version constraints.
+- AndroidX Media3: media3-exoplayer, media3-exoplayer-hls, media3-ui and media3-effect.
+- Kotlin, kotlinx-coroutines-android, coil-compose, OkHttp, Okio and Gson.
+- jsoup (MIT; see jsoup-MIT.txt) and Sentry Android Core (sentry-android-core, MIT; https://github.com/getsentry/sentry-java).
+- desugar_jdk_libs (GPL version 2 with the Classpath Exception; https://github.com/google/desugar_jdk_libs).
+
+The Gradle wrapper targets Gradle 9.8.2. Test and debug dependencies include junit:junit, org.json:json, MockWebServer, kotlinx-coroutines-test, Robolectric, androidx.test.ext:junit, androidx.test:runner, androidx.test:rules, espresso-core, ui-test-junit4, ui-tooling and ui-test-manifest.
+
+For further attribution and historical revisions, see THIRD_PARTY_NOTICES.md in the source tree.
 
 ## Personal account integration (0.6.0)
 
@@ -34,7 +46,7 @@ The native account protocol in `app/src/main/java/com/hongguo/account/protocol/`
 
 Original authors' copyrights and SPDX notices are retained. The Compose account UI, encrypted account state, lifecycle isolation and durable progress scheduling are adapted or implemented for this application. No private account samples, credentials, proprietary desktop binaries or unlicensed account implementations are bundled.
 
-Additional runtime dependencies: OkHttp 4.12.0 and Okio (Apache-2.0), Bouncy Castle bcprov-jdk18on 1.79 (MIT). The upstream notices and license texts are included under `app/src/main/assets/licenses/` and in corresponding source. org.json, MockWebServer and kotlinx-coroutines-test are used only for JVM tests; Android supplies its built-in JSON implementation.
+The former direct dependency on Bouncy Castle bcprov-jdk18on has been removed. Bouncy-Castle-LICENSE.html remains in the assets for historical reference.
 
 ## Playback recovery (0.7.2)
 
@@ -49,4 +61,22 @@ On 2026-10-27 the upstream playback endpoint began rejecting per-request synthet
 
 Local changes: the registered identity (device_id / iid / cdid only) is kept in process memory and is fully separate from the personal account module; no device token, cookie or raw response is stored. Successful registration is shared by playback, prefetch and retries; a failed registration is reused only for a 30-second cooldown instead of until process restart, because an Android process may first play while offline and then stay resident.
 
-Plugin video sources (sync17-d7): the anime rule engine is compatible with the rule format of Predidit/Kazumi (GPL-3.0, https://github.com/Predidit/Kazumi) and re-implements its XPath rule behaviour in Kotlin. No rules, rule repositories, IPTV playlists or EPG URLs are bundled. jsoup 1.18.3 (MIT, see jsoup-MIT.txt) and AndroidX Media3 HLS 1.8.0 (Apache-2.0) are used for this feature.
+## Additional code and references
+
+- LiuWQ0809/hongguo-android: playback recovery.
+- Xanerix/guoapp: recommendation data structures.
+- N3urda/hongguoTV: video model handling.
+- jycao2/hongguoTV: on-screen comments.
+- Amor5207/lvguo-core: episode and comment formats.
+- OOIUa/hongguo-ios: guest playback and episode comments.
+
+## Plugin video sources
+
+The anime rule engine implements the rule format and XPath parsing behavior of Predidit/Kazumi (GPL-3.0, https://github.com/Predidit/Kazumi). It uses jsoup for HTML parsing and AndroidX Media3 for HLS playback.
+
+The app includes video source entries and selected rule snapshots. See assets/builtin_sources/manifest.json for the source indexes and assets/builtin_sources/rules/ for the bundled files. The rule repositories are separate from the Kazumi client. Refer to each repository for its own licensing and attribution terms:
+
+- https://github.com/Predidit/KazumiRules
+- https://github.com/AzlmZ-del/Kazumi-Plus-Rules
+- https://github.com/violetACER/kazumirules
+- https://github.com/zhongcrazyx/kazumi-rules

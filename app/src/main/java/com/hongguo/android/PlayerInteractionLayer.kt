@@ -478,6 +478,9 @@ internal fun PlayerInteractionLayer(
                         try {
                             while (true) {
                                 val event = awaitPointerEvent()
+                                // The hold handler sees moves in Initial. Keep the parent pager
+                                // from taking any remaining drift after that handler stops.
+                                if (holding) event.changes.forEach { it.consume() }
                                 if (event.changes.none { it.pressed }) break
                             }
                         } finally { releaseHold() }

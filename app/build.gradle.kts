@@ -31,6 +31,14 @@ android {
         val sentryDsn = rootProject.file("local.properties").takeIf { it.exists() }?.readLines()
             ?.firstOrNull { it.trim().startsWith("SENTRY_DSN=") }?.substringAfter("=")?.trim().orEmpty()
         buildConfigField("String", "SENTRY_DSN", "\"" + sentryDsn.replace("\"", "") + "\"")
+        // 下一包：TMDB / Supabase 的密钥同样只从本机 local.properties 注入 BuildConfig（不进 git）；
+        // 没有配置时为空串，App 里对应功能优雅隐藏 / 提示，不崩溃。
+        fun localProperty(name: String): String = rootProject.file("local.properties").takeIf { it.exists() }?.readLines()
+            ?.firstOrNull { it.trim().startsWith("$name=") }?.substringAfter("=")?.trim().orEmpty()
+        fun buildConfigString(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+        buildConfigField("String", "TMDB_ACCESS_TOKEN", buildConfigString(localProperty("TMDB_ACCESS_TOKEN")))
+        buildConfigField("String", "SUPABASE_URL", buildConfigString(localProperty("SUPABASE_URL")))
+        buildConfigField("String", "SUPABASE_ANON_KEY", buildConfigString(localProperty("SUPABASE_ANON_KEY")))
     }
     // 改名「叠幕」：同一份源码出两个 App。
     // hongguo = 红果桥接版（原包名，覆盖安装保留数据，多一个只给同签名叠幕读的记录导出 provider）；
@@ -46,7 +54,6 @@ android {
             manifestPlaceholders["libraryExportEnabled"] = "true"
             buildConfigField("boolean", "LAUNCH_SPLASH", "false")
             buildConfigField("boolean", "TV_UI", "true")
-            buildConfigField("boolean", "HONGGUO_UPDATES", "true")
             buildConfigField("boolean", "DIEMU_BRAND", "false")
             versionNameSuffix = "-d14"
         }
@@ -59,7 +66,6 @@ android {
             buildConfigField("boolean", "LAUNCH_SPLASH", "true")
             // d11「把TV模式删了」：叠幕只有手机界面（不跳 TvActivity、设置里没有「界面模式」），也不拿红果的 release 做更新比较。
             buildConfigField("boolean", "TV_UI", "false")
-            buildConfigField("boolean", "HONGGUO_UPDATES", "false")
             // d12：叠幕品牌（我的/关于/空状态等不再出现红果 logo 与「红果账号」文案）。
             buildConfigField("boolean", "DIEMU_BRAND", "true")
             // d13（用户 15:03「改版本号为0.01 …版本号后加上 beta N 的后缀」）：叠幕自己的版本号。
@@ -135,6 +141,8 @@ dependencies {
     // sync17-d7：插件源。电视直播多为 HLS（m3u8），Media3 的 HLS 模块；动漫规则的 XPath 用 jsoup（HTML → W3C DOM）
     // + 平台自带的 javax.xml.xpath（XPath 1.0）。
     implementation("androidx.media3:media3-exoplayer-hls:1.8.0")
+    // 播放器 Phase 2：动漫超清锐化（Media3 SeparableConvolution 轻量锐化 shader，默认关，开关打开才创建 GL 后期）。
+    implementation("androidx.media3:media3-effect:1.8.0")
     implementation("org.jsoup:jsoup:1.18.3")
     // beta 10：Sentry（只用 sentry-android-core：Java/Kotlin 崩溃、ANR、自定义事件、性能 span；不带 NDK 原生库，包体只加几百 KB）。
     implementation("io.sentry:sentry-android-core:8.69.1")
@@ -146,22 +154,19 @@ dependencies {
         exclude(group = "com.google.errorprone", module = "error_prone_annotations") // 只是注解，运行期不需要
     }
     // 上游 v0.9.x 已不再使用 BouncyCastle（bcprov），随上游移除。
-    // COUI 2.1.0（ColorOS 17 设计组件，Maven Central，group 为
-    // io.github.suqi8.coui.kmp——注意是点不是横杠，coui-kmp 这个 group 不存在）。
-    // 2.1.0 是唯一覆盖 phase9 反编译里全部 104 个 COUI import 的版本：
-    // 1.1.0 缺 31 个（含整个 effect 包和 COUIThemeColors），2.0.0 缺
-    // COUIFlingBehaviorKt。见 PORTING_NOTES.md。
-    implementation("io.github.suqi8.coui.kmp:coui-ui-android:2.3.0")
-    implementation("io.github.suqi8.coui.kmp:coui-preference-android:2.3.0")
-    implementation("io.github.suqi8.coui.kmp:coui-icons-android:2.3.0")
-    implementation("io.github.suqi8.coui.kmp:coui-blur-android:2.3.0")
-    implementation("io.github.suqi8.coui.kmp:coui-squircle-android:2.3.0")
+    // COUI 的控件、材质和导航同步升级，避免不同模块混用版本。
+    val couiVersion = "2.3.0"
+    implementation("io.github.suqi8.coui.kmp:coui-ui-android:$couiVersion")
+    implementation("io.github.suqi8.coui.kmp:coui-preference-android:$couiVersion")
+    implementation("io.github.suqi8.coui.kmp:coui-icons-android:$couiVersion")
+    implementation("io.github.suqi8.coui.kmp:coui-blur-android:$couiVersion")
+    implementation("io.github.suqi8.coui.kmp:coui-squircle-android:$couiVersion")
     // COUI 第二十四轮：页面栈改用 COUI 官方示例 app 同款的 coui-navigation3-ui NavDisplay
     // （example/shared/build.gradle.kts:71–74，版本同 gradle/libs.versions.toml:10–11）。
-    implementation("io.github.suqi8.coui.kmp:coui-navigation3-ui-android:2.3.0")
+    implementation("io.github.suqi8.coui.kmp:coui-navigation3-ui-android:$couiVersion")
     // sync10：预测性返回用 COUI 自带的 PredictiveBackHandler（coui-nav gesture/PredictiveBackHandler.kt），
     // 供 NavDisplay 管不到的更新卡全屏收起、继续追剧播放器容器变换使用。
-    implementation("io.github.suqi8.coui.kmp:coui-nav-android:2.3.0")
+    implementation("io.github.suqi8.coui.kmp:coui-nav-android:$couiVersion")
     implementation("androidx.navigation3:navigation3-runtime-android:1.1.4")
     implementation("androidx.navigationevent:navigationevent-compose-android:1.1.2")
     testImplementation("junit:junit:4.13.2")

@@ -108,7 +108,7 @@ internal object GuideScenes {
     private fun MutableList<GuidePrim>.cacheScene(t: Float) {
         add(GuidePrim.Rect(20f, 22f, 260f, 284f, 20f, GuideInk.Card))
         add(GuidePrim.Label("离线缓存", 36f, 56f, 15f, GuideInk.Ink, 1f, bold = true, center = false))
-        add(GuidePrim.Label("下载管理", 264f, 56f, 12f, GuideInk.Accent, 1f, center = false, end = true))
+        add(GuidePrim.Label("设置 → 下载", 264f, 56f, 12f, GuideInk.Accent, 1f, center = false, end = true))
         val reset = ease(t, 4100f, 350f)
         for (i in 0 until 4) {
             val y = 76f + i * 56f

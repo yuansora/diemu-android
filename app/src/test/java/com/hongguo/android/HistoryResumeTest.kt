@@ -10,6 +10,23 @@ class HistoryResumeTest {
     private val episodes = listOf(Episode("e1", 1, ""), Episode("e2", 2, ""), Episode("e3", 3, ""))
     private val watched = LibraryEntry(DramaCard("s", "短剧", "", 3, ""), "e2", 2, 12_000)
 
+    @Test fun watchCaptionsAdvanceOnlyAfterCompletion() {
+        assertEquals("第 2 集 / 共 3 集", watched.watchProgressCaption())
+        assertEquals("接着看第 3 集 / 共 3 集", watched.copy(completed = true).watchProgressCaption())
+        val last = watched.copy(episodeId = "e3", episodeIndex = 3)
+        assertEquals("第 3 集 / 共 3 集", last.watchProgressCaption())
+        assertEquals("已看完 / 共 3 集", last.copy(completed = true).watchProgressCaption())
+        assertEquals("共 3 集", LibraryEntry(watched.card).watchProgressCaption())
+        assertEquals("第 2 集", watched.copy(card = watched.card.copy(episodeCount = 0)).watchProgressCaption())
+    }
+
+    @Test fun annualReportUsesTheSameEpisodeNumberAsHistory() {
+        val entries = AnnualReportBuilder.entries(listOf(watched), emptyList(), emptyList())
+        assertEquals("第 2 集", entries.single().episodeName)
+        val report = AnnualReportBuilder.build(1970, WatchStatsSnapshot(), entries, java.time.ZoneOffset.UTC)
+        assertEquals(2, report.episodesCount)
+    }
+
     @Test fun resumesAtTheLastPositionEvenWhenTheEpisodeIdChanged() {
         assertEquals(HistoryResume(1, 12_000, false), historyResume(episodes, watched))
         assertEquals(HistoryResume(1, 12_000, false), historyResume(episodes, watched.copy(episodeId = "old-id")))

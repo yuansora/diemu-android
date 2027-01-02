@@ -1,0 +1,9 @@
+<resources>
+    <string name="detail_more_actions">More</string>
+    <string name="detail_switch_road">Switch stream</string>
+    <string name="detail_current_road">Current stream</string>
+    <string name="detail_road_number">Stream %1$d</string>
+    <string name="detail_refresh_source">Refresh sources</string>
+    <string name="detail_copy_title">Copy title</string>
+    <string name="detail_copy_failed">Could not copy title</string>
+</resources>

@@ -1,6 +1,11 @@
 package com.hongguo.android.plugin
 
+import com.hongguo.android.ui.coui.couiHorizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.draw.clip
+import com.hongguo.android.ui.couiClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -82,6 +87,7 @@ internal fun AnimeBrowseScreen(model: HongguoViewModel, kind: PluginPageKind) {
     val history by repo.animeHistory.collectAsStateWithLifecycle()
     val search by repo.animeSearch.collectAsStateWithLifecycle()
     val loaded by repo.loaded.collectAsStateWithLifecycle()
+    val channels by repo.animeChannels.collectAsStateWithLifecycle()
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -97,6 +103,7 @@ internal fun AnimeBrowseScreen(model: HongguoViewModel, kind: PluginPageKind) {
     val contentList = rememberLazyListState()
     val resultList = rememberLazyListState()
     val enabledRules = rules.filter { it.enabled }
+    LaunchedEffect(loaded, enabledRules) { if (loaded && enabledRules.isNotEmpty()) repo.probeAnimeChannels() }
     val submit: (String) -> Unit = { text ->
         keyboard?.hide(); focus.clearFocus()
         if (text.isNotBlank()) repo.searchAnime(text, scopeRule)
@@ -146,6 +153,31 @@ internal fun AnimeBrowseScreen(model: HongguoViewModel, kind: PluginPageKind) {
                             PluginEmptyState("还没有动漫规则", "在「源管理」里导入 Kazumi 兼容规则（粘贴 JSON、规则地址或规则仓库地址）后，就能在这里搜索和观看。", onOpenSources = openSources)
                         }
                     } else {
+                        if (channels.isNotEmpty()) item(key = "channels") {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag("anime_channels")) {
+                                Text("频道", Modifier.padding(horizontal = 16.dp), style = COUITheme.textStyles.bodyS, color = COUITheme.colorScheme.labelSecondary)
+                                Row(Modifier.fillMaxWidth().couiHorizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    channels.forEach { channel ->
+                                        Text(
+                                            channel,
+                                            color = COUITheme.colorScheme.labelPrimary,
+                                            style = COUITheme.textStyles.bodyM,
+                                            modifier = Modifier
+                                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                                                .background(COUITheme.colorScheme.container4)
+                                                .couiClickable {
+                                                    query = channel
+                                                    searching = true
+                                                    repo.searchAnime(channel, scopeRule)
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                                .testTag("anime_channel_$channel"),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         animeHistoryItems(history.take(10), repo) { entry ->
                             openItem(AnimeSearchItem(entry.ruleName, entry.title, entry.src), entry.road)
                         }
@@ -480,19 +512,22 @@ private fun ScopedPluginSearch(query: String, model: HongguoViewModel, source: H
     val vodSearch by vod.search.collectAsStateWithLifecycle()
     val sourceKey = source.encode()
     val keyword = query.trim()
+    // 详情返回时列表项会重新进入组合。只复用本次搜索仍在仓库里的那一行，避免重置滚动位置。
+    val anime = animeSearch.results[source.id].takeIf { source.kind == HomeSourceKind.ANIME && animeSearch.query == keyword }
+    val vodRow = vodSearch.results[source.id].takeIf { source.kind == HomeSourceKind.VOD && vodSearch.query == keyword }
+    var submitted by rememberSaveable(sourceKey, keyword) { mutableStateOf(false) }
     LaunchedEffect(keyword, sourceKey) {
-        if (keyword.isBlank()) return@LaunchedEffect
+        if (keyword.isBlank() || (submitted && (anime != null || vodRow != null))) return@LaunchedEffect
         when (source.kind) {
             HomeSourceKind.ANIME -> repo.searchAnime(keyword, onlyRule = source.id)
             HomeSourceKind.VOD -> vod.searchVod(keyword, onlySite = source.id)
             HomeSourceKind.DRAMA, HomeSourceKind.RECOMMEND -> Unit
         }
+        submitted = true
     }
     var captchaRule by remember { mutableStateOf<String?>(null) }
     // 当前这个源的一行状态（换关键词后旧结果不显示）。
     data class ScopeRow(val loading: Boolean, val error: String?, val captcha: Boolean, val count: Int)
-    val anime = animeSearch.results[source.id].takeIf { source.kind == HomeSourceKind.ANIME && animeSearch.query == keyword }
-    val vodRow = vodSearch.results[source.id].takeIf { source.kind == HomeSourceKind.VOD && vodSearch.query == keyword }
     val row = when {
         anime != null -> ScopeRow(anime.loading, anime.error, anime.captcha, anime.items.size)
         vodRow != null -> ScopeRow(vodRow.loading, vodRow.error, false, vodRow.items.size)

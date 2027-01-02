@@ -69,7 +69,10 @@ class AccountUiFlowTest {
         val before = library.state.value
         compose.runOnIdle { model = ViewModelProvider(compose.activity)[AccountViewModel::class.java]; model.logout() }
         compose.onNodeWithTag("nav_mine").performClick()
-        compose.onNodeWithTag("my_account_card").performScrollTo().performClick()
+        // 第二十八轮：短剧账号入口退居 设置 → 源管理 的可选数据源行。
+        compose.onNodeWithTag("my_settings").performScrollTo().performClick()
+        compose.onNodeWithTag("settings_sources").performScrollTo().performClick()
+        compose.onNodeWithTag("source_hongguo_account").performScrollTo().performClick()
         compose.onNodeWithTag("account_screen").assertExists()
         loginMethod("手机验证码").assertIsSelected()
         loginMethod("网页登录").assertDoesNotExist()
@@ -82,6 +85,11 @@ class AccountUiFlowTest {
         assertEquals(AccountSessionStatus.SIGNED_OUT, model.state.value.sessionStatus)
         assertEquals(before, library.state.value)
         compose.onNodeWithTag("account_back").performScrollTo().performClick()
+        // 账号页从源管理打开，返回先回到源管理，再回到设置与「我的」。
+        compose.onNodeWithTag("source_manager").assertExists()
+        compose.onNodeWithTag("coui_back").performClick()
+        compose.onNodeWithTag("settings_screen").assertExists()
+        compose.onNodeWithTag("coui_back").performClick()
         compose.onNodeWithTag("my_screen").assertExists()
         compose.onNodeWithTag("nav_home").performClick()
     }

@@ -22,8 +22,9 @@ class UpdateHttpTest {
     private val repository = "sample-owner/hongguo-android"
     private val manifestUrl = "https://github.com/$repository/releases/latest/download/update.json"
     private val releaseListUrl = "https://api.github.com/repos/$repository/releases?per_page=10"
+    private val officialPackage = BuildConfig.APPLICATION_ID.removeSuffix(".uipreview")
     private val manifest = Json.stringify(mapOf(
-        "schemaVersion" to 1, "applicationId" to "com.hongguo.android", "versionCode" to 3,
+        "schemaVersion" to 1, "applicationId" to officialPackage, "versionCode" to 3,
         "versionName" to "0.3.0", "apkUrl" to "https://github.com/$repository/releases/download/v0.3.0/app.apk",
         "sha256" to "a".repeat(64), "sizeBytes" to 100, "minSdk" to 26, "notes" to "更新说明",
     )).toByteArray(Charsets.UTF_8)
@@ -193,10 +194,24 @@ class UpdateHttpTest {
         )
     }
 
+    @Test fun diemuDoesNotRetryAnOfficialLegacyReleaseThroughMirrors() = runBlocking {
+        if (!BuildConfig.DIEMU_BRAND) return@runBlocking
+        val legacy = manifest.toString(Charsets.UTF_8).replace(officialPackage, "com.hongguo.android").toByteArray()
+        var calls = 0
+        try {
+            UpdateRepository { uri -> calls++; FakeHttps(uri.toString(), 200, legacy) }
+                .check(manifestUrl, repository, UpdateSource.AUTO)
+            fail("The old app cannot update Diemu")
+        } catch (error: IOException) {
+            assertStableUpdateError(error, "UPDATE_LEGACY_RELEASE")
+        }
+        assertEquals(1, calls)
+    }
+
     @Test fun invalidMetadataIsAFailedRouteEvenWhenHttpWasSuccessful() = runBlocking {
         val badBodies = listOf(
             manifest.toString(Charsets.UTF_8).replace("a".repeat(64), "g".repeat(64)).toByteArray(),
-            manifest.toString(Charsets.UTF_8).replace("com.hongguo.android", "com.example.other").toByteArray(),
+            manifest.toString(Charsets.UTF_8).replace(officialPackage, "com.example.other").toByteArray(),
             manifest.toString(Charsets.UTF_8).replace("/$repository/releases/download/", "/other-owner/other-app/releases/download/").toByteArray(),
         )
         badBodies.forEach { bad ->

@@ -90,6 +90,12 @@ enum class AppTab {
     REC_LIST,
     // d21：页面编辑（卡皮巴拉式「编辑页面」）。
     PAGE_EDITOR,
+    // 下一包：叠幕独立账号登录页（从「我的」进入，绝不强拦首启）。
+    DIEMU_AUTH,
+    // 第 2 波：本地备份导出 / 导入 + WebDAV 同步。
+    BACKUP_SYNC,
+    // 第 3 波：年度观影报告 / 隐私说明 / 开源许可。
+    ANNUAL_REPORT, PRIVACY_POLICY, OPEN_SOURCE_LICENSES,
 }
 
 /** sync17-d7：插件源页面，返回目标记在 [HongguoViewModel] 的 pluginOrigins 里。 */
@@ -118,6 +124,7 @@ data class FeedState(
 data class HongguoUiState(
     val tab: AppTab = AppTab.HOME,
     val accountPageVisit: Long = 0,
+    val searchVisit: Long = 0,
     val homeFeed: HomeFeed = HomeFeed.GUESS,
     val home: FeedState = FeedState(),
     val category: FeedState = FeedState(),
@@ -374,7 +381,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     fun subPageChain(tab: AppTab): List<AppTab> {
         val chain = ArrayList<AppTab>()
         var current = tab
-        while (!current.isTopLevelTab() && current !in chain && chain.size < 8) {
+        while (!current.isTopLevelTab() && current !in chain) {
             chain.add(0, current)
             current = originOf(current) ?: break
         }
@@ -402,6 +409,9 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         AppTab.DOWNLOADS -> downloadsOrigin
         AppTab.DOWNLOAD_SETTINGS -> downloadSettingsOrigin
         AppTab.WATCH_STATS -> AppTab.MINE
+        AppTab.DIEMU_AUTH -> AppTab.MINE
+        AppTab.BACKUP_SYNC -> AppTab.MINE
+        AppTab.ANNUAL_REPORT, AppTab.PRIVACY_POLICY, AppTab.OPEN_SOURCE_LICENSES -> AppTab.MINE
         AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES -> myLibraryOrigin
         else -> if (tab.isPluginPage()) pluginOrigins[tab] ?: AppTab.HOME else null
     }
@@ -409,6 +419,8 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     /** sync17-d7：关闭插件源页面，回到打开它的那一页。 */
     fun closePluginPage(tab: AppTab) = navigate(pluginOrigins[tab] ?: AppTab.HOME, rememberOrigin = false)
 
+    /** 只预填片名，交给当前源的搜索框编辑，不触发短剧联想或自动提交。 */
+    fun openSearchForEditing(title: String) = navigate(AppTab.SEARCH, rememberOrigin = true, initialQuery = title.trim())
     fun closeSearch() = navigate(searchOrigin, rememberOrigin = false)
     fun closeRank() = navigate(rankOrigin, rememberOrigin = false)
     fun openNewDramaCalendar() = selectTab(AppTab.NEW_DRAMA_CALENDAR)
@@ -495,6 +507,12 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     fun openPlayHistory() = selectTab(AppTab.PLAY_HISTORY)
     fun openWatchStats() = selectTab(AppTab.WATCH_STATS)
     fun closeWatchStats() = navigate(AppTab.MINE, rememberOrigin = false)
+    fun closeBackupSync() = navigate(AppTab.MINE, rememberOrigin = false)
+    fun closeAnnualReport() = navigate(AppTab.MINE, rememberOrigin = false)
+    fun closePrivacyPolicy() = navigate(AppTab.MINE, rememberOrigin = false)
+    fun closeOpenSourceLicenses() = navigate(AppTab.MINE, rememberOrigin = false)
+    fun openDiemuAuth() = selectTab(AppTab.DIEMU_AUTH)
+    fun closeDiemuAuth() = navigate(AppTab.MINE, rememberOrigin = false)
     fun closeMyLibrary() = navigate(myLibraryOrigin, rememberOrigin = false)
     fun closeSettings() = navigate(settingsOrigin, rememberOrigin = false)
     fun closeThemeStyle() = navigate(themeOrigin, rememberOrigin = false)
@@ -613,46 +631,61 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
 
     fun selectTab(tab: AppTab) = navigate(tab, rememberOrigin = true)
 
-    fun openLibraryTab() = selectTab(state.value.libraryTabOrder.defaultTab)
+    private fun setPageOrigin(page: AppTab, from: AppTab) {
+        when (page) {
+            AppTab.SEARCH -> searchOrigin = from
+            AppTab.RANK -> rankOrigin = from
+            AppTab.NEW_DRAMA_CALENDAR -> calendarOrigin = from
+            AppTab.ACCOUNT -> accountOrigin = from
+            AppTab.SETTINGS -> settingsOrigin = from
+            AppTab.THEME_STYLE -> themeOrigin = from
+            AppTab.PLAYBACK_SETTINGS -> playbackSettingsOrigin = from
+            AppTab.ACCOUNT_SETTINGS -> accountSettingsOrigin = from
+            AppTab.STORAGE_SETTINGS -> storageSettingsOrigin = from
+            AppTab.DOWNLOADS -> downloadsOrigin = from
+            AppTab.DOWNLOAD_SETTINGS -> downloadSettingsOrigin = from
+            AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES -> {
+                if (from != AppTab.PLAY_HISTORY && from != AppTab.LOCAL_FAVORITES) myLibraryOrigin = from
+            }
+            AppTab.HISTORY, AppTab.FAVORITES -> {
+                if (from != AppTab.HISTORY && from != AppTab.FAVORITES && from != AppTab.ACCOUNT) libraryOrigin = from
+            }
+            else -> if (page.isPluginPage()) pluginOrigins[page] = from
+        }
+    }
 
-    private fun navigate(tab: AppTab, rememberOrigin: Boolean) {
+    private fun rememberPageOrigin(page: AppTab, from: AppTab) {
+        if (page == from) return
+        val chain = subPageChain(from)
+        val previous = chain.indexOf(page)
+        if (previous >= 0) {
+            // 已在栈内的搜索、下载管理等直接回到原页，不能把它的子页设为返回目标。
+            if (!page.isPluginPage()) return
+            // 同类详情只有一个实例。列表 → 旧详情 → 搜索 → 新详情时，先让搜索返回列表。
+            setPageOrigin(chain[previous + 1], originOf(page) ?: AppTab.HOME)
+        }
+        setPageOrigin(page, from)
+    }
+
+    private fun navigate(tab: AppTab, rememberOrigin: Boolean, initialQuery: String = "") {
         if (tab != AppTab.HOME) {
             clearRecommendationPreloads(includeSelected = true)
             immersivePlayback.clear()
         }
-        val enteringSearchFresh = rememberOrigin && tab == AppTab.SEARCH && state.value.tab != AppTab.SEARCH
+        val from = state.value.tab
+        if (rememberOrigin) rememberPageOrigin(tab, from)
+        val enteringSearchFresh = rememberOrigin && tab == AppTab.SEARCH && from != AppTab.SEARCH
         if (enteringSearchFresh) {
-            searchOrigin = state.value.tab
             suggestionJob?.cancel()
             cancelSearch()
         }
-        if (rememberOrigin && tab == AppTab.RANK && state.value.tab != AppTab.RANK) rankOrigin = state.value.tab
-        if (rememberOrigin && tab == AppTab.NEW_DRAMA_CALENDAR && state.value.tab != AppTab.NEW_DRAMA_CALENDAR) calendarOrigin = state.value.tab
-        if (rememberOrigin && tab == AppTab.ACCOUNT && state.value.tab != AppTab.ACCOUNT) {
-            if (!(state.value.tab == AppTab.ACCOUNT_SETTINGS && accountSettingsOrigin == AppTab.ACCOUNT)) {
-                accountOrigin = state.value.tab
-            }
-        }
-        if (rememberOrigin && tab == AppTab.SETTINGS && state.value.tab != AppTab.SETTINGS) settingsOrigin = state.value.tab
-        if (rememberOrigin && tab == AppTab.THEME_STYLE && state.value.tab != AppTab.THEME_STYLE) themeOrigin = state.value.tab
-        if (rememberOrigin && tab == AppTab.PLAYBACK_SETTINGS && state.value.tab != AppTab.PLAYBACK_SETTINGS) playbackSettingsOrigin = state.value.tab
-        if (rememberOrigin && tab == AppTab.ACCOUNT_SETTINGS && state.value.tab != AppTab.ACCOUNT_SETTINGS) {
-            if (!(state.value.tab == AppTab.ACCOUNT && accountOrigin == AppTab.ACCOUNT_SETTINGS)) {
-                accountSettingsOrigin = state.value.tab
-            }
-        }
-        if (rememberOrigin && tab == AppTab.STORAGE_SETTINGS && state.value.tab != AppTab.STORAGE_SETTINGS) storageSettingsOrigin = state.value.tab
-        if (rememberOrigin && tab == AppTab.DOWNLOADS && state.value.tab != AppTab.DOWNLOADS) downloadsOrigin = state.value.tab
-        if (rememberOrigin && tab == AppTab.DOWNLOAD_SETTINGS && state.value.tab != AppTab.DOWNLOAD_SETTINGS) downloadSettingsOrigin = state.value.tab
-        if (rememberOrigin && tab.isPluginPage() && state.value.tab != tab) pluginOrigins[tab] = state.value.tab
-        if (rememberOrigin && tab in setOf(AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES) && state.value.tab !in setOf(AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES)) myLibraryOrigin = state.value.tab
-        if (rememberOrigin && tab in setOf(AppTab.HISTORY, AppTab.FAVORITES) && state.value.tab !in setOf(AppTab.HISTORY, AppTab.FAVORITES, AppTab.ACCOUNT)) libraryOrigin = state.value.tab
         if (state.value.selectedCard != null) backToSearch()
         mutableState.update {
             if (enteringSearchFresh) {
                 it.copy(
                     tab = tab,
-                    query = "",
+                    searchVisit = it.searchVisit + 1,
+                    query = initialQuery,
                     searchedQuery = "",
                     results = emptyList(),
                     suggestions = emptyList(),
@@ -974,6 +1007,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
     }
 
     internal fun preloadRecommended(card: DramaCard?) {
+        if (DiemuPrefs.dataSaver) return
         val current = state.value
         val owner = accounts.state.value.profile?.id
         if (card == null || !current.preloadRecommend || current.tab != AppTab.HOME ||
@@ -1324,8 +1358,9 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         mutableState.update { it.copy(suggestions = emptyList()) }
         cancelSearch()
         cancelDetailAndMedia()
-        val nextHistory = recordSearchHistory(state.value.searchHistory, query)
-        saveSearchHistory(preferences, nextHistory)
+        // 第 3 波：无痕模式下不写入本机搜索历史。
+        val nextHistory = if (DiemuPrefs.incognito) state.value.searchHistory else recordSearchHistory(state.value.searchHistory, query)
+        if (!DiemuPrefs.incognito) saveSearchHistory(preferences, nextHistory)
         val version = ++searchVersion
         mutableState.update { it.copy(tab = AppTab.SEARCH, query = query, searchedQuery = query,
             searchHistory = nextHistory,
@@ -1935,6 +1970,8 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
             current.autoPlayNext && current.preloadNext && !current.sleepTimer.blocksAutoAdvance && current.playbackError == null
 
     private fun prefetchNext() {
+        // 第 3 波：省流量模式自动跳过下一集预加载。
+        if (DiemuPrefs.dataSaver) return
         val current = state.value
         if (!canPreloadNext(current) || !bufferReadyForPrefetch || !current.firstFrameRendered) return
         val requestId = current.video?.requestId ?: return
@@ -2015,7 +2052,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         )
         while (accountPlaybacks.size > 16) accountPlaybacks.remove(accountPlaybacks.keys.first())
         lastRenderedRequest = nextRequestId
-        libraryPersistence.launch {
+        if (!DiemuPrefs.incognito) libraryPersistence.launch {
             store.recordPlayback(nextEntry.card, nextEpisode.id, nextEpisode.index, 0L)
         }
 
@@ -2142,7 +2179,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
             lastRenderedRequest = requestId
             val entry = playback.entry
             val startPos = if (playback.hasObservedPosition) playback.lastPositionMs else state.value.resumePositionMs
-            libraryPersistence.launch {
+            if (!DiemuPrefs.incognito) libraryPersistence.launch {
                 playback.store.recordPlayback(entry.card, episodeId, entry.episodeIndex, startPos)
             }
         }
@@ -2244,7 +2281,7 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
                 return
             }
             if (!isCurrentVideo(episodeId, id) || !playback.watchState.canResumeAt(position, playback.durationMs)) return
-            libraryPersistence.launch {
+            if (!DiemuPrefs.incognito) libraryPersistence.launch {
                 playback.store.recordPlayback(entry.card, episodeId, entry.episodeIndex, position)
             }
         }
@@ -2252,6 +2289,13 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         val resumePos = if (completed) 0 else position
         playback.lastPositionMs = resumePos
         playback.hasObservedPosition = true
+        // 无痕时仍保留当前播放器的临时位置，供切换清晰度等操作使用，但不进入
+        // 跨会话续播缓存、SharedPreferences、历史库或账号进度同步。
+        if (DiemuPrefs.incognito) {
+            playback.hasPendingPersist = false
+            if (!periodic && isCurrentVideo(episodeId, id)) mutableState.update { it.copy(resumePositionMs = resumePos) }
+            return
+        }
         val key = resumeKey(playback.historyOwner, entry.card.id)
         val selected = current.detail?.episodes?.getOrNull(current.episodePosition)
         val updateSeriesEpisode = selected?.id == episodeId && current.detail?.id == entry.card.id

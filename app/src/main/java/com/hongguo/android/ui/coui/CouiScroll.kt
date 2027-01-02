@@ -1,6 +1,7 @@
 package com.hongguo.android.ui.coui
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
@@ -12,6 +13,11 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridScope
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -19,6 +25,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.suqi8.coui.kmp.utils.overScrollVertical
 import io.github.suqi8.coui.kmp.utils.rememberCOUIFlingBehavior
@@ -84,3 +91,32 @@ internal fun CouiLazyVerticalGrid(
         content = content,
     )
 }
+
+@Composable
+internal fun CouiLazyVerticalStaggeredGrid(
+    columns: StaggeredGridCells,
+    modifier: Modifier = Modifier,
+    state: LazyStaggeredGridState = rememberLazyStaggeredGridState(),
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    verticalItemSpacing: Dp = 0.dp,
+    horizontalArrangement: Arrangement.Horizontal = Arrangement.Start,
+    content: LazyStaggeredGridScope.() -> Unit,
+) {
+    val hasScrollRange by remember(state) { derivedStateOf { state.canScrollForward || state.canScrollBackward } }
+    LazyVerticalStaggeredGrid(
+        columns = columns,
+        modifier = modifier.shortContentBounce(hasScrollRange),
+        state = state,
+        contentPadding = contentPadding,
+        verticalItemSpacing = verticalItemSpacing,
+        horizontalArrangement = horizontalArrangement,
+        overscrollEffect = rememberOverscrollEffect().takeIf { hasScrollRange },
+        flingBehavior = rememberCOUIFlingBehavior(),
+        content = content,
+    )
+}
+
+/** 横向分类、筛选条和剧照带共用 COUI 的惯性曲线。 */
+@Composable
+internal fun Modifier.couiHorizontalScroll(state: ScrollState): Modifier =
+    horizontalScroll(state, flingBehavior = rememberCOUIFlingBehavior())

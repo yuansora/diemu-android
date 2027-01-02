@@ -45,7 +45,12 @@ class UpdateRepository internal constructor(private val connectionFactory: (URI)
             newestBetaTag(json)
         } ?: return null
         val manifestUrl = "https://github.com/$repository/releases/download/$tag/update.json"
-        return checkManifest(manifestUrl, repository, source, onSource, expectedTag = tag)
+        return try {
+            checkManifest(manifestUrl, repository, source, onSource, expectedTag = tag)
+        } catch (error: IOException) {
+            // 旧品牌的预发布不影响当前品牌的正式版检查。
+            if (error.message == UpdateManifestCodec.LEGACY_RELEASE) null else throw error
+        }
     }
 
     private suspend fun checkManifest(
@@ -100,6 +105,10 @@ class UpdateRepository internal constructor(private val connectionFactory: (URI)
                     throw InterruptedIOException("UPDATE_CHECK_CANCELLED")
                 } catch (error: Exception) {
                     ensureNotCancelled()
+                    // 直连已确认最新发布仍为旧包，换镜像也不会使它成为可用更新。
+                    if (route.source == UpdateSource.DIRECT && error.message == UpdateManifestCodec.LEGACY_RELEASE) {
+                        throw safeFailure(error)
+                    }
                     lastError = safeFailure(error)
                 }
             }

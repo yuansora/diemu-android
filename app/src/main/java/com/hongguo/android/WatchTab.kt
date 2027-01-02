@@ -2,7 +2,23 @@
 package com.hongguo.android
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
+import com.hongguo.android.plugin.AnimeSearchItem
+import com.hongguo.android.plugin.BangumiRecommend
+import com.hongguo.android.plugin.PluginDetailPrefs
+import com.hongguo.android.plugin.PluginFavorite
+import com.hongguo.android.plugin.PluginRepository
+import com.hongguo.android.plugin.RecItem
+import com.hongguo.android.plugin.VodItem
+import com.hongguo.android.plugin.VodRepository
+import com.hongguo.android.plugin.animeHistoryId
+import com.hongguo.android.ui.AppMotion
+import com.hongguo.android.ui.DiemuImageCard
+import io.github.suqi8.coui.kmp.basic.Button
+import io.github.suqi8.coui.kmp.basic.EmptyState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -11,6 +27,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,8 +56,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -109,33 +131,125 @@ internal data class WatchRecord(
 internal fun watchKindCounts(records: List<WatchRecord>, from: LocalDate?): Map<HomeSourceKind, Int> =
     records.filter { from == null || it.day() >= from }.groupingBy { it.kind }.eachCount()
 
-/** 折线图的点：今日 = 最近 7 天，本月 = 本月每天，全部 = 有记录的每个月。纯函数。 */
+/** 今日显示近 7 天，本月显示每天，全部按月汇总。只有整个区间都未观看时才收起折线图。 */
 internal fun watchChartPoints(stats: WatchStatsSnapshot, today: LocalDate, range: Int): List<Pair<String, Long>> = when (range) {
     0 -> (6 downTo 0).map { today.minusDays(it.toLong()) }.map { "${it.monthValue}/${it.dayOfMonth}" to stats.millisOn(it) }
     1 -> (1..today.dayOfMonth).map { today.withDayOfMonth(it) }.map { "${it.monthValue}/${it.dayOfMonth}" to stats.millisOn(it) }
     else -> {
-        val first = stats.dayMillis.keys.minOrNull()?.let(YearMonth::from) ?: YearMonth.from(today)
+        // 存储层保留的 730 天可能横跨 25 个自然月，不能再裁成 24 个月。
+        val months = stats.dayMillis.entries.groupingBy { YearMonth.from(it.key) }
+            .fold(0L) { sum, entry -> sum + entry.value }
         val last = YearMonth.from(today)
-        generateSequence(first) { it.plusMonths(1) }.takeWhile { it <= last }.toList().takeLast(24).map { ym ->
-            "${ym.year % 100}/${ym.monthValue}" to stats.dayMillis.filterKeys { YearMonth.from(it) == ym }.values.sum()
-        }
+        generateSequence(months.keys.minOrNull()) { it.plusMonths(1) }.takeWhile { it <= last }.map { ym ->
+            "${ym.year % 100}/${ym.monthValue}" to (months[ym] ?: 0L)
+        }.toList()
     }
+}.takeIf { points -> points.any { it.second > 0L } }.orEmpty()
+
+/** 四等分的刻度使用同一整数单位，折线与标签共用向上取整后的上限。 */
+internal class WatchChartScale(val unitMillis: Long, step: Long) {
+    val ticks = (4 downTo 0).map { it * step }
+    val maxMillis = ticks.first() * unitMillis
+}
+
+internal fun watchChartScale(peakMillis: Long): WatchChartScale {
+    val unit = when {
+        peakMillis >= 4 * 3_600_000L -> 3_600_000L
+        peakMillis >= 4 * 60_000L -> 60_000L
+        peakMillis >= 4 * 1_000L -> 1_000L
+        else -> 1L
+    }
+    val step = (peakMillis - 1) / (4 * unit) + 1
+    return WatchChartScale(unit, step)
+}
+
+internal fun LibraryEntry.watchProgressCaption(): String {
+    val progress = completedCaption ?: if (episodeIndex > 0) "第 $episodeIndex 集" else ""
+    val total = card.episodeCount.takeIf { it > 0 }?.let { "共 $it 集" }
+    return listOfNotNull(progress.ifBlank { null }, total).joinToString(" / ")
 }
 
 @Composable
 private fun rememberWatchRecords(state: HongguoUiState, model: HongguoViewModel): List<WatchRecord> {
     val plugin = rememberPluginWatches(model)
-    return remember(state.history, plugin) {
+    return remember(state.history, plugin, DiemuPrefs.hiddenWorks) {
         val drama = state.history.filter { it.hasKnownTitle }.map { e ->
             WatchRecord("d:${e.card.id}", HomeSourceKind.DRAMA, e.card.title, e.card.cover, e.card.summary,
-                listOf("短剧", "第 ${e.episodeIndex + 1} 集").joinToString(" · ") + (if (e.card.episodeCount > 0) " / 共 ${e.card.episodeCount} 集" else ""),
+                listOf("短剧", e.watchProgressCaption()).filter { it.isNotBlank() }.joinToString(" · "),
                 e.positionMs, 0L, e.updatedAt, e.seriesCompleted, open = { model.openLibrary(e) })
         }
         val other = plugin.map { w ->
             WatchRecord(w.id, w.kind, w.title, w.cover, "", w.caption, w.positionMs, w.durationMs, w.updatedAt,
                 finished = false, open = w.open)
         }
-        (drama + other).sortedByDescending { it.updatedAt }
+        // 第 3 波：隐藏的作品不进继续观看列表（可在 设置 → 隐藏的作品 里恢复）。
+        (drama + other).filter { !DiemuPrefs.isHidden(it.id) }.sortedByDescending { it.updatedAt }
+    }
+}
+
+internal fun PluginFavorite.historyKey(): String = if (kind == "anime") animeHistoryId(ruleName, src) else key
+
+internal fun PluginFavorite.asRecommendation(): RecItem? {
+    val parts = key.split(':', limit = 3)
+    if (parts.size != 3 || parts[0] != "rec" || parts[1].isBlank() || parts[2].isBlank()) return null
+    return RecItem(parts[1], parts[2], title, cover, anime = parts[1] == BangumiRecommend.id, mediaType = mediaType)
+}
+
+/** 详情页使用独立存储；即使观看页仍被分页器保留，收藏和已看也要即时刷新。 */
+@Composable
+private fun rememberSavedWorks(model: HongguoViewModel, history: List<WatchRecord>): List<WatchRecord> {
+    val context = LocalContext.current
+    val notice = LocalAppNotice.current
+    val prefs = remember(context) { context.getSharedPreferences(PluginDetailPrefs.FILE, Context.MODE_PRIVATE) }
+    var revision by remember(prefs) { mutableIntStateOf(0) }
+    DisposableEffect(prefs) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> revision++ }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val saved = remember(prefs, revision) { PluginDetailPrefs.favorites(context).distinctBy { it.key } }
+    val watched = remember(prefs, revision) { PluginDetailPrefs.watchedKeys(context) }
+    return remember(saved, watched, history, model, context, notice) {
+        val byId = history.associateBy { it.id }
+        saved.mapNotNull { f ->
+            val kind = when (f.kind) {
+                "vod" -> HomeSourceKind.VOD
+                "anime" -> HomeSourceKind.ANIME
+                "rec" -> HomeSourceKind.RECOMMEND
+                else -> return@mapNotNull null
+            }
+            val previous = byId[f.historyKey()]
+            val finished = f.key in watched
+            WatchRecord(f.key, kind, f.title, f.cover.ifBlank { previous?.cover.orEmpty() }, "",
+                if (finished) "${kind.label} · 已观看" else previous?.caption ?: kind.label,
+                previous?.positionMs ?: 0L, previous?.durationMs ?: 0L, f.updatedAt, finished) {
+                val cover = f.cover.ifBlank { null }
+                when (kind) {
+                    HomeSourceKind.VOD -> {
+                        val vod = VodRepository.get(context)
+                        if (vod.siteOf(f.siteId) == null || f.vodId.isBlank()) notice("原影视源已不可用，请在源管理中恢复")
+                        else if (previous != null) previous.open()
+                        else {
+                            vod.openVod(VodItem(f.siteId, f.vodId, f.title, f.cover))
+                            model.openPluginShared(AppTab.VOD_DETAIL, cover)
+                        }
+                    }
+                    HomeSourceKind.ANIME -> if (previous != null) previous.open() else {
+                        val pinned = AnimeSearchItem(f.ruleName, f.title, f.src).takeIf { f.ruleName.isNotBlank() && f.src.isNotBlank() }
+                        PluginRepository.get(context).openAnimeSubject(f.title, pinnedItem = pinned)
+                        model.openPluginShared(AppTab.ANIME_DETAIL, cover)
+                    }
+                    HomeSourceKind.RECOMMEND -> {
+                        val item = f.asRecommendation()
+                        if (item == null) notice("收藏信息不完整，请重新搜索片名") else {
+                            VodRepository.get(context).recommend.selected = item
+                            model.openPluginShared(AppTab.REC_DETAIL, cover)
+                        }
+                    }
+                    HomeSourceKind.DRAMA -> Unit
+                }
+            }
+        }
     }
 }
 
@@ -143,20 +257,24 @@ private fun rememberWatchRecords(state: HongguoUiState, model: HongguoViewModel)
 internal fun WatchTabScreen(state: HongguoUiState, model: HongguoViewModel) {
     var mode by rememberSaveable { mutableStateOf(WatchMode.CONTINUE) }
     val records = rememberWatchRecords(state, model)
-    val favorites = remember(state.chaseFavorites) {
+    val saved = rememberSavedWorks(model, records)
+    val dramaFavorites = remember(state.chaseFavorites) {
         state.chaseFavorites.map { it.entry }.filter { it.hasKnownTitle }.map { e ->
             WatchRecord("f:${e.card.id}", HomeSourceKind.DRAMA, e.card.title, e.card.cover, e.card.summary,
                 "短剧" + (if (e.card.episodeCount > 0) " · 共 ${e.card.episodeCount} 集" else ""),
                 e.positionMs, 0L, e.updatedAt, e.seriesCompleted, open = { model.openLibrary(e) })
         }
     }
-    // 追更：收藏里已经开始看、还没看完的（目前只有短剧有收藏）。
-    val chase = remember(state.chaseFavorites) {
+    val favorites = remember(dramaFavorites, saved) { (dramaFavorites + saved).sortedByDescending { it.updatedAt } }
+    val dramaChase = remember(state.chaseFavorites) {
         state.chaseFavorites.map { it.entry }.filter { it.hasKnownTitle && !it.seriesCompleted && (it.episodeIndex > 0 || it.positionMs > 0) }.map { e ->
             WatchRecord("c:${e.card.id}", HomeSourceKind.DRAMA, e.card.title, e.card.cover, e.card.summary,
-                "看到第 ${e.episodeIndex + 1} 集" + (if (e.card.episodeCount > 0) " / 共 ${e.card.episodeCount} 集" else ""),
+                e.watchProgressCaption(),
                 e.positionMs, 0L, e.updatedAt, false, open = { model.openLibrary(e) })
         }
+    }
+    val chase = remember(dramaChase, saved) {
+        (dramaChase + saved.filter { !it.finished && it.kind != HomeSourceKind.RECOMMEND }).sortedByDescending { it.updatedAt }
     }
     CouiPageScaffold(
         title = "观看",
@@ -166,13 +284,13 @@ internal fun WatchTabScreen(state: HongguoUiState, model: HongguoViewModel) {
             Box(Modifier.padding(start = DiemuMaterial.PageMargin, bottom = 6.dp)) { WatchModePicker(mode) { mode = it } }
         },
     ) { scope ->
-        AnimatedContent(mode, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) }, label = "watchMode") { shown ->
+        AnimatedContent(mode, transitionSpec = { fadeIn(AppMotion.fadeSpec()) togetherWith fadeOut(AppMotion.fadeSpec()) }, label = "watchMode") { shown ->
             val padding = scope.contentPadding.mergedWith(PaddingValues(start = DiemuMaterial.PageMargin, end = DiemuMaterial.PageMargin,
                 top = 8.dp, bottom = 16.dp)).plusNavClearance()
             when (shown) {
-                WatchMode.CONTINUE -> WatchRecordList(records.filter { !it.finished }, padding, showRemaining = true)
-                WatchMode.FAVORITES -> WatchRecordList(favorites, padding, showRemaining = false)
-                WatchMode.CHASE -> WatchRecordList(chase, padding, showRemaining = false)
+                WatchMode.CONTINUE -> WatchRecordList(records.filter { !it.finished }, padding, shown)
+                WatchMode.FAVORITES -> WatchRecordList(favorites, padding, shown)
+                WatchMode.CHASE -> WatchRecordList(chase, padding, shown)
                 WatchMode.STATS -> WatchStatsPage(model, records, padding)
             }
         }
@@ -185,15 +303,15 @@ private fun WatchModePicker(mode: WatchMode, onPick: (WatchMode) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val colors = COUITheme.colorScheme
     Box {
-        Row(
-            Modifier.clip(RoundedCornerShape(50)).background(colors.container4)
-                .couiClickable(role = Role.Button) { open = true }
-                .padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp).testTag("watch_mode_picker"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        Button(
+            onClick = { open = true }, minWidth = 0.dp, minHeight = 40.dp,
+            modifier = Modifier.testTag("watch_mode_picker"),
+            insideMargin = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
         ) {
             Icon(mode.icon(), null, tint = colors.labelPrimary, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
             Text(mode.label, style = COUITheme.textStyles.bodyM, fontWeight = FontWeight.Medium, color = colors.labelPrimary)
+            Spacer(Modifier.width(4.dp))
             Icon(COUIIcons.ExpandMore, null, tint = colors.labelSecondary, modifier = Modifier.size(16.dp))
         }
         OverlayListPopup(show = open, alignment = PopupPositionProvider.Align.TopStart, onDismissRequest = { open = false }) {
@@ -216,46 +334,55 @@ private fun WatchMode.icon() = when (this) {
 }
 
 @Composable
-private fun WatchEmpty() {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(COUIIcons.Recent, null, tint = COUITheme.colorScheme.labelTertiary, modifier = Modifier.size(40.dp))
-            Text("暂无内容", style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
+private fun WatchRecordList(items: List<WatchRecord>, padding: PaddingValues, mode: WatchMode) {
+    val showRemaining = mode == WatchMode.CONTINUE
+    val undo = LocalAppUndoNotice.current
+    if (items.isEmpty()) {
+        Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+            when (mode) {
+                WatchMode.CONTINUE -> EmptyState(title = "暂无观看记录", subtitle = "播放后可在这里继续观看")
+                WatchMode.FAVORITES -> EmptyState(title = "暂无收藏", subtitle = "在详情页点收藏，作品就会出现在这里")
+                WatchMode.CHASE -> EmptyState(title = "暂无追更", subtitle = "这里显示未看完的影视、动漫收藏和已开始观看的短剧收藏")
+                WatchMode.STATS -> Unit
+            }
         }
+        return
     }
-}
-
-/** 继续观看 / 收藏 / 追更：左 16:9 横图（进度条 + 剩余时长），右标题、说明、两行简介。 */
-@Composable
-private fun WatchRecordList(items: List<WatchRecord>, padding: PaddingValues, showRemaining: Boolean) {
-    if (items.isEmpty()) { WatchEmpty(); return }
     CouiLazyColumn(Modifier.fillMaxSize(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         items.forEach { r ->
             item(key = r.id) {
-                Row(Modifier.fillMaxWidth().couiClickable(role = Role.Button, onClick = r.open).testTag("watch_item"),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.width(168.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(DiemuMaterial.CardRadius))
-                        .background(COUITheme.colorScheme.container4)) {
-                        val request = rememberCrossfadeRequest(r.cover)
-                        if (request != null) AsyncImage(request, r.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
-                        DiemuImageScrim()
-                        val remain = r.remainingMs
-                        if (showRemaining && remain != null && remain > 0) Text("剩余 ${cinemaClock(remain)}",
-                            Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 8.dp),
-                            style = COUITheme.textStyles.bodyXS, color = androidx.compose.ui.graphics.Color.White)
-                        val p = r.progress
-                        if (showRemaining && p != null) io.github.suqi8.coui.kmp.basic.LinearProgressIndicator(
-                            progress = p.coerceAtLeast(.02f), height = 3.dp,
-                            colors = io.github.suqi8.coui.kmp.basic.ProgressIndicatorDefaults.progressIndicatorColors(
-                                foregroundColor = androidx.compose.ui.graphics.Color.White,
-                                backgroundColor = androidx.compose.ui.graphics.Color.White.copy(alpha = .28f)),
-                            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth())
-                    }
-                    Column(Modifier.weight(1f).padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(r.title, style = DiemuMaterial.CardTitle, color = COUITheme.colorScheme.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(r.caption, style = DiemuMaterial.CardSub, color = COUITheme.colorScheme.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (r.summary.isNotBlank()) Text(r.summary, style = DiemuMaterial.CardSub, color = COUITheme.colorScheme.labelTertiary,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                DiemuImageCard(
+                    modifier = Modifier.fillMaxWidth().animateItem().testTag("watch_item"),
+                    onClick = r.open,
+                    onLongPress = if (!showRemaining) null else ({
+                        DiemuPrefs.hideWork(r.id)
+                        undo("已从继续观看隐藏") { DiemuPrefs.unhideWork(r.id) }
+                    }),
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Box(Modifier.fillMaxWidth(.44f).aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp))
+                            .background(COUITheme.colorScheme.container4)) {
+                            val request = rememberCrossfadeRequest(r.cover)
+                            if (request != null) AsyncImage(request, r.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
+                            DiemuImageScrim()
+                            val remain = r.remainingMs
+                            if (showRemaining && remain != null && remain > 0) Text("剩余 ${cinemaClock(remain)}",
+                                Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 8.dp),
+                                style = COUITheme.textStyles.bodyXS, color = androidx.compose.ui.graphics.Color.White)
+                            val p = r.progress
+                            if (showRemaining && p != null) io.github.suqi8.coui.kmp.basic.LinearProgressIndicator(
+                                progress = p.coerceAtLeast(.02f), height = 3.dp,
+                                colors = io.github.suqi8.coui.kmp.basic.ProgressIndicatorDefaults.progressIndicatorColors(
+                                    foregroundColor = androidx.compose.ui.graphics.Color.White,
+                                    backgroundColor = androidx.compose.ui.graphics.Color.White.copy(alpha = .28f)),
+                                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth())
+                        }
+                        Column(Modifier.weight(1f).padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(r.title, style = DiemuMaterial.CardTitle, color = COUITheme.colorScheme.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(r.caption, style = DiemuMaterial.CardSub, color = COUITheme.colorScheme.labelSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (r.summary.isNotBlank()) Text(r.summary, style = DiemuMaterial.CardSub, color = COUITheme.colorScheme.labelTertiary,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                 }
             }
@@ -264,6 +391,7 @@ private fun WatchRecordList(items: List<WatchRecord>, padding: PaddingValues, sh
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun WatchStatsPage(model: HongguoViewModel, records: List<WatchRecord>, padding: PaddingValues) {
     val stats by model.watchStats.state.collectAsStateWithLifecycle()
     val today = rememberWatchToday(model.watchStats)
@@ -271,42 +399,37 @@ private fun WatchStatsPage(model: HongguoViewModel, records: List<WatchRecord>, 
     var month by remember(today) { mutableStateOf(YearMonth.from(today)) }
     val colors = COUITheme.colorScheme
     CouiLazyColumn(Modifier.fillMaxSize(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(DiemuMaterial.ItemGap)) {
-        item(key = "since") {
-            val since = stats.dayMillis.keys.minOrNull()
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(if (since != null) "开始记录于 ${since.year}年${since.monthValue}月${since.dayOfMonth}日" else "还没有观看记录",
-                    style = COUITheme.textStyles.bodyXS, color = colors.labelSecondary)
-                Text("刷新", Modifier.couiClickable(role = Role.Button) { model.watchStats.refresh() },
-                    style = COUITheme.textStyles.bodyXS, color = colors.primaryText)
-            }
-        }
+        // 第 4.1 刀：去掉顶部记录起始日 + 刷新的冗余小字（直接进观影回顾卡）。
         item(key = "review") {
             DiemuCard(modifier = Modifier.fillMaxWidth().testTag("watch_review")) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("观影回顾", style = DiemuMaterial.SectionTitle, color = colors.labelPrimary, modifier = Modifier.weight(1f))
-                    Box(Modifier.width(168.dp)) {
-                        SegmentButton(items = listOf("今日", "本月", "全部"), selectedIndex = range, onSelectedIndexChange = { range = it },
-                            modifier = Modifier.fillMaxWidth().testTag("watch_range"))
-                    }
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("观影回顾", style = DiemuMaterial.SectionTitle, color = colors.labelPrimary, modifier = Modifier.padding(end = 8.dp))
+                    SegmentButton(
+                        items = listOf("今日", "本月", "全部"), selectedIndex = range, onSelectedIndexChange = { range = it },
+                        modifier = Modifier.width(168.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)).testTag("watch_range"),
+                    )
                 }
                 val millis = when (range) {
                     0 -> stats.millisOn(today)
                     1 -> stats.dayMillis.filterKeys { YearMonth.from(it) == YearMonth.from(today) }.values.sum()
                     else -> stats.totalMillis
                 }
-                val minutes = millis / 60_000
-                Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.Bottom) {
-                    Text("${minutes / 60}", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = colors.labelPrimary)
-                    Text(" 小时 ", style = COUITheme.textStyles.bodyM, color = colors.labelPrimary, modifier = Modifier.padding(bottom = 6.dp))
-                    Text("${minutes % 60}", fontSize = 34.sp, fontWeight = FontWeight.Bold, color = colors.labelPrimary)
-                    Text(" 分钟", style = COUITheme.textStyles.bodyM, color = colors.labelPrimary, modifier = Modifier.padding(bottom = 6.dp))
-                }
+                WatchReviewDuration(millis)
                 val from = when (range) { 0 -> today; 1 -> today.withDayOfMonth(1); else -> null }
                 val counts = watchKindCounts(records, from)
-                Text(listOf(HomeSourceKind.VOD to "影视", HomeSourceKind.ANIME to "动漫", HomeSourceKind.DRAMA to "短剧")
-                    .joinToString("   ") { (k, label) -> "观看$label ${counts[k] ?: 0}" },
-                    style = COUITheme.textStyles.bodyXS, color = colors.labelSecondary, modifier = Modifier.padding(top = 2.dp))
-                WatchLineChart(watchChartPoints(stats, today, range), Modifier.fillMaxWidth().height(150.dp).padding(top = 14.dp))
+                FlowRow(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    listOf(HomeSourceKind.VOD to "影视", HomeSourceKind.ANIME to "动漫", HomeSourceKind.DRAMA to "短剧")
+                        .forEach { (kind, label) ->
+                            Text("观看$label ${counts[kind] ?: 0}", style = COUITheme.textStyles.bodyXS, color = colors.labelSecondary)
+                        }
+                }
+                val points = remember(stats, today, range) { watchChartPoints(stats, today, range) }
+                if (points.isNotEmpty()) WatchLineChart(points, Modifier.fillMaxWidth().padding(top = 14.dp).testTag("watch_chart"))
             }
         }
         item(key = "calendar") {
@@ -340,7 +463,7 @@ private fun WatchStatsPage(model: HongguoViewModel, records: List<WatchRecord>, 
                             Text(r.title, style = DiemuMaterial.CardTitle, color = colors.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             val d = r.day()
                             Text("${d.year}-%02d-%02d".format(d.monthValue, d.dayOfMonth) + (if (r.caption.isNotBlank()) " · ${r.caption}" else ""),
-                                style = DiemuMaterial.CardSub, color = colors.labelSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                style = DiemuMaterial.CardSub, color = colors.labelSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -350,39 +473,67 @@ private fun WatchStatsPage(model: HongguoViewModel, records: List<WatchRecord>, 
 }
 
 @Composable
+private fun WatchReviewDuration(millis: Long) {
+    val duration = when {
+        millis in 1L until 1_000L -> stringResource(R.string.watch_duration_under_second)
+        millis in 1_000L until 60_000L -> stringResource(R.string.watch_duration_seconds, millis / 1_000)
+        millis < 3_600_000L -> stringResource(R.string.watch_duration_minutes, millis / 60_000)
+        else -> stringResource(R.string.watch_duration_hours_minutes, millis / 3_600_000, millis / 60_000 % 60)
+    }
+    Text(
+        buildAnnotatedString {
+            append(duration)
+            for (match in Regex("\\p{Nd}+").findAll(duration)) {
+                addStyle(SpanStyle(fontSize = 34.sp, fontWeight = FontWeight.Bold), match.range.first, match.range.last + 1)
+            }
+        },
+        modifier = Modifier.padding(top = 12.dp).testTag("watch_duration"),
+        style = COUITheme.textStyles.bodyM, lineHeight = 42.sp, color = COUITheme.colorScheme.labelPrimary,
+    )
+}
+
+@Composable
 private fun WatchLineChart(points: List<Pair<String, Long>>, modifier: Modifier) {
     val line = COUITheme.colorScheme.primary
     val grid = COUITheme.colorScheme.labelTertiary.copy(alpha = .25f)
-    val label = COUITheme.colorScheme.labelTertiary
-    val maxMinutes = (points.maxOfOrNull { it.second } ?: 0L) / 60_000.0
-    Column(modifier) {
-        Row(Modifier.weight(1f)) {
-            Canvas(Modifier.weight(1f).fillMaxSize()) {
+    val label = COUITheme.colorScheme.labelSecondary
+    val labelStyle = COUITheme.textStyles.bodyXS.copy(fontSize = 10.sp, lineHeight = 14.sp)
+    val labelHeight = with(LocalDensity.current) { labelStyle.lineHeight.toDp() }
+    val plotHeight = maxOf(100.dp, labelHeight * 5f)
+    val scale = watchChartScale(points.maxOf { it.second })
+    val tickFormat = when (scale.unitMillis) {
+        1L -> R.string.watch_chart_milliseconds
+        1_000L -> R.string.watch_chart_seconds
+        60_000L -> R.string.watch_chart_minutes
+        else -> R.string.watch_chart_hours
+    }
+    // 纵轴按文字实际宽度占位，日期与折线共享剩余宽度；首尾网格线正对刻度文字中线。
+    Row(modifier) {
+        Column(Modifier.weight(1f)) {
+            Canvas(Modifier.fillMaxWidth().padding(vertical = labelHeight / 2).height(plotHeight)) {
                 for (i in 0..4) {
                     val y = size.height * i / 4f
                     drawLine(grid, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
                 }
-                if (points.size >= 2 && maxMinutes > 0) {
-                    val maxV = points.maxOf { it.second }.toFloat()
+                fun y(value: Long) = size.height * (1f - value.toFloat() / scale.maxMillis)
+                if (points.size == 1) {
+                    drawCircle(line, 4.dp.toPx(), Offset(size.width / 2, y(points.single().second)))
+                } else {
                     val path = Path()
                     points.forEachIndexed { i, (_, v) ->
                         val x = size.width * i / (points.size - 1)
-                        val y = size.height - size.height * (v / maxV) * .92f
-                        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                        if (i == 0) path.moveTo(x, y(v)) else path.lineTo(x, y(v))
                     }
                     drawPath(path, line, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-                } else if (points.size == 1 && maxMinutes > 0) {
-                    drawCircle(line, 4.dp.toPx(), Offset(size.width / 2, size.height * .08f))
                 }
             }
-            Column(Modifier.padding(start = 6.dp).fillMaxSize().weight(.18f), verticalArrangement = Arrangement.SpaceBetween) {
-                for (i in 4 downTo 0) Text(if (maxMinutes > 0) "%.0f 分".format(maxMinutes * i / 4) else "0 分", fontSize = 9.sp, color = label, maxLines = 1)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = if (points.size == 1) Arrangement.Center else Arrangement.SpaceBetween) {
+                Text(points.first().first, style = labelStyle, color = label)
+                if (points.size > 1) Text(points.last().first, style = labelStyle, color = label)
             }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-            Text(points.firstOrNull()?.first.orEmpty(), fontSize = 9.sp, color = label)
-            Spacer(Modifier.weight(1f))
-            Text(points.lastOrNull()?.first.orEmpty(), fontSize = 9.sp, color = label, modifier = Modifier.padding(end = 40.dp))
+        Column(Modifier.padding(start = 6.dp).height(plotHeight + labelHeight), verticalArrangement = Arrangement.SpaceBetween) {
+            for (tick in scale.ticks) Text(stringResource(tickFormat, tick), style = labelStyle, color = label, maxLines = 1)
         }
     }
 }

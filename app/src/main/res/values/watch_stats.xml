@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="watch_duration_under_second">不足 1 秒</string>
+    <string name="watch_duration_seconds">%1$d 秒</string>
+    <string name="watch_duration_minutes">%1$d 分钟</string>
+    <string name="watch_duration_hours_minutes">%1$d 小时 %2$d 分钟</string>
+    <string name="watch_chart_milliseconds">%1$d 毫秒</string>
+    <string name="watch_chart_seconds">%1$d 秒</string>
+    <string name="watch_chart_minutes">%1$d 分</string>
+    <string name="watch_chart_hours">%1$d 小时</string>
+</resources>

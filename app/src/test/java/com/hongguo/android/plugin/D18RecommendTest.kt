@@ -1,6 +1,7 @@
 package com.hongguo.android.plugin
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,7 +24,11 @@ class D18RecommendTest {
     }
 
     @Test fun blockedProviderHiddenFromSources() {
-        assertEquals(listOf("bangumi", "tvmaze", "bilibili", "anilist"), recommendSourcesOf("all", setOf("douban")).map { it.id })
+        val expected = mutableListOf("bangumi", "tvmaze", "bilibili", "anilist", "anilist_season")
+        if (TmdbProvider.isConfigured) expected += "tmdb"
+        assertEquals(expected, recommendSourcesOf("all", setOf("douban")).map { it.id })
+        // 下一包：TMDB 未配置（local.properties 没有 Token）时优雅隐藏。
+        if (!TmdbProvider.isConfigured) assertTrue(TmdbProvider.rows(okhttp3.OkHttpClient()).isEmpty())
     }
 
     @Test fun interleaveMixesRows() {
@@ -60,6 +65,30 @@ class D18RecommendTest {
         assertTrue(g[0].any { it.playable })
         assertEquals(2, g[0].size)
         assertTrue(g[1].none { it.playable })
+    }
+
+    @Test fun unifiedSearchDemotesJunkAndRanksRealChainsawManFirst() {
+        fun item(id: String, title: String, year: String, score: Double, aliases: List<String> = emptyList()) =
+            RecItem("bangumi", id, title, "c", score = score, year = year, anime = true, aliases = aliases)
+        val recs = listOf(
+            RecSearchHit("动画【电锯人】手机游戏 OP Movie", "2023", "rec:bangumi", "1", rec = item("1", "动画【电锯人】手机游戏 OP Movie", "2023", 6.2)),
+            RecSearchHit("电锯惊魂：重生", "2005", "rec:bangumi", "2", rec = item("2", "电锯惊魂：重生", "2005", 7.2)),
+            RecSearchHit("链锯人", "2022", "rec:bangumi", "3", rec = item("3", "链锯人", "2022", 8.3, aliases = listOf("チェンソーマン"))),
+            RecSearchHit("剧场版 链锯人 蕾塞篇", "2025", "rec:bangumi", "4", rec = item("4", "剧场版 链锯人 蕾塞篇", "2025", 8.3)),
+        )
+        val ranked = rankRecSearchGroups(groupRecSearch(emptyList(), recs), "电锯人")
+        val titles = ranked.map { it.first().title }
+        assertEquals("正片「链锯人」应排第一", "链锯人", titles[0])
+        assertTrue("剧场版正片也应排在杂项和无关 2005 片之前：$titles", titles.indexOf("剧场版 链锯人 蕾塞篇") < titles.indexOf("电锯惊魂：重生"))
+        assertTrue(titles.indexOf("电锯惊魂：重生") > 1)
+        assertEquals("OP Movie 手游杂项置底", "动画【电锯人】手机游戏 OP Movie", titles.last())
+        // 杂项判定：OP Movie / PV / CM / 预告 / 特典 / 番外 / 手游 降权，但「剧场版」「游戏人生」这种正常正片不误伤。
+        listOf("动画【电锯人】手机游戏 OP Movie", "链锯人 PV", "某作品 CM 15s", "某作品 预告片", "某作品 特典", "第12集 番外", "某手游 宣传片", "某作品 游戏【预告】")
+            .forEach { assertTrue("应判杂项：$it", recJunkTitle(it)) }
+        listOf("链锯人", "剧场版 链锯人 蕾塞篇", "游戏人生", "进击的巨人 最终季").forEach { assertFalse("不应误伤正片：$it", recJunkTitle(it)) }
+        // 完全匹配 / 前缀匹配优先于只包含。
+        assertTrue(recTitleRelevance("链锯人", "链锯人") > recTitleRelevance("链锯人 剧场版", "链锯人"))
+        assertTrue(recTitleRelevance("链锯人", "链锯人") > recTitleRelevance("新链锯人", "链锯人"))
     }
 
     @Test fun differentYearNotMerged() {

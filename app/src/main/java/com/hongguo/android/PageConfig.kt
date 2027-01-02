@@ -19,7 +19,7 @@ internal enum class PageView(val key: String, val label: String, val desc: Strin
     TOP_INFO("top_info", "顶部信息卡", "上方图片，下方标题、年份评分与两行简介，一屏两张"),
     STACK("stack", "标准堆叠", "16:9 堆叠轮播，中间大、两侧露边，下方标题与评分"),
     POSTER_STACK("poster_stack", "竖向海报堆叠", "2:3 堆叠轮播，中间大、两侧露边"),
-    PLAYLIST("playlist", "片单视图", "片单头部 + 横向内容列表"),
+    PLAYLIST("playlist", "列表视图", "顶部标题 + 横向内容列表"),
     LIBRARY("library", "媒体库卡片", "16:9 大卡，标题在下"),
     ;
 

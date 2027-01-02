@@ -3,7 +3,7 @@ package com.hongguo.android.plugin
 /**
  * sync17-d7：插件视频源（动漫 Kazumi 规则；d8 起还有影视接口）的数据模型。d11 删掉了电视（M3U 直播）模式。
  * 与红果的 DramaCard / Episode 完全分开：红果接口与数据路径不受影响。
- * 首次启动会导入 assets/builtin_sources 里的内置精选源（两个 Kazumi 规则仓库与支持的规则），
+ * 首次启动会导入 assets/builtin_sources 里的内置精选源（内置 Kazumi 规则仓库快照与实测通过的 XPath 规则），
  * 也可在「源管理」里自行添加更多规则。
  */
 
@@ -34,6 +34,26 @@ data class AntiCrawlerConfig(
     val raw: String = "{}",
 )
 
+/** API 搜索（searchMode = "api"）的请求配置：Kazumi 规则的 searchApiConfig.request。 */
+data class SearchApiRequest(
+    val method: String = "GET",
+    val url: String = "",
+    val headers: Map<String, String> = emptyMap(),
+    /** 查询参数（保持规则 JSON 里的顺序）；值里的 @keyword 会被替换为 URL 编码后的关键词。 */
+    val query: List<Pair<String, String>> = emptyList(),
+    val bodyType: String = "none",
+)
+
+/** API 搜索配置（Kazumi searchApiConfig）：从 JSON 响应里按轻量 JSONPath 取列表 / 名称 / 结果 ID，再按模板拼详情地址。 */
+data class SearchApiConfig(
+    val request: SearchApiRequest = SearchApiRequest(),
+    val listPath: String = "",
+    val namePath: String = "",
+    val sourcePath: String = "",
+    val sourceTemplate: String = "",
+    val coverPath: String = "",
+)
+
 /** Kazumi 规则（api 10 字段子集；未识别字段原样保存在 [rawJson]，导出 / 升级不丢）。 */
 data class KazumiRule(
     val api: String,
@@ -59,9 +79,25 @@ data class KazumiRule(
     val chapterMode: String,
     val antiCrawler: AntiCrawlerConfig,
     val rawJson: String,
+    /** 规则要求直连源站（不走代理），如囧次元（拦海外 / 代理 IP）。 */
+    val directConnection: Boolean = false,
+    /** searchMode = "api" 时的搜索接口配置；XPath 规则为 null。 */
+    val searchApi: SearchApiConfig? = null,
 ) {
-    /** 本引擎只实现 Kazumi 的 XPath 模式；api 模式的规则导入后标为不支持。 */
-    val supported: Boolean get() = searchMode.ifBlank { "xpath" } == "xpath" && chapterMode.ifBlank { "xpath" } == "xpath"
+    /**
+     * 本引擎实现 Kazumi 的 XPath 模式、以及「API 搜索 + XPath 章节」的混合模式（如囧次元）。
+     * 章节仍只支持 xpath；API 模式要求 searchApiConfig 的请求地址与取值路径齐全。
+     */
+    val supported: Boolean get() {
+        if (chapterMode.ifBlank { "xpath" } != "xpath") return false
+        return when (searchMode.ifBlank { "xpath" }) {
+            "xpath" -> true
+            "api" -> searchApi?.let {
+                it.request.url.isNotBlank() && it.listPath.isNotBlank() && it.namePath.isNotBlank() && it.sourcePath.isNotBlank()
+            } == true
+            else -> false
+        }
+    }
 }
 
 data class InstalledRule(
@@ -72,6 +108,8 @@ data class InstalledRule(
     /** 单条规则的来源地址（URL 导入时）；粘贴导入为空。 */
     val sourceUrl: String = "",
     val installedAt: Long = 0L,
+    /** 是否由「内置精选」清单自动安装（清单升级时只替换这些规则，用户自己导入的绝不动）。 */
+    val builtin: Boolean = false,
 )
 
 /** 规则仓库 index.json 里的一条（Kazumi 仓库格式：name / version / useNativePlayer / author / lastUpdate）。 */
@@ -94,7 +132,8 @@ data class AnimeSearchItem(val ruleName: String, val name: String, val src: Stri
 
 data class AnimeRoad(val name: String, val episodes: List<AnimeEpisode>)
 
-data class AnimeEpisode(val name: String, val url: String)
+/** [cover] 只用于这一集的剧照，不能写入整部作品的海报。 */
+data class AnimeEpisode(val name: String, val url: String, val cover: String = "")
 
 /** 动漫观看记录（独立存储，id 以 kazumi: 开头，不与红果剧集 id 冲突）。 */
 data class AnimeHistoryEntry(

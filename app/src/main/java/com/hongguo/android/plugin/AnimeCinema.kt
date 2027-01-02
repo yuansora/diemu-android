@@ -23,13 +23,16 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hongguo.android.AppTab
+import com.hongguo.android.DiemuPrefs
 import com.hongguo.android.openPluginShared
 import com.hongguo.android.LocalPluginSharedKey
 import com.hongguo.android.pluginSharedKey
@@ -49,6 +52,11 @@ import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.Favorites
+import io.github.suqi8.coui.kmp.icon.extended.FavoritesFill
+import io.github.suqi8.coui.kmp.icon.extended.Ok
+import io.github.suqi8.coui.kmp.icon.extended.Hide
+import io.github.suqi8.coui.kmp.icon.extended.Settings
 import io.github.suqi8.coui.kmp.icon.extended.Recent
 import io.github.suqi8.coui.kmp.icon.extended.Back
 import io.github.suqi8.coui.kmp.icon.extended.Layers
@@ -237,10 +245,7 @@ internal fun AnimeCinemaHome(model: HongguoViewModel, kind: PluginPageKind) {
                     onOpenSources = { model.selectTab(AppTab.SEARCH) })
             }
         }
-        if (hasWorks) item(key = "credit") {
-            Text("封面与评分来自 Bangumi 番组计划", Modifier.padding(horizontal = com.hongguo.android.ui.DiemuMaterial.PageMargin), style = COUITheme.textStyles.bodyXS,
-                color = COUITheme.colorScheme.labelTertiary)
-        }
+        if (hasWorks) item(key = "credit") { Spacer(Modifier.height(1.dp)) }
     } }
 }
 
@@ -267,29 +272,42 @@ internal fun AnimeDetailScreen(model: HongguoViewModel) {
     val road = ui.road.coerceIn(0, (roads.size - 1).coerceAtLeast(0))
     val episodes = roads.getOrNull(road)?.episodes.orEmpty()
     val watched = item?.let { i -> history.firstOrNull { it.id == animeHistoryId(i.ruleName, i.src) } }
-    val resume = watched?.takeIf { it.road == road }
-    val play = { ep: Int -> if (item != null) { repo.playAnime(item, roads, road, ep); model.selectTab(AppTab.ANIME_PLAYER) } }
+    val resume = watched?.takeIf { it.road == road && it.episode in episodes.indices }
+    val progress = resume?.takeIf { it.durationMs > 0 }?.let { (it.positionMs.toFloat() / it.durationMs).coerceIn(0f, 1f) }
+    val workName = subject?.title?.takeIf { it.isNotBlank() } ?: ui.title
+    val artwork = EpisodeArtwork(workName, subject?.airDate?.take(4).orEmpty())
+    fun play(ep: Int, fromStart: Boolean = false) {
+        if (item == null || ep !in episodes.indices) return
+        repo.playAnime(item, roads, road, ep, fromStart = fromStart, artwork = artwork)
+        model.selectTab(AppTab.ANIME_PLAYER)
+    }
     val searching = ui.searching
     val noneFound = !searching && ui.sources.none { it.ready }
+    val favKey = item?.let { "anime:${it.ruleName}:${it.src}" } ?: "anime:${ui.title}"
+    var favorite by remember(favKey) { mutableStateOf(PluginDetailPrefs.isFavorite(context, favKey)) }
+    var markedWatched by remember(favKey) { mutableStateOf(PluginDetailPrefs.isWatched(context, favKey)) }
+    var allUnwatched by remember(favKey) { mutableStateOf(false) }
     PluginCinemaDetail(
-        title = subject?.title?.takeIf { it.isNotBlank() } ?: ui.title,
-        image = subject?.cover.orEmpty(),
+        title = workName,
+        image = subject?.cover.orEmpty().ifBlank { item?.cover.orEmpty() },
         meta = listOfNotNull(subject?.airDate?.take(4)?.ifBlank { null }, subject?.score?.takeIf { it > 0 }?.let { "Bangumi ★ %.1f".format(it) },
             current?.takeIf { it.ready }?.let { "全 ${it.episodeCount} 集" }),
         secondary = item?.let { "播放源：${it.ruleName}" },
+        statusTag = DetailCapy.followTag(bangumiPlatform = subject?.platform.orEmpty(), bangumiWeekday = subject?.airWeekday ?: 0),
         playLabel = when {
-            current?.ready == true && resume != null -> "续播 ${resume.episodeName}" + (if (resume.positionMs > 0) " · ${cinemaClock(resume.positionMs)}" else "")
-            current?.ready == true && episodes.isNotEmpty() -> "播放 ${episodes.first().name}"
+            current?.ready == true && resume != null -> DetailCapy.playLabel(episodes.size, resume.episode, resume.positionMs, false, null, EpisodeCovers.seasonOf(workName))
+            current?.ready == true && episodes.isNotEmpty() -> DetailCapy.playLabel(episodes.size, null, 0L, false, null, EpisodeCovers.seasonOf(workName))
             current?.loading == true || (current == null && searching) -> "正在查找播放源…"
-            ui.sources.isEmpty() -> "还没有启用的规则"
+            ui.sources.isEmpty() -> "管理动漫规则"
             noneFound -> "没有找到播放源 · 换个关键词"
             else -> "选择一个播放源"
         },
         // d11：没找到时主按钮可点 = 换个关键词搜索（录屏 00:00–00:05 主按钮像能点却没反应）。
-        playEnabled = episodes.isNotEmpty() || (noneFound && ui.sources.isNotEmpty()),
+        playEnabled = episodes.isNotEmpty() || noneFound,
         playLoading = episodes.isEmpty() && (current?.loading == true || (current == null && searching)),
         onPlay = {
-            if (episodes.isEmpty() && noneFound) { repo.pendingAnimeQuery = ui.title; model.selectTab(AppTab.ANIME_SEARCH) }
+            if (ui.sources.isEmpty()) model.selectTab(AppTab.SOURCE_MANAGER)
+            else if (episodes.isEmpty() && noneFound) { repo.pendingAnimeQuery = ui.title; model.selectTab(AppTab.ANIME_SEARCH) }
             else play((resume?.episode ?: 0).coerceIn(0, (episodes.size - 1).coerceAtLeast(0)))
         },
         onBack = { model.closePluginPage(AppTab.ANIME_DETAIL) },
@@ -298,19 +316,36 @@ internal fun AnimeDetailScreen(model: HongguoViewModel) {
         selectedRoad = road,
         onRoad = repo::selectAnimeSubjectRoad,
         episodes = episodes.map { it.name },
+        sourceCovers = episodes.map { it.cover },
         currentEpisode = resume?.episode,
         onEpisode = { play(it) },
+        episodeWatched = { i -> markedWatched || DetailCapy.episodeState(i, resume?.episode, if (i == resume?.episode) progress else null, resume?.episode, markedAllWatched = markedWatched, markedAllUnwatched = allUnwatched).watched },
+        episodeProgress = { i -> if (i == resume?.episode) progress else null },
+        onPlayFromStart = { play(0, fromStart = true) },
+        onSetAllWatched = { all ->
+            if (all) { allUnwatched = false; markedWatched = PluginDetailPrefs.markWatched(context, favKey, true) }
+            else { markedWatched = false; allUnwatched = true; PluginDetailPrefs.markWatched(context, favKey, false) }
+        },
+        onAddChase = if (item == null || episodes.isEmpty()) null else ({
+            if (!PluginDetailPrefs.isFavorite(context, favKey)) favorite = PluginDetailPrefs.toggleFavorite(context, PluginFavorite(favKey, "anime", workName, subject?.cover.orEmpty(),
+                ruleName = item?.ruleName.orEmpty(), src = item?.src.orEmpty()))
+        }),
+        chaseAdded = favorite,
+        schedule = DetailSchedule.bangumi(subject?.id, subject?.airDate, subject?.airWeekday ?: 0),
         modifier = Modifier.testTag("anime_detail"),
-        year = subject?.airDate?.take(4).orEmpty(),
+        artwork = artwork,
+        onRefresh = if (rules.none { it.enabled } || searching) null else ({ repo.openAnimeSubject(workName, subject, item, road) }),
         actions = {
-            CinemaRoundAction(COUIIcons.Reset, "从头播放", onClick = { play(0) }, enabled = episodes.isNotEmpty())
-            CinemaRoundAction(COUIIcons.Search, "换关键词", onClick = {
-                repo.pendingAnimeQuery = ui.title
-                model.selectTab(AppTab.ANIME_SEARCH)
-            })
-            CinemaRoundAction(COUIIcons.Refresh, "重新搜索", onClick = {
-                repo.openAnimeSubject(ui.title, ui.subject, null, 0)
-            })
+            CinemaRoundAction(if (favorite) COUIIcons.FavoritesFill else COUIIcons.Favorites, if (favorite) "已收藏" else "收藏",
+                active = favorite,
+                onClick = {
+                    favorite = PluginDetailPrefs.toggleFavorite(context, PluginFavorite(favKey, "anime", workName, subject?.cover.orEmpty(),
+                        ruleName = item?.ruleName.orEmpty(), src = item?.src.orEmpty()))
+                },
+                modifier = Modifier.testTag("detail_favorite"))
+            CinemaRoundAction(COUIIcons.Ok, if (markedWatched) "已观看" else "标为已看", active = markedWatched,
+                onClick = { markedWatched = PluginDetailPrefs.toggleWatched(context, favKey); allUnwatched = !markedWatched },
+                modifier = Modifier.testTag("detail_watched"))
         },
         beforeEpisodes = {
             item(key = "sources") {
@@ -345,11 +380,11 @@ internal fun AnimeDetailScreen(model: HongguoViewModel) {
 
 /** 一条规则的播放源卡：规则名、匹配到的标题、集数 / 线路数；搜索中、未找到、失败（点按重试）各有状态，结果到达时淡入。 */
 @Composable
-internal fun AnimeSourceCard(source: AnimeSourceState, selected: Boolean, fill: Boolean = false, onClick: () -> Unit) {
+internal fun AnimeSourceCard(source: AnimeSourceState, selected: Boolean, fill: Boolean = false, onClick: (() -> Unit)?) {
     val colors = COUITheme.colorScheme
     // d10 材质表：播放源卡 = 内容卡（原灰色实底小圆角、选中换淡蓝底），选中 = 统一主题色描边。
     com.hongguo.android.ui.DiemuCard(
-        onClick = onClick,
+        onClick = onClick.takeUnless { source.loading || (selected && source.ready) },
         selected = selected,
         padding = androidx.compose.foundation.layout.PaddingValues(0.dp),
         modifier = (if (fill) Modifier.fillMaxWidth() else Modifier.width(176.dp)).height(92.dp).testTag("anime_source_${source.ruleName}"),
@@ -384,7 +419,7 @@ internal fun AnimeSourceCard(source: AnimeSourceState, selected: Boolean, fill: 
                         }
                         else -> Text(when {
                             source.captcha -> "需要验证 · 点按重试"
-                            source.error != null -> "失败 · 点按重试"
+                            source.error != null -> if (source.item != null) "加载失败 · 点按重试" else "失败 · 点按重试"
                             else -> "未找到"
                         }, color = colors.labelTertiary, style = COUITheme.textStyles.bodyXS, maxLines = 2)
                     }

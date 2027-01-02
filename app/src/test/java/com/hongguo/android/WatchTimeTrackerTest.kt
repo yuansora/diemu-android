@@ -18,6 +18,7 @@ class WatchTimeTrackerTest {
         val days = mutableMapOf<LocalDate, Long>()
         val total: Long get() = days.values.sum()
         var flushes = 0
+        var privateMode = false
         val tracker = WatchTimeTracker(
             addMillis = { millis, day -> days[day] = days.getOrDefault(day, 0L) + millis },
             flush = { flushes++ },
@@ -25,6 +26,7 @@ class WatchTimeTrackerTest {
             elapsedMillis = { scope.testScheduler.currentTime },
             localNow = { localStart.plusNanos(scope.testScheduler.currentTime * 1_000_000L) },
             scope = scope.backgroundScope,
+            canRecord = { !privateMode },
         )
     }
 
@@ -121,6 +123,23 @@ class WatchTimeTrackerTest {
         f.tracker.clear()
         advanceTimeBy(10_000)
         assertTrue(f.days.isEmpty())
+    }
+
+    @Test fun privatePlaybackDoesNotLeaveCalendarTimeOrLeakIntoNextSession() = runTest {
+        val f = Fixture(this)
+        f.privateMode = true
+        val privateSession = f.tracker.openSession()
+        privateSession.play()
+        advanceTimeBy(12_300)
+        privateSession.close()
+        assertTrue(f.days.isEmpty())
+        assertEquals(0, f.flushes)
+        f.privateMode = false
+        val regularSession = f.tracker.openSession()
+        regularSession.play()
+        advanceTimeBy(900)
+        regularSession.close()
+        assertEquals(900L, f.total)
     }
 
     @Test fun midnightSplitsOneIntervalIntoTwoCalendarDaysInOrder() = runTest {

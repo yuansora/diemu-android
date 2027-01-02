@@ -55,8 +55,13 @@ class D17SpiderEngineTest {
         assertEquals("fake", s.siteKey)
         // 落盘的插件文件是只读的（Android 14 动态加载要求）。
         // （按权限位判断：单测以 root 跑时 canWrite() 恒为 true。）
-        val perms = Files.getPosixFilePermissions(opened.single().toPath())
-        assertFalse(perms.contains(java.nio.file.attribute.PosixFilePermission.OWNER_WRITE))
+        val jar = opened.single().toPath()
+        if (Files.getFileStore(jar).supportsFileAttributeView("posix")) {
+            assertFalse(Files.getPosixFilePermissions(jar).contains(java.nio.file.attribute.PosixFilePermission.OWNER_WRITE))
+        } else {
+            // Windows 的只读标志是 DOS 文件属性，而非 POSIX 权限位。
+            assertEquals(true, Files.getAttribute(jar, "dos:readonly"))
+        }
     }
 
     @Test fun md5MismatchIsRejected() {

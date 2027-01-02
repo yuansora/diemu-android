@@ -119,7 +119,7 @@ class StandaloneFlowTest {
         assertTrue("Cached retry must render a new frame", model.state.value.firstFrameRendered)
         compose.runOnIdle { findPlayer(compose.activity.window.decorView)!!.seekTo(4_000) }
         compose.waitUntil(15_000) { model.state.value.history.firstOrNull { it.card.id == selectedId }?.positionMs?.let { it >= 4_000 } == true }
-        compose.runOnIdle { model.backToSearch(); model.selectTab(AppTab.HISTORY) }
+        compose.runOnIdle { model.backToSearch(); model.openPlayHistory() }
         assertTrue("History must contain an actual in-episode position", model.state.value.history.first { it.card.id == selectedId }.positionMs >= 4_000)
         compose.onNodeWithTag("history_item_0").assertExists().performClick()
         compose.waitUntil(120_000) { !model.state.value.loadingDetail && !model.state.value.preparing && model.state.value.video != null }
@@ -127,7 +127,7 @@ class StandaloneFlowTest {
         assertTrue("History continue must render", model.state.value.firstFrameRendered)
         assertEquals(selectedId, model.state.value.detail!!.id)
         compose.runOnIdle { assertTrue("History must resume after the saved point", findPlayer(compose.activity.window.decorView)!!.currentPosition >= 4_000) }
-        compose.runOnIdle { model.backToSearch(); model.selectTab(AppTab.FAVORITES) }
+        compose.runOnIdle { model.backToSearch(); model.selectTab(AppTab.LOCAL_FAVORITES) }
         compose.onNodeWithTag("favorite_item_0").assertExists()
     }
 

@@ -85,6 +85,8 @@ internal fun LoadAheadEffect(
 /** Fills Coil's disk cache for the covers about to scroll in, so they appear without waiting for the network. */
 @Composable
 internal fun CoverPreloadEffect(items: List<DramaCard>, lastVisibleIndex: () -> Int, totalItems: () -> Int) {
+    // 缩小解码尺寸并不会减少原图的下载量。省流量时只请求已经上屏的封面。
+    if (DiemuPrefs.dataSaver) return
     val context = LocalContext.current
     val currentItems by rememberUpdatedState(items)
     val currentLastVisible by rememberUpdatedState(lastVisibleIndex)
@@ -111,7 +113,7 @@ internal fun nextRecommendationAfterVisible(items: List<DramaCard>, visibleKeys:
 internal fun RecommendationPreloadEffect(
     state: HongguoUiState, model: HongguoViewModel, nextCard: () -> DramaCard?,
 ) {
-    if (!state.preloadRecommend || state.homeFeed != HomeFeed.GUESS || state.tab != AppTab.HOME ||
+    if (DiemuPrefs.dataSaver || !state.preloadRecommend || state.homeFeed != HomeFeed.GUESS || state.tab != AppTab.HOME ||
         state.selectedCard != null || state.playerOpen || !LocalPageActive.current) return
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val lifecycleState by lifecycle.currentStateFlow.collectAsState()

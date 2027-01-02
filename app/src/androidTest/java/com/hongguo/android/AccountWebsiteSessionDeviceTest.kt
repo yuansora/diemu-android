@@ -37,7 +37,10 @@ class AccountWebsiteSessionDeviceTest {
                 compose.waitUntil(10_000) { model.state.value.sessionStatus == AccountSessionStatus.WEBSITE_ONLY }
                 assertNull(model.ownerKey)
                 compose.onNodeWithTag("nav_mine").performClick()
-                compose.onNodeWithTag("my_account_card").performScrollTo().performClick()
+                // 第二十八轮：短剧账号入口退居 设置 → 源管理 的可选数据源行。
+                compose.onNodeWithTag("my_settings").performScrollTo().performClick()
+                compose.onNodeWithTag("settings_sources").performScrollTo().performClick()
+                compose.onNodeWithTag("source_hongguo_account").performScrollTo().performClick()
                 compose.onNodeWithTag("account_website_only").assertExists()
                 compose.onNodeWithTag("account_profile").assertDoesNotExist()
                 compose.onNodeWithTag("account_sync_switch").assertDoesNotExist()

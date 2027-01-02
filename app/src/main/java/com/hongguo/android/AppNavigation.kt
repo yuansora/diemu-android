@@ -37,9 +37,9 @@ internal fun AppNavigation(
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     val active = when (selected) {
-        AppTab.HISTORY -> AppTab.FAVORITES
         AppTab.ACCOUNT, AppTab.SETTINGS, AppTab.THEME_STYLE, AppTab.PLAYBACK_SETTINGS, AppTab.ACCOUNT_SETTINGS, AppTab.STORAGE_SETTINGS, AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES, AppTab.WATCH_STATS,
-        AppTab.DOWNLOADS, AppTab.DOWNLOAD_SETTINGS -> AppTab.MINE
+        AppTab.DOWNLOADS, AppTab.DOWNLOAD_SETTINGS, AppTab.DIEMU_AUTH, AppTab.BACKUP_SYNC,
+        AppTab.ANNUAL_REPORT, AppTab.PRIVACY_POLICY, AppTab.OPEN_SOURCE_LICENSES -> AppTab.MINE
         else -> selected
     }
     val navHaptics = rememberAppHaptics()
@@ -90,8 +90,10 @@ private val appNavTabs = listOf(
     // d19（用户 16:47「那个发现栏没啥用改成观看栏」）：叠幕第二个 tab 是「观看」（继续观看 / 收藏 / 追更 / 统计），位置不变。
     if (BuildConfig.DIEMU_BRAND) AppNavTab(AppTab.CATEGORY, "观看", COUIIcons.Recent, COUIIcons.Recent)
     else AppNavTab(AppTab.CATEGORY, "发现", COUIIcons.GridView, COUIIcons.GridView),
-    AppNavTab(AppTab.FAVORITES, "片单", COUIIcons.Playlist, COUIIcons.Playlist),
-    AppNavTab(AppTab.MINE, "我的", COUIIcons.Contacts, COUIIcons.Contacts),
+    // 2027-01-01 用户拍板：底栏极简 3 个 tab（首页 · 观看 · 设置）。独立「片单」壳页已清理，
+    // 收藏 / 历史底层数据与观看页内的收藏 / 历史功能保留。
+    // 最后一个 tab 显示「设置」，与页内大标题和 Capy 设置页统一（不再叫「我的」）。
+    AppNavTab(AppTab.MINE, "设置", COUIIcons.Contacts, COUIIcons.Contacts),
 )
 
 /** Wide screens use COUI's side rail with the same destinations as the floating bar. */
@@ -101,10 +103,10 @@ internal fun AppNavigationRail(selected: AppTab, onSelect: (AppTab) -> Unit, sty
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     val active = when (selected) {
-        AppTab.HISTORY -> AppTab.FAVORITES
         AppTab.ACCOUNT, AppTab.SETTINGS, AppTab.THEME_STYLE, AppTab.PLAYBACK_SETTINGS, AppTab.ACCOUNT_SETTINGS,
         AppTab.STORAGE_SETTINGS, AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES, AppTab.WATCH_STATS,
-        AppTab.DOWNLOADS, AppTab.DOWNLOAD_SETTINGS -> AppTab.MINE
+        AppTab.DOWNLOADS, AppTab.DOWNLOAD_SETTINGS, AppTab.DIEMU_AUTH, AppTab.BACKUP_SYNC,
+        AppTab.ANNUAL_REPORT, AppTab.PRIVACY_POLICY, AppTab.OPEN_SOURCE_LICENSES -> AppTab.MINE
         else -> selected
     }
     val railHaptics = rememberAppHaptics()

@@ -155,6 +155,7 @@ internal class RecentFeedFrames(
         handoff: ImmersivePlaybackHandoff, player: ExoPlayer, cardId: String, episodeId: String,
         detail: DramaDetail?, history: LibraryEntry?,
     ) {
+        if (DiemuPrefs.incognito) return
         val activeGeneration = generation
         val mediaId = player.currentMediaItem?.mediaId ?: return
         // A decoder may report its first frame just before the surface buffer can be copied.

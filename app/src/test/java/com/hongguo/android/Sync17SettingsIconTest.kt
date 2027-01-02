@@ -6,32 +6,50 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/** sync17（用户 18:42）：设置入口图标 = COUI 示例 DemoEntranceIcon 写法，全用主题色，统一线性 COUIIcons。 */
+/** 设置的入口图标由 COUI ArrowPreference 定位；深浅色跟随主题。 */
 class Sync17SettingsIconTest {
     private val my = listOf(File("src/main/java/com/hongguo/android/MyScreen.kt"), File("app/src/main/java/com/hongguo/android/MyScreen.kt"))
         .first { it.exists() }.readText()
 
-    private val glyph = my.substring(my.indexOf("private fun SettingsGlyph"), my.indexOf("internal fun ThemeStyleScreen"))
+    private val page = my.substring(my.indexOf("internal fun MyScreen("), my.indexOf("private fun GeneralSettingsPage("))
+    private val entry = my.substringAfter("private fun SettingsEntry(").substringBefore("private fun ThemePickerDialog(")
 
     @Test
-    fun glyphIsDemoEntranceIcon() {
-        assertTrue(glyph.contains(".size(36.dp)"))
-        assertTrue(glyph.contains(".background(COUITheme.colorScheme.primary, CircleShape)"))
-        assertTrue(glyph.contains("tint = COUITheme.colorScheme.onPrimary"))
-        assertTrue(glyph.contains("modifier = Modifier.size(20.dp)"))
-        // 全用主题色：没有每行自配颜色的参数。
-        assertTrue(glyph.contains("private fun SettingsGlyph(icon: ImageVector)"))
+    fun preferencesOwnIconPlacementAndTouchFeedback() {
+        for (token in listOf("ArrowPreference(", "startAction = { Icon(icon,", "tint = COUITheme.colorScheme.primary",
+            "Modifier.size(24.dp)", "onClick = onClick", "SettingsValueText(value)")) assertTrue(token, entry.contains(token))
+        for (token in listOf(".background(", "CircleShape", "Box(", "Color(0x", ".clickable(", ".couiClickable(")) {
+            assertFalse("不应在原生偏好行上叠第二层 $token", entry.contains(token))
+        }
+        assertFalse(my.contains("SettingsGlyph("))
+        assertFalse(my.contains("MySettingsEntry("))
+    }
+
+    @Test
+    fun groupedRowsUseCouiCardCornersAndSwitchFeedback() {
+        val group = my.substringAfter("internal fun SettingsGroup(").substringBefore("internal fun SettingsValueText(")
+        for (token in listOf("PreferenceCategory(", "Card(", "CardListGroup(")) assertTrue(token, group.contains(token))
+        for (token in listOf(".clip(", "Divider(", ".background(", "RoundedCornerShape(")) assertFalse(token, group.contains(token))
+        val switches = my.substringAfter("internal fun SettingSwitch(").substringBefore("internal fun AccountAvatarImage(")
+        assertTrue(switches.contains("SwitchPreference("))
+        assertTrue(switches.contains("onCheckedChange = onChange"))
+        assertFalse(switches.contains("AppHaptic.Toggle"))
     }
 
     @Test
     fun entryIconsAreTheUnifiedOutlineSet() {
-        val icons = Regex("icon = COUIIcons\\.(\\w+),").findAll(my.substring(my.indexOf("title = \"观看统计\""))).map { it.groupValues[1] }.toList()
-        // d14：我的页「关于软件」下面新增「软件更新」入口（COUIIcons.Update）。
-        // sync17-d7：设置首页新增「源管理」（COUIIcons.Layers，同一套线性图标）。
-        assertEquals(listOf("Stopwatch", "Download", "Settings", "Info", "Update", "UploadCloud", "Theme", "Tune", "Layers", "Download", "Folder"), icons)
-        // 实心的 Contacts / Play 和偏重的 Months 已换掉。
-        listOf("Contacts", "Play", "Months").forEach { assertFalse(icons.contains(it)) }
-        // 只有入口行用圆底。
-        assertEquals(1, Regex("startAction = \\{ SettingsGlyph\\(icon\\) \\}").findAll(my).count())
+        val icons = Regex("icon = COUIIcons\\.(\\w+),").findAll(page).map { it.groupValues[1] }.toList()
+        assertEquals(listOf("Theme", "Tune", "Lock", "Notes", "VolumeUp", "Play", "Folder", "Download", "Layers",
+            "UploadCloud", "Months", "Update", "Info"), icons)
+        assertEquals("设置页不能撞图标", icons.size, icons.toSet().size)
+    }
+
+    @Test
+    fun oldDuplicateBlocksAreGoneFromMyPage() {
+        // 黄圈里重复的区块全部从「我的」页移除（页面与底层数据本身保留）。
+        listOf("my_continue_watching", "my_favorites", "my_history", "my_watch_stats",
+            "MyBentoSection", "ContinueWatchingCard", "BentoStatTile", "MyMainMenuCard",
+            "title = \"观看统计\"", "title = \"我的收藏\"", "title = \"观看历史\"", "title = \"继续观看\"")
+            .forEach { assertFalse(it, page.contains(it)) }
     }
 }

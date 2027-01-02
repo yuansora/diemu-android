@@ -1,7 +1,6 @@
 package com.hongguo.tv
 
 import android.app.Activity
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -56,10 +55,12 @@ internal fun TvUpdateDialog(state: UpdateUiState, model: UpdateViewModel, activi
             model.deliverPendingAutoInstall(activity)
         }
     }
+    val noticeCapsule = remember { com.hongguo.android.AppNoticeCapsule(activity) }
+    DisposableEffect(Unit) { onDispose { noticeCapsule.dismiss() } }
     LaunchedEffect(state.notice) {
         val notice = state.notice ?: return@LaunchedEffect
         model.consumeNotice()
-        Toast.makeText(activity, notice, Toast.LENGTH_SHORT).show()
+        noticeCapsule.show(activity, notice)
     }
     if (!state.visible) return
 

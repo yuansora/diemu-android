@@ -276,6 +276,7 @@ internal fun SeriesReviewsOverlay(
             // 自带拖动手柄，showDragHandle = true 保留它。
             val sheetBlur = panelBlur(MaterialBlurDefaults::bottomSheet)
             OverlayBottomSheet(
+                enablePullUp = false,
                 show = true,
                 onDismissRequest = onDismiss,
                 backgroundModifier = sheetBlur?.backgroundModifier ?: Modifier,

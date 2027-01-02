@@ -127,4 +127,64 @@ class KazumiRuleEngineTest {
         assertEquals("https://repo.example.invalid/rules/%E5%8F%A6%E4%B8%80%E4%B8%AA%20%E8%A7%84%E5%88%99.json",
             KazumiRuleEngine.ruleUrlInRepo("https://repo.example.invalid/rules/index.json?x=1", "另一个 规则"))
     }
+
+    @Test
+    fun translatesCommunityXPathShorthandToXPath10() {
+        // 社区规则（Kazumi-Plus 等）里常见的 CSS 风格属性运算符，javax.xml.xpath 不认，求值前翻译。
+        assertEquals("//div[contains(@class,'search')]//li", normalizeXPath("//div[@class*='search']//li"))
+        assertEquals("//*[contains(concat(' ',normalize-space(@class),' '),' table-item ')]/a", normalizeXPath("//*[@class~='table-item']/a"))
+        assertEquals("//*[starts-with(@id,'line-')]", normalizeXPath("//*[@id^='line-']"))
+        assertEquals("//li[starts-with(@onclick,'setTab(')]", normalizeXPath("//li[@onclick^='setTab(']"))
+        assertEquals("//div[substring(@class,string-length(@class)-string-length('x')+1)='x']", normalizeXPath("//div[@class$='x']"))
+        // `-` 开头的相对当前节点写法。
+        assertEquals(".//li/a", normalizeXPath("-//li/a"))
+        assertEquals("./li/a[2]", normalizeXPath("-/li/a[2]"))
+        // 标准 XPath 原样保留。
+        assertEquals("//div[@class='result-item']", normalizeXPath("//div[@class='result-item']"))
+        assertEquals("//div[contains(@class,'x')]", normalizeXPath("//div[contains(@class,'x')]"))
+        assertEquals("", normalizeXPath("  "))
+    }
+
+    @Test
+    fun extractsResultsAndEpisodesFromCommunityXPathShorthandFixtures() {
+        // 规则用 @class~= / @class*= / @id^= / - 相对写法，但 HTML 仍是测试假数据。
+        val shorthandRule = KazumiRuleEngine.parseRule(ruleJson).copy(
+            searchList = "//div[@class~='result-item']",
+            chapterRoads = "//main//ul[@class*='ep-']",
+            chapterResult = "-/li/a[2]",
+        )
+        val shorthandSearch = """
+            <html><body>
+              <div class="card result-item highlighted"><h3>假想动画 第一季</h3><a href="/detail/101.html">进入</a></div>
+              <div class="result-item"><h3>假想动画 第二季</h3><a href="/detail/102.html">进入</a></div>
+              <div class="result-item-extra"><h3>不该命中</h3><a href="/detail/999.html">进入</a></div>
+            </body></html>
+        """.trimIndent()
+        val parsed = KazumiRuleEngine.parseSearch(shorthandSearch, shorthandRule)
+        assertEquals(listOf("假想动画 第一季", "假想动画 第二季"), parsed.items.map { it.name })
+
+        val shorthandDetail = """
+            <html><body><main><ul class="ep-list">
+              <li><a href="/play/101-1-1.html">主链1</a><a href="/play/101-1-1.html">第1集</a></li>
+              <li><a href="/play/101-1-2.html">主链2</a><a href="/play/101-1-2.html">第2集</a></li>
+            </ul></main></body></html>
+        """.trimIndent()
+        val roads = KazumiRuleEngine.parseChapters(shorthandDetail, shorthandRule)
+        assertEquals(1, roads.size)
+        assertEquals(listOf("第1集", "第2集"), roads[0].episodes.map { it.name })
+        assertEquals("https://anime.example.invalid/play/101-1-1.html", roads[0].episodes[0].url)
+
+        // `-//li/a` 相对当前线路节点向下找。
+        val relRule = KazumiRuleEngine.parseRule(ruleJson).copy(
+            chapterRoads = "//div[@class~='playlist']",
+            chapterResult = "-//li/a",
+        )
+        val relDetail = """
+            <html><body><div class="playlist box"><ul><li><a href="/play/101-2-1.html">第01集</a></li>
+            <li><a href="/play/101-2-2.html">第02集</a></li></ul></div>
+            <div class="playlist"><ul><li><a href="/play/101-3-1.html">第01集</a></li></ul></div></body></html>
+        """.trimIndent()
+        val relRoads = KazumiRuleEngine.parseChapters(relDetail, relRule)
+        assertEquals(listOf(2, 1), relRoads.map { it.episodes.size })
+    }
 }

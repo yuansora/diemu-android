@@ -1,9 +1,9 @@
 {
     "api": "9",
     "type": "anime",
-    "name": "giriGiriLove",
+    "name": "动漫MIKU",
     "author": "氦喵",
-    "version": "2.8",
+    "version": "1.0",
     "muliSources": false,
     "useWebview": false,
     "useNativePlayer": false,
@@ -11,42 +11,14 @@
     "useLegacyParser": false,
     "adBlocker": false,
     "directConnection": false,
-    "baseURL": "https://m3u8.girigirilove.com",
-    "userAgent": "",
-    "referer": "",
-    "searchMode": "api",
-    "searchApiConfig": {
-        "request": {
-            "method": "GET",
-            "url": "https://m3u8.girigirilove.com/api.php/Vod/get_list",
-            "headers": {},
-            "query": {
-                "vod_name": "@keyword",
-                "offset": 0,
-                "limit": 24
-            },
-            "bodyType": "none"
-        },
-        "listPath": "$.info.rows[*]",
-        "namePath": "$.vod_name",
-        "sourcePath": "$.vod_id"
-    },
-    "chapterMode": "api",
-    "chapterApiConfig": {
-        "request": {
-            "method": "GET",
-            "url": "https://m3u8.girigirilove.com/api.php/Vod/get_detail",
-            "headers": {},
-            "query": {
-                "vod_id": "@source"
-            },
-            "bodyType": "none"
-        },
-        "format": "delimited",
-        "roadNamesPath": "$.info.vod_play_from",
-        "roadEpisodesPath": "$.info.vod_play_url",
-        "roadSeparator": "$$$",
-        "episodeSeparator": "#",
-        "fieldSeparator": "$"
-    }
+    "baseURL": "https://www.dmmiku.com",
+    "searchMode": "xpath",
+    "searchURL": "https://www.dmmiku.com/index.php/vod/search.html?wd=@keyword",
+    "searchList": "//div[@class='pannel search_box clearfix']//li[@class='searchlist_item']",
+    "searchName": "//h4/a",
+    "searchResult": "//h4/a",
+    "chapterMode": "xpath",
+    "chapterRoads": "//div[@id='playlistbox']/ul",
+    "chapterRoadName": "//div[@id='NumTab']/a",
+    "chapterResult": "//a"
 }

@@ -7,6 +7,7 @@ import com.hongguo.account.protocol.UpcomingRankPage
 import com.hongguo.account.protocol.WebsiteCatalogClient
 import com.hongguo.account.protocol.RelatedWorksClient
 import java.util.concurrent.TimeUnit
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import com.hongguo.api.service.Client
 import com.hongguo.api.service.AppSource
@@ -37,7 +38,13 @@ data class DramaCard(
     val commentCount: Long = 0,
 )
 
-data class Episode(val id: String, val index: Int, val title: String, val commentCount: Long = 0)
+data class Episode(
+    val id: String,
+    val index: Int,
+    val title: String,
+    val commentCount: Long = 0,
+    val cover: String = "",
+)
 
 /** Compact count formatter for vertical action rails (e.g. 856, 5.9万, 1.2亿); falls back to [fallback] when unavailable. */
 internal fun formatRailCount(count: Long, fallback: String): String {
@@ -186,7 +193,7 @@ class DramaRepository {
     suspend fun details(card: DramaCard): DramaDetail = runInterruptible(Dispatchers.IO) {
         val result = Client.getEpisodes(card.id)
         val meta = Json.optObj(result["meta"]) ?: emptyMap<String, Any>()
-        val episodes = Json.optArr(result["episodes"]).mapNotNull { raw ->
+        val rows = Json.optArr(result["episodes"]).mapNotNull { raw ->
             val item = Json.optObj(raw) ?: return@mapNotNull null
             val id = Json.optStr(item["vid"], "")
             if (id.isBlank()) return@mapNotNull null
@@ -195,9 +202,15 @@ class DramaRepository {
                 index = Json.optInt(item["index"], 0),
                 title = Json.optStr(item["title"], ""),
                 commentCount = Json.optLong(item["comment_count"], 0L),
+                cover = cleanUrl(Json.optStr(item["cover"], "")).trim().toHttpUrlOrNull()?.toString().orEmpty(),
             )
         }.sortedBy { it.index }
-        if (episodes.isEmpty()) throw IOException("EMPTY_EPISODES")
+        if (rows.isEmpty()) throw IOException("EMPTY_EPISODES")
+        // 多集共用的图通常是海报。不能直接排除 meta.cover，它可能就是首集剧照。
+        val coverCounts = rows.groupingBy { it.cover }.eachCount()
+        val episodes = rows.map { episode ->
+            if (episode.cover.isNotEmpty() && coverCounts[episode.cover] != 1) episode.copy(cover = "") else episode
+        }
         // Client normalizes celebrity rows to Chinese keys (演员/角色/头像/简介); upstream rows
         // carry the English names, so both spellings are accepted here.
         val cast = Json.optArr(meta["celebrities"]).mapNotNull { raw ->

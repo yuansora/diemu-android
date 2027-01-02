@@ -126,7 +126,7 @@ internal data class GuideCopy(val title: String, val description: String, val cl
 
 internal val GuidePagesCopy = listOf(
     GuideCopy("长按加速，左右调速", "播放时长按画面2倍速，按住左右滑换倍速；往下滑锁定，再下滑解除。", "guide_page_1"),
-    GuideCopy("离线缓存，没网也能看", "播放页「更多」→离线缓存剧集，选集下载；在「我的→下载管理」离线看。", "guide_page_2"),
+    GuideCopy("离线缓存，没网也能看", "点「更多」→「离线缓存剧集」选集下载。在「设置」→「下载」里离线观看。", "guide_page_2"),
     GuideCopy("后台听剧，定时关闭", "播放页「更多」开后台播放，锁屏也能听；定时关闭可选播完本集或按时长。", "guide_page_3"),
     GuideCopy("弹幕开关和密度可调", "播放页「更多」→弹幕设置：开关弹幕，调密度、屏幕占比与不透明度。", "guide_page_4"),
 )

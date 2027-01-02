@@ -195,7 +195,6 @@ import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.blur.ViewBlurStyle
 import io.github.suqi8.coui.kmp.blur.couiViewBlur
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
-import io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop
 import io.github.suqi8.coui.kmp.effect.LocalMaterialBackdrop
 import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -377,7 +376,7 @@ private fun UpdatePageContent(
         }
         wasDownloading = state.downloading
     }
-    val readOnlyRelease = state.publishedRelease?.takeUnless { state.canInstallOfficialUpdates }
+    val readOnlyRelease = state.publishedRelease?.takeUnless { state.canInstallOfficialUpdates || state.error != null }
     // sync8（需求 C）：没有新版本时卡片也能展开，展开后显示当前版本与本版更新说明。说明取自
     // 更新清单里与已安装版本同一发布的条目（正式包：versionCode 相同；预览包：同一基础版本号）。
     val currentRelease = state.publishedRelease?.takeIf {
@@ -390,8 +389,8 @@ private fun UpdatePageContent(
     val target = state.update ?: readOnlyRelease?.takeIf { it.isNewerThan(BuildConfig.VERSION_CODE.toLong()) }
     // The release the expanded panel presents: the found one, or — up to date — this build's own.
     val displayedRelease = target ?: state.update ?: currentRelease
-    val upToDate = target == null
-    // 预览包发现了更新的正式版：按钮照样出现（需求 A），行为是打开发布页、提示另装。
+    val upToDate = state.isUpToDate
+    // 预览包仅打开匹配的发布页，不能在应用内下载安装。
     val previewNewer = !state.canInstallOfficialUpdates && target != null && state.update == null
     val sections = remember(displayedRelease?.notes) { parseUpdateNotes(displayedRelease?.notes.orEmpty()) }
     val scroll = rememberScrollState()
@@ -484,7 +483,7 @@ private fun UpdatePageContent(
     val heroClip = remember { HeroMediaClip() }
     val panelClipSelf = remember { ClipSelf() }
     val footerClipSelf = remember { ClipSelf() }
-    val showFooter = !state.checking && (state.error != null || state.downloading || state.downloadedFile != null ||
+    val showFooter = state.updateChannelEnabled && !state.aboutOnly && !state.checking && (state.error != null || state.downloading || state.downloadedFile != null ||
         state.installPermissionRequired || (expandedTarget && (state.update != null || previewNewer)))
     val topInsets = WindowInsets.statusBars.union(WindowInsets.displayCutout)
     val bottomInsets = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
@@ -636,7 +635,7 @@ private fun UpdatePageContent(
                     }
                 },
                 actions = {
-                    if (!BuildConfig.DIEMU_BRAND) Box {
+                    if (state.updateChannelEnabled && !state.aboutOnly) Box {
                         // Open-only, like the COUI demo's popup anchors and this
                         // app's account menu: closing is the popup's own job (its
                         // full-screen outside-tap catcher, item selection, back).
@@ -733,9 +732,7 @@ private fun UpdatePageContent(
                     // 两块内容原地交叉淡变，没有位移飞入（需求 4），也不用等对方结束（需求 1/3）。
                     // 绘制顺序即层级：资料区在卡片之下（卡片放大时盖住正在淡出的资料区——sync8 问题 5 的底层重影不会回来），
                     // 面板在卡片之上（它本来就压住卡片底边 16dp）。
-                    // d13（用户截图「关于软件 布局有点不太合理」）：叠幕没有更新渠道——不画 d 轮次 hero 卡、孤立的「软件版本」行与
-                    // 底部重复的 logo 区；整页就是 COUI 关于页结构：顶部 AppInfoPreference（logo + 名称 + 版本一处）+ 分组列表。
-                    // d14：叠幕的「关于软件」仍是 d13 这一页；独立的「软件更新」页（设置首页入口）走下面 d12 原样的更新卡。
+                    // 兼容旧的关于页入口，不混入更新操作。
                     if (BuildConfig.DIEMU_BRAND && state.aboutOnly) {
                         AboutSoftwareSection(Modifier.widthIn(max = UpdateWidth).fillMaxWidth())
                     } else
@@ -755,7 +752,9 @@ private fun UpdatePageContent(
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             // d14：叠幕「软件更新」页主体只有更新卡（关于内容在「关于软件」），只保留出错时的错误卡。
-                            if (!BuildConfig.DIEMU_BRAND) UpdateStateOneDetails(state, target, phase, readOnlyRelease, model)
+                            if (!BuildConfig.DIEMU_BRAND || state.error != null) {
+                                UpdateStateOneDetails(state, target, phase, readOnlyRelease, model)
+                            }
                             if (!BuildConfig.DIEMU_BRAND) Box(
                                 Modifier.fillMaxWidth().padding(top = 26.dp),
                                 contentAlignment = Alignment.TopCenter,
@@ -822,9 +821,7 @@ private fun UpdatePageContent(
  * version number of its own, so the next real release morphs to whatever it is.
  */
 internal fun updateHeroVersion(versionName: String = BuildConfig.VERSION_NAME): String =
-    // d11：叠幕不再显示红果的「0.9.3」——大号版本用叠幕自己的预览轮次（versionName 末段，如 d11）。
-    if (!BuildConfig.HONGGUO_UPDATES && versionName == BuildConfig.VERSION_NAME) versionName.substringAfterLast('-')
-    else versionName.takeWhile { it.isDigit() || it == '.' }.trimEnd('.').ifEmpty { versionName }
+    versionName.takeWhile { it.isDigit() || it == '.' }.trimEnd('.').ifEmpty { versionName }
 
 @Composable
 private fun UpdateHeroCard(
@@ -867,25 +864,14 @@ private fun UpdateHeroCard(
         if (phase >= 2) 56f else 64f,
         AppMotion.springSpec(), label = "update digit size",
     )
-    // In State 1 the inset card is the page's check-for-updates surface: tapping it
-    // runs the same check as the menu's 重新检查更新 item, with COUI haptic feedback.
-    // Round 24: once a release is found the card rests (phase 1) and a tap opens the
-    // full-screen presentation instead — never on its own. While checking, or once the
-    // card has started expanding, it is inert.
-    // sync8（需求 C）：已是最新版本时点卡片同样一镜到底展开（当前版本 + 本版说明）；检查失败时点卡片仍是重试。
-    // 状态胶囊保持原来的“点按重新检查”，两个入口各司其职。
+    // 未检查或上次检查失败时点卡片发起检查；只有拿到结果才展开版本详情。
     val cardAction: (() -> Unit)? = when {
-        state.checking -> null
-        phase == 0 && state.error != null -> onCheck
-        phase == 0 -> onExpand
-        phase == 1 && target != null -> onExpand
+        !state.updateChannelEnabled || state.checking -> null
+        phase == 0 && !state.isUpToDate -> onCheck
+        phase == 0 || phase == 1 -> onExpand
         else -> null
     }
-    val pillAction: (() -> Unit)? = when {
-        state.checking -> null
-        phase == 0 -> onCheck
-        else -> cardAction
-    }
+    val pillAction = if (phase == 0 && cardAction != null) onCheck else cardAction
     val haptic = rememberThrottledCouiHaptic()
     val pressSource = remember { MutableInteractionSource() }
     val pressed by pressSource.collectIsPressedAsState()
@@ -902,6 +888,9 @@ private fun UpdateHeroCard(
     )
     // The video layer follows the card's press sink (SinkFeedback's own spring(0.8, 600) and
     // depth), since it now sits behind the card instead of inside its scaled clip.
+    // TextureView 的视频帧不能被 Compose 采样。定格后只录制卡片背后的图，避免按钮采到自己。
+    val pillBackdrop = if (video.status == HeroVideoStatus.Done && phase <= 1) rememberPageBackdrop() else null
+    val pillMaterial = rememberMaterialBackdropProvider(pillBackdrop)
     val mediaSink by animateFloatAsState(if (pressed) .985f else 1f, spring(.8f, 600f), label = "update hero media sink")
     Box(
         modifier.widthIn(max = UpdateWidth).fillMaxWidth().horizontalInset(inset).padding(top = HeroTopPadding),
@@ -926,7 +915,8 @@ private fun UpdateHeroCard(
                     scaleY = mediaSink
                     shape = RoundedCornerShape(radius())
                     clip = true
-                },
+                }
+                .then(if (pillBackdrop != null) Modifier.layerBackdrop(pillBackdrop) else Modifier),
         )
         Box(
             Modifier.fillMaxWidth().animatedHeight(height)
@@ -988,19 +978,7 @@ private fun UpdateHeroCard(
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp),
                 enter = fadeIn(tween(200, easing = COUIEaseEasing)), exit = fadeOut(tween(180, easing = COUIEaseEasing)),
             ) {
-                // The pill is its own component with its own tap target (see
-                // UpdateStatusPill): it acts on the state it displays, and its
-                // taps are consumed there, never reaching the card's tap-to-check
-                // underneath. The action follows the displayed state: a found
-                // release starts the download flow (the same call the State 2
-                // bottom button makes); every other resting state re-checks;
-                // while checking, or once the morph has started, it is inert.
-                // Round 24: the pill acts like the card (check, or open the found release).
-                // The picture under it is now a TextureView, which a Compose backdrop
-                // recording cannot sample, so the pill runs COUI's own non-blur
-                // transparent fill instead of the backdrop glass (provider cleared
-                // explicitly so no outer recording is picked up).
-                CompositionLocalProvider(LocalMaterialBackdrop provides null) {
+                CompositionLocalProvider(LocalMaterialBackdrop provides pillMaterial) {
                     UpdateStatusPill(state, target != null, pillAction)
                 }
             }
@@ -1183,47 +1161,21 @@ private fun applyHeroCrop(view: TextureView, width: Int, height: Int) {
 
 private const val HeroVideoSize = 1080f
 
-/**
- * The glass pill inside the hero card: checking, found, up-to-date — the State 1
- * status, and the page's single source of it (no second status line exists under
- * the card). The pill is COUI's own Button, built exactly like the COUI example
- * app's About hero action (a COUI button with the transparent factory over
- * artwork), and it is a two-layer glass capsule:
- *
- * - Base layer: the Button's backdrop blur. The caller provides a
- *   [LocalMaterialBackdrop] fed by a recording of the card's artwork stack
- *   alone, and the transparent preset (25px blur, overlay + luminosity tints)
- *   replaces the fill — the glass IS the picture beneath the pill, in the
- *   artwork's current Ken Burns frame, so the capsule looks carved into the
- *   artwork at rest, mid-scroll, mid-press and mid-morph. With no provider
- *   (blur off / no runtime shaders) the Button keeps the transparent factory's
- *   translucent white fill — COUI's own non-blur fallback.
- * - Sheen layer: the library material layer over the base — edge lighting and
- *   inner shadow, plus the touch spotlight that glows up under the finger,
- *   follows it while it drags across the pill, and spreads and fades as it
- *   lifts (the same `COUISpotLightEffect` the example's capsule runs).
- *
- * The pill has exactly ONE outline: the Button's own capsule. The pre-round-6
- * hand-rolled pill's border ring (`Modifier.border` with a RoundedCornerShape)
- * is deleted: it sat OUTSIDE the Button's touch-motion layer, so the Button's
- * capsule slid inside a static ring on every press/drag — the doubled border
- * at rest and the detached pale twin in the user's recording.
- *
- * It is its own tap target, separate from the card underneath: the Button's
- * click consumes the tap, so a press on the pill never falls through to the
- * card's tap-to-check. [onAction] is the primary action for the state the pill
- * displays (the caller maps: found → download, resting states → check), or
- * null while a check is running or the morph has started, when the pill is
- * disabled — the transparent factory's disabled colors equal its enabled ones,
- * so the inert pill looks exactly like the live one.
- */
+// 没有可安装的更新也可能是渠道关闭、尚未检查、检查失败，或新版不兼容。
+private val UpdateUiState.isUpToDate: Boolean
+    get() = updateChannelEnabled && !checking && error == null && update == null &&
+        publishedRelease?.isNewerThan(BuildConfig.VERSION_CODE.toLong()) == false
+
+/** 按钮是独立点击目标；视频播放中或关闭模糊时由 COUI 透明预设回退。 */
 @Composable
 private fun UpdateStatusPill(state: UpdateUiState, hasTarget: Boolean, onAction: (() -> Unit)?) {
     val text = when {
+        !state.updateChannelEnabled -> stringResource(R.string.update_channel_unavailable)
         state.checking -> stringResource(R.string.update_detecting)
+        state.noMatchingRelease -> stringResource(R.string.update_no_matching_release)
         hasTarget -> stringResource(R.string.update_found_tap)
         state.error != null -> stringResource(R.string.update_failed)
-        state.publishedRelease != null -> stringResource(R.string.update_latest)
+        state.isUpToDate -> stringResource(R.string.update_latest)
         else -> stringResource(R.string.update_not_checked)
     }
     val haptic = rememberThrottledCouiHaptic()
@@ -1681,8 +1633,13 @@ private fun UpdateMenu(
                     Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("参与 Beta 版本更新", Modifier.weight(1f), style = COUITheme.textStyles.bodyS)
-                    Switch(state.betaUpdatesEnabled, { menuHaptics(AppHaptic.Toggle); model.setBetaUpdatesEnabled(it) }, Modifier.testTag("settings_beta_updates"))
+                    Text(stringResource(R.string.update_beta_opt_in), Modifier.weight(1f), style = COUITheme.textStyles.bodyS)
+                    Switch(
+                        checked = state.betaUpdatesEnabled,
+                        onCheckedChange = { menuHaptics(AppHaptic.Toggle); model.setBetaUpdatesEnabled(it) },
+                        modifier = Modifier.testTag("settings_beta_updates"),
+                        enabled = !state.downloading && state.downloadedFile == null,
+                    )
                 }
             }
         }
@@ -1764,15 +1721,19 @@ private fun UpdateActions(state: UpdateUiState, model: UpdateViewModel, activity
                     4 -> UpdateButton(stringResource(R.string.update_download_install), "update_download") {
                         model.downloadUpdate()
                     }
-                    // sync8（需求 A）：预览包（.uipreview）发现更新的正式版时，原来 state.update 为空 → 底部按钮整块不出，
-                    // 用户看到的就是“按钮没了”。现在照样给出 COUI 主按钮：打开 GitHub 发布页下载正式版，并写明会另装、不覆盖预览版。
                     6 -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(stringResource(R.string.update_preview_install_hint), style = COUITheme.textStyles.description,
                             color = Color.White.copy(alpha = .78f), textAlign = TextAlign.Center)
+                        val notice = LocalAppNotice.current
                         UpdateButton(stringResource(R.string.update_open_release_page), "update_open_release") {
-                            runCatching {
-                                activity.startActivity(Intent(Intent.ACTION_VIEW,
-                                    Uri.parse("https://github.com/${BuildConfig.UPDATE_REPOSITORY}/releases/latest")))
+                            val release = state.publishedRelease ?: return@UpdateButton
+                            try {
+                                val url = UpdateManifestCodec.releasePageUrl(release, BuildConfig.UPDATE_REPOSITORY)
+                                activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            } catch (_: android.content.ActivityNotFoundException) {
+                                notice(activity.getString(R.string.policy_browser_error))
+                            } catch (_: SecurityException) {
+                                notice(activity.getString(R.string.policy_browser_error))
                             }
                         }
                     }

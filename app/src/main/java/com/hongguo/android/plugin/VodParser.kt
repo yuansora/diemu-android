@@ -30,6 +30,8 @@ data class VodSite(
     val ext: String = "",
     val jar: String = "",
     val searchable: Boolean = true,
+    /** 下一包：内置清单里沙箱未完整实测、待手机端活体体检的备用站（先排在已验通站之后）。 */
+    val unverifiedOnSandbox: Boolean = false,
 ) {
     val isAggregate: Boolean get() = members.isNotEmpty()
     val isSpider: Boolean get() = format == VodFormat.SPIDER
@@ -109,20 +111,26 @@ object VodParser {
         }
     }
 
-    fun parseClasses(text: String): List<VodCategory> {
+    private fun excluded(o: JSONObject, types: Set<String>): Boolean = types.isNotEmpty() &&
+        (o.optString("type_id").trim() in types || o.optString("type_name").trim() in types)
+
+    fun parseClasses(text: String, excludedTypes: Set<String> = emptySet()): List<VodCategory> {
         val array = root(text).optJSONArray("class") ?: return emptyList()
         return (0 until array.length()).mapNotNull { i ->
             val o = array.optJSONObject(i) ?: return@mapNotNull null
             val id = o.opt("type_id")?.toString()?.trim().orEmpty()
             val name = o.optString("type_name").trim()
-            if (id.isEmpty() || name.isEmpty()) null else VodCategory(id, name)
+            if (id.isEmpty() || name.isEmpty() || excluded(o, excludedTypes)) null else VodCategory(id, name)
         }
     }
 
-    fun parsePage(text: String, siteId: String): VodPage {
+    fun parsePage(text: String, siteId: String, excludedTypes: Set<String> = emptySet()): VodPage {
         val obj = root(text)
         val array = obj.optJSONArray("list") ?: JSONArray()
-        val items = (0 until array.length()).mapNotNull { i -> array.optJSONObject(i)?.let { parseItem(it, siteId) } }
+        val items = (0 until array.length()).mapNotNull { i ->
+            val item = array.optJSONObject(i) ?: return@mapNotNull null
+            if (excluded(item, excludedTypes)) null else parseItem(item, siteId)
+        }
         val page = obj.optString("page").toIntOrNull() ?: 1
         val pageCount = obj.optString("pagecount").toIntOrNull() ?: page
         return VodPage(items, page, pageCount)
@@ -161,7 +169,9 @@ object VodParser {
             val episodes = part.split('#').map(String::trim).filter(String::isNotEmpty).mapIndexedNotNull { n, raw ->
                 val cut = raw.indexOf('$')
                 val name = if (cut > 0) raw.substring(0, cut).trim() else "第 ${n + 1} 集"
-                val url = (if (cut >= 0) raw.substring(cut + 1) else raw).substringBefore('$').trim()
+                val rawUrl = (if (cut >= 0) raw.substring(cut + 1) else raw).substringBefore('$').trim()
+                // 少数采集站给协议相对地址（//cdn.host/x/index.m3u8），补上 https 才能被识别为直链并播放。
+                val url = if (rawUrl.startsWith("//")) "https:$rawUrl" else rawUrl
                 if (url.isEmpty()) null else AnimeEpisode(name.ifEmpty { "第 ${n + 1} 集" }, url)
             }
             if (episodes.isEmpty()) null
@@ -173,8 +183,9 @@ object VodParser {
 
     /** 同 VideoSniffer 的 looksLikeMedia，但不依赖 android.net（单元测试可用）。 */
     fun looksLikeMediaUrl(url: String): Boolean {
-        val path = url.substringBefore('?').substringBefore('#').lowercase()
-        return path.startsWith("http") && (path.endsWith(".m3u8") || path.endsWith(".mp4") || path.endsWith(".flv") || path.contains(".m3u8/"))
+        val normalized = url.trim().let { if (it.startsWith("//")) "https:$it" else it }
+        val path = normalized.substringBefore('?').substringBefore('#').lowercase()
+        return path.startsWith("http") && (path.endsWith(".m3u8") || path.endsWith(".m3u") || path.endsWith(".mp4") || path.endsWith(".flv") || path.contains(".m3u8/"))
     }
 
     fun stripHtml(html: String): String = html

@@ -47,12 +47,23 @@ class PlayerControlsTest {
             }
         }
 
-        compose.onNodeWithTag("seek_control").performTouchInput {
-            click(Offset(if (end) width - 1f else 1f, center.y))
+        var expected = 0f
+        val control = compose.onNodeWithTag("seek_control")
+        control.performTouchInput {
+            val x = if (end) width - 1f else 1f
+            expected = x / width
+            click(Offset(x, center.y))
         }
         compose.runOnIdle {
-            assertEquals("The ${if (end) "end" else "beginning"} must be reachable by touch", if (end) 1f else 0f, value, .001f)
+            assertEquals("One pixel inside the track", expected, value, .001f)
             assertEquals(1, finished)
+        }
+        control.performTouchInput {
+            swipe(center, Offset(if (end) width + 2f else -2f, center.y), durationMillis = 500)
+        }
+        compose.runOnIdle {
+            assertEquals("Dragging past the edge must reach the endpoint", if (end) 1f else 0f, value, .001f)
+            assertEquals(2, finished)
         }
     }
 

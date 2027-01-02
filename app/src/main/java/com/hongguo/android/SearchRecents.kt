@@ -62,6 +62,8 @@ internal object SearchRecents {
     }
 
     fun record(item: SearchRecent) {
+        // 第 3 波：无痕模式下暂停写入本机搜索记录。
+        if (DiemuPrefs.incognito) return
         items = SearchRecent.record(items, item)
         prefs?.edit()?.putString(KEY, SearchRecent.encode(items))?.apply()
     }

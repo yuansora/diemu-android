@@ -14,6 +14,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
@@ -74,19 +75,18 @@ class UpdateSourceUiTest {
         compose.runOnIdle { model = ViewModelProvider(compose.activity)[UpdateViewModel::class.java] }
         try {
             compose.onNodeWithTag("nav_mine").performClick()
-            // The merged page's single entry is 关于软件 (round 5); it opens the
-            // same merged page the old update_check entry opened.
-            compose.onNodeWithTag("my_about").performScrollTo().performClick()
+            compose.onNodeWithTag("my_update").performScrollTo().performClick()
             compose.onNodeWithTag("update_page").assertExists()
-            // 关于软件 is merged into this page now, so its about_screen section is part
-            // of the update page by design; the old "about page is not showing" check is
-            // gone with the standalone page.
+            compose.onNodeWithTag("settings_about_page").assertDoesNotExist()
 
             selectAndVerify(model, UpdateSource.PROXY_PRIMARY, checkLiveManifest = true)
             selectAndVerify(model, UpdateSource.PROXY_BACKUP, checkLiveManifest = true)
             // Check both choices in the UI and a fresh model without waiting for another live request.
             selectAndVerify(model, UpdateSource.PROXY_MONLOR, checkLiveManifest = false)
             selectAndVerify(model, UpdateSource.AUTO, checkLiveManifest = false)
+            compose.onNodeWithTag("coui_back").performClick()
+            compose.onNodeWithTag("update_page").assertDoesNotExist()
+            compose.onNodeWithTag("my_screen").assertExists()
         } finally {
             compose.runOnIdle { model.dismiss() }
         }
@@ -131,11 +131,6 @@ class UpdateSourceUiTest {
         } finally {
             compose.runOnIdle { restoredStore.clear() }
         }
-        if (!checkLiveManifest) {
-            compose.onNodeWithTag("coui_back").performClick()
-            compose.onNodeWithTag("update_page").assertDoesNotExist()
-            compose.onNodeWithTag("my_screen").assertExists()
-        }
     }
 
     private fun openRoutes() {
@@ -147,6 +142,26 @@ class UpdateSourceUiTest {
 @RunWith(AndroidJUnit4::class)
 class UpdateSourcePickerTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun legacyReleaseShowsNoMatchAndDoesNotOfferAnApk() {
+        val activity = compose.activity
+        val model = UpdateViewModel(
+            activity.application, activity.getSharedPreferences("legacy_update_fixture", 0),
+            checkManifest = { _, _ -> throw java.io.IOException(UpdateManifestCodec.LEGACY_RELEASE) },
+        )
+        compose.setContent {
+            HongguoTheme(applyToWindow = false) {
+                AppOverlayHost { UpdatePage(UpdateUiState(visible = true, noMatchingRelease = true), model, activity) }
+            }
+        }
+        compose.onNodeWithText(activity.getString(R.string.update_no_matching_release)).assertExists()
+        compose.onNodeWithText(activity.getString(R.string.update_latest)).assertDoesNotExist()
+        compose.onNodeWithTag("update_download").assertDoesNotExist()
+        compose.onNodeWithTag("update_open_release").assertDoesNotExist()
+        compose.onNodeWithTag("update_more").performClick()
+        compose.onNodeWithTag("settings_auto_update").assertExists()
+        compose.onNodeWithTag("settings_beta_updates").assertExists()
+    }
 
     @Test fun updateMenuReturnsToTheErrorPageWhenDismissed() {
         val activity = compose.activity

@@ -156,6 +156,7 @@ internal fun SourceLookSheet(entry: HomeSourceEntry?, model: HongguoViewModel, o
     val recent = rememberRecentPoster(shown?.source, model)
     val commitName = { if (key.isNotEmpty()) SourceCustom.rename(key, if (nameDraft.trim() == shown?.defaultName) "" else nameDraft) }
     OverlayBottomSheet(
+        enablePullUp = false,
         show = entry != null,
         title = "自定义资源",
         onDismissRequest = { commitName(); onDismiss() },

@@ -23,7 +23,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
+import com.hongguo.android.ui.coui.CouiLazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -386,7 +386,7 @@ private fun EpisodeCommentsList(thread: EpisodeCommentsThread, emojiReady: Boole
             if (cursor != null) thread.prefetch(cursor)
         }
     }
-    LazyColumn(
+    CouiLazyColumn(
         modifier.fillMaxWidth().testTag("episodeComments.list"),
         state = listState,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 16.dp),

@@ -46,7 +46,13 @@ class D8VodBangumiTest {
     @Test fun mediaUrlDetection() {
         assertTrue(VodParser.looksLikeMediaUrl("https://a.invalid/x/index.m3u8?t=1"))
         assertTrue(VodParser.looksLikeMediaUrl("http://a.invalid/v.mp4"))
+        assertTrue(VodParser.looksLikeMediaUrl("//cdn.invalid/x/index.m3u8"))
         assertFalse(VodParser.looksLikeMediaUrl("https://a.invalid/play/1.html"))
+        // 协议相对的分集地址要补上 https 并识别为直链，不能错当成网页线路。
+        val roads = VodParser.parseRoads("web$$${'$'}m3u8", "第1集${'$'}https://a.invalid/share/abc.html#第2集${'$'}https://a.invalid/share/def.html" +
+            "$$${'$'}" + "第1集${'$'}//cdn.invalid/x/index.m3u8")
+        assertEquals(listOf("m3u8", "web"), roads.map { it.name })
+        assertEquals("https://cdn.invalid/x/index.m3u8", roads[0].episodes[0].url)
     }
 
     @Test fun tvBoxImportsOnlyType1HttpSites() {

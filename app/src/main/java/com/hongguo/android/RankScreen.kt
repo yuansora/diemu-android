@@ -1,10 +1,10 @@
 package com.hongguo.android
 
+import com.hongguo.android.ui.coui.couiHorizontalScroll
 import com.hongguo.android.ui.couiClickable
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -110,7 +110,7 @@ internal fun RankScreen(state: HongguoUiState, model: HongguoViewModel) {
                     modifier = Modifier.fillMaxWidth().testTag("rank_boards"),
                 )
                 if (state.actorRankSelected) {
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp),
+                    Row(Modifier.fillMaxWidth().couiHorizontalScroll(rememberScrollState()).padding(top = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ActorRankBoard.entries.forEach { board ->
                             Chip(

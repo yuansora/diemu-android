@@ -11,7 +11,7 @@ class UpdateModelsTest {
     private val hash = "aB".repeat(32)
 
     private fun manifest(vararg changes: Pair<String, Any?>): String = Json.stringify(linkedMapOf<String, Any?>(
-        "schemaVersion" to 1, "applicationId" to "com.hongguo.android", "versionCode" to 3,
+        "schemaVersion" to 1, "applicationId" to BuildConfig.APPLICATION_ID.removeSuffix(".uipreview"), "versionCode" to 3,
         "versionName" to "0.3.0", "apkUrl" to "https://github.com/$repository/releases/download/v0.3.0/hongguo.apk",
         "sha256" to hash, "sizeBytes" to 15_000_000, "minSdk" to 26, "notes" to "新增在线更新。",
         "publishedAt" to "2026-10-23T08:00:00Z",
@@ -33,12 +33,32 @@ class UpdateModelsTest {
         assertTrue(update.apkUrl.endsWith("/v0.3.0/hongguo.apk"))
     }
 
+    @Test fun previewLinksToTheManifestTagRatherThanTheLatestStableRelease() {
+        val beta = UpdateManifestCodec.parse(manifest(
+            "versionName" to "0.0.12 beta 1",
+            "apkUrl" to "https://github.com/$repository/releases/download/v0.0.12-beta.1/diemu.apk",
+        ), repository)
+        assertEquals("https://github.com/$repository/releases/tag/v0.0.12-beta.1",
+            UpdateManifestCodec.releasePageUrl(beta, repository))
+        assertThrows(IllegalArgumentException::class.java) {
+            UpdateManifestCodec.releasePageUrl(beta, "other/repository")
+        }
+    }
+
     @Test fun newerDecisionOnlyUsesAndroidVersionCode() {
         val update = UpdateManifestCodec.parse(manifest("versionName" to "0.0.1"), repository)
         assertTrue(update.isNewerThan(2))
         assertFalse(update.isNewerThan(3))
         assertFalse(update.isNewerThan(4))
         assertFalse(UpdateManifestCodec.parse(manifest("versionCode" to 2, "versionName" to "999.999.999"), repository).isNewerThan(3))
+    }
+
+    @Test fun acceptsOnlyTheActiveBrandsOfficialPackage() {
+        val official = if (BuildConfig.DIEMU_BRAND) "com.diemu.android" else "com.hongguo.android"
+        val other = if (BuildConfig.DIEMU_BRAND) "com.hongguo.android" else "com.diemu.android"
+        assertEquals(3L, UpdateManifestCodec.parse(manifest("applicationId" to official), repository).versionCode)
+        reject(manifest("applicationId" to "$official.uipreview"))
+        reject(manifest("applicationId" to other))
     }
 
     @Test fun rejectsWrongApplicationAndUnsupportedSchema() {

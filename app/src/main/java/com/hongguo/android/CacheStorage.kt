@@ -9,14 +9,18 @@ import java.io.File
 import java.nio.file.Files
 import java.util.Locale
 
-internal enum class CacheCategory { MEDIA, IMAGE, UPDATES }
+internal enum class CacheCategory { MEDIA, IMAGE, UPDATES, API, DOWNLOAD, OTHER }
 
 internal data class CacheSnapshot(
     val mediaBytes: Long = 0L,
     val imageBytes: Long = 0L,
     val updatesBytes: Long = 0L,
+    val apiBytes: Long = 0L,
+    val downloadBytes: Long = 0L,
 ) {
-    val totalBytes: Long get() = mediaBytes + imageBytes + updatesBytes
+    /** 「其他」：视频播放缓存 + 更新安装包。 */
+    val otherBytes: Long get() = mediaBytes + updatesBytes
+    val totalBytes: Long get() = mediaBytes + imageBytes + updatesBytes + apiBytes + downloadBytes
 }
 
 /** Measures and clears only temporary cache directories; never touches favorites, history, preferences, or account files. */
@@ -27,6 +31,8 @@ internal object CacheStorage {
             mediaBytes = directorySize(File(app.cacheDir, "media")),
             imageBytes = directorySize(imageCacheDir(app)),
             updatesBytes = directorySize(File(app.cacheDir, "updates")),
+            apiBytes = directorySize(File(app.cacheDir, "api")),
+            downloadBytes = directorySize(File(app.cacheDir, "downloads")),
         )
     }
 
@@ -43,6 +49,12 @@ internal object CacheStorage {
                     deleteChildren(imageCacheDir(app))
                 }
                 CacheCategory.UPDATES -> if (allowUpdatesCleanup) deleteChildren(File(app.cacheDir, "updates"))
+                CacheCategory.API -> deleteChildren(File(app.cacheDir, "api"))
+                CacheCategory.DOWNLOAD -> deleteChildren(File(app.cacheDir, "downloads"))
+                CacheCategory.OTHER -> {
+                    deleteChildren(File(app.cacheDir, "media"))
+                    if (allowUpdatesCleanup) deleteChildren(File(app.cacheDir, "updates"))
+                }
             }
             measure(app)
         }
@@ -56,6 +68,8 @@ internal object CacheStorage {
             runCatching { loader.memoryCache?.clear() }
             runCatching { loader.diskCache?.clear() }
             deleteChildren(imageCacheDir(app))
+            deleteChildren(File(app.cacheDir, "api"))
+            deleteChildren(File(app.cacheDir, "downloads"))
             if (allowUpdatesCleanup) deleteChildren(File(app.cacheDir, "updates"))
             measure(app)
         }

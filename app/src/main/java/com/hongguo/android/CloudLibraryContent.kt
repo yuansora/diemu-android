@@ -107,10 +107,10 @@ internal fun CloudLibraryContent(
                     Icon(COUIIcons.CloudFill, null, Modifier.size(36.dp), tint = COUITheme.colorScheme.labelSecondary)
                     Text(
                         text = when (state.sessionStatus) {
-                            AccountSessionStatus.WEBSITE_ONLY -> "官网已登录，云片单待连接"
+                            AccountSessionStatus.WEBSITE_ONLY -> "官网已登录，云端记录待连接"
                             AccountSessionStatus.NEEDS_VERIFICATION -> "账号需要重新验证"
                             AccountSessionStatus.RESTORING -> "正在确认已保存账号"
-                            else -> "连接${BrandText.account}，查看云片单"
+                            else -> "连接${BrandText.account}，查看收藏与历史"
                         },
                         color = COUITheme.colorScheme.labelPrimary,
                         fontWeight = FontWeight.SemiBold,
@@ -119,7 +119,7 @@ internal fun CloudLibraryContent(
                     Text(
                         text = when (state.sessionStatus) {
                             AccountSessionStatus.WEBSITE_ONLY -> "连接账号后可查看收藏、点赞和预约。"
-                            AccountSessionStatus.NEEDS_VERIFICATION -> "已保留账号和上次读取的片单，验证完成后可继续使用。"
+                            AccountSessionStatus.NEEDS_VERIFICATION -> "已保留账号和上次读取的记录，验证完成后可继续使用。"
                             AccountSessionStatus.RESTORING -> "确认完成后会显示账号的收藏、点赞和预约。"
                             else -> "登录后可查看账号的收藏、点赞和预约。"
                         },
@@ -236,7 +236,7 @@ internal fun LazyListScope.cloudLibraryItems(
     if (entries.isEmpty() && error == null) {
         item(key = "cloud_shelf_empty") {
             Box(Modifier.padding(horizontal = horizontalPadding, vertical = 4.dp)) {
-                AccountNotice(if (state.busy) "正在读取账号片单…" else emptyMessage, tag = "account_empty")
+                AccountNotice(if (state.busy) "正在读取账号记录…" else emptyMessage, tag = "account_empty")
             }
         }
     }

@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,20 +77,48 @@ import io.github.suqi8.coui.kmp.icon.extended.Play
 import io.github.suqi8.coui.kmp.icon.extended.RotateLeft
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
+/**
+ * 播放器重做包（Phase 1）· 起播预缓冲 + 平稳抢缓存：
+ *  - [BufferForPlaybackMs] 800ms：起缓冲只要 0.8 秒就出画（d19 是 1 秒），起播更快；
+ *  - [BufferForPlaybackAfterRebufferMs] 1500ms：卡顿后恢复只等 1.5 秒；
+ *  - [MinBufferMs] 12s / [MaxBufferMs] 60s：出画后积极往后缓到 60 秒（多数插件源一集 5–10 分钟，基本一次缓完），
+ *    低于 12 秒才回头补，网络抖一下不至于马上卡住；
+ *  - prioritizeTimeOverSizeThresholds：宁可丢旧缓冲也守住时长目标，低内存机不 OOM。
+ * 数值关系必须满足 ExoPlayer 的约束：bufferForPlayback ≤ bufferForPlaybackAfterRebuffer ≤ minBuffer ≤ maxBuffer。
+ */
+internal object PluginBufferConfig {
+    const val MinBufferMs = 12_000
+    const val MaxBufferMs = 60_000
+    const val BufferForPlaybackMs = 800
+    const val BufferForPlaybackAfterRebufferMs = 1_500
+
+    /** [DefaultLoadControl.Builder.setBufferDurationsMs] 的四个参数，单独抽出来方便单测校验。 */
+    fun durations(): IntArray = intArrayOf(MinBufferMs, MaxBufferMs, BufferForPlaybackMs, BufferForPlaybackAfterRebufferMs)
+
+    fun loadControl(): DefaultLoadControl = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(MinBufferMs, MaxBufferMs, BufferForPlaybackMs, BufferForPlaybackAfterRebufferMs)
+        .setPrioritizeTimeOverSizeThresholds(true)
+        .build()
+}
 
 /** 插件播放器：沿用红果的 ExoPlayer 构建（createVideoPlayer：解码器回退、音频属性、耳机拔出暂停）。 */
-// d19（用户 17:09「播放速度也要提升」）：起播缓冲 1s、卡顿后恢复 2s，其余沿用默认。
 @OptIn(UnstableApi::class)
-internal fun createPluginPlayer(context: Context): ExoPlayer = createVideoPlayer(context,
-    DefaultLoadControl.Builder()
-        .setBufferDurationsMs(15_000, 50_000, 1_000, 2_000)
-        .setPrioritizeTimeOverSizeThresholds(true)
-        .build())
+internal fun createPluginPlayer(context: Context): ExoPlayer = createVideoPlayer(context, PluginBufferConfig.loadControl())
 
-/** 按地址起播；带规则 / M3U 的 UA 与 Referer，HLS 显式标 m3u8（Media3 HLS 模块）。 */
+/** 第 3 波：设置里的「优先软解」——Media3 PREFER_SOFTWARE。 */
+@OptIn(UnstableApi::class)
+internal fun createPluginPlayerSoftware(context: Context): ExoPlayer =
+    createVideoPlayer(context, PluginBufferConfig.loadControl(), preferSoftwareDecode = true)
+
+/** 按地址起播；带规则 / M3U 的 UA 与 Referer，HLS 显式标 m3u8（Media3 HLS 模块）；可带外挂字幕。 */
 @OptIn(UnstableApi::class)
 internal fun ExoPlayer.playUrl(context: Context, url: String, userAgent: String, referer: String, startMs: Long = 0L,
-                               headers: Map<String, String> = emptyMap()) {
+                               headers: Map<String, String> = emptyMap(), subtitles: List<PluginSubtitle> = emptyList(),
+                               startPlaying: Boolean = true) {
     // d17：jar 爬虫给的播放请求头（User-Agent / Referer / Cookie 等）原样带上。
     val ua = headers.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value ?: userAgent
     val extra = LinkedHashMap<String, String>()
@@ -104,32 +133,63 @@ internal fun ExoPlayer.playUrl(context: Context, url: String, userAgent: String,
     val item = MediaItem.Builder().setUri(url).apply {
         val path = url.substringBefore('?').lowercase()
         if (path.endsWith(".m3u8") || path.endsWith(".m3u") || path.contains(".m3u8/")) setMimeType(MimeTypes.APPLICATION_M3U8)
+        if (subtitles.isNotEmpty()) setSubtitleConfigurations(subtitles.map { it.toConfiguration() })
     }.build()
     setMediaSource(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)).createMediaSource(item), startMs)
     prepare()
-    playWhenReady = true
+    playWhenReady = startPlaying
 }
 
 /** 只有视频画面的 PlayerView（控件全是 COUI，在 Compose 里画），同红果 VideoSurface 的接法。 */
 @OptIn(UnstableApi::class)
 @Composable
-internal fun PluginVideoSurface(player: ExoPlayer?, modifier: Modifier = Modifier) {
+internal fun PluginVideoSurface(
+    player: ExoPlayer?,
+    modifier: Modifier = Modifier,
+    resizeMode: Int = AspectRatioFrameLayout.RESIZE_MODE_FIT,
+    subtitleStyle: PluginSubtitleStyle? = null,
+    subtitleBottomInsetPx: Int = 0,
+) {
+    val inset by rememberUpdatedState(subtitleBottomInsetPx)
     AndroidView(
         factory = { context ->
             PlayerView(context).apply {
                 useController = false
-                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                this.resizeMode = resizeMode
                 setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                 setKeepContentOnPlayerReset(true)
                 keepScreenOn = true
                 this.player = player
+                subtitleView?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                    positionCaptions(inset)
+                }
                 EpisodeCovers.surface = java.lang.ref.WeakReference(this)
             }
         },
-        update = { view -> if (view.player !== player) view.player = player; EpisodeCovers.surface = java.lang.ref.WeakReference(view) },
+        update = { view ->
+            if (view.player !== player) view.player = player
+            if (view.resizeMode != resizeMode) view.resizeMode = resizeMode
+            subtitleStyle?.let { style ->
+                view.applySubtitleStyle(style)
+                view.positionCaptions(inset)
+            }
+            EpisodeCovers.surface = java.lang.ref.WeakReference(view)
+        },
         onRelease = { it.player = null },
         modifier = modifier,
     )
+}
+
+/** 只抬高与控制栏相交的字幕区域；视频适应屏幕时，下方黑边可能已经足够。 */
+@OptIn(UnstableApi::class)
+private fun PlayerView.positionCaptions(inset: Int) {
+    val captions = subtitleView ?: return
+    if (captions.height <= 0) return
+    val bounds = android.graphics.Rect(0, 0, captions.width, captions.height)
+    offsetDescendantRectToMyCoords(captions, bounds)
+    val overlap = (inset - (height - bounds.bottom)).coerceAtLeast(0)
+    val fraction = (overlap.toFloat() / captions.height).coerceAtMost(.5f)
+    captions.setBottomPaddingFraction(androidx.media3.ui.SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION + fraction)
 }
 
 /** 播放器的播放状态（逐帧不读，只在事件里更新）。 */
@@ -138,20 +198,42 @@ internal class PluginPlaybackState {
     var buffering by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     var ended by mutableStateOf(false)
+    /** 画面尺寸（画中画比例用；首帧前为 0，沿用最后一次已知尺寸避免小窗跳成 9:16）。 */
+    var videoWidth by mutableStateOf(0)
+    var videoHeight by mutableStateOf(0)
+    /** 第 4 波：是否已渲染出首帧（未出首帧前跳过片头按钮一律隐藏且禁用）。 */
+    var hasFirstFrame by mutableStateOf(false)
 }
 
+/** 播放器 Phase 2：只在开关打开时给 ExoPlayer 挂上轻量锐化后期；关闭时一行都不碰（零开销）。 */
+@OptIn(UnstableApi::class)
 @Composable
-internal fun rememberPluginPlayer(): Pair<ExoPlayer, PluginPlaybackState> {
+internal fun rememberPluginPlayer(sharpen: Boolean = false): Pair<ExoPlayer, PluginPlaybackState> {
     val context = LocalContext.current
-    val player = remember { createPluginPlayer(context) }
+    val preferSoftware = remember(context) { PluginPlayerPrefs.readPreferSoftwareDecode(context) }
+    val player = remember { if (preferSoftware) createPluginPlayerSoftware(context) else createPluginPlayer(context) }
     val state = remember { PluginPlaybackState() }
+    LaunchedEffect(player, sharpen) {
+        runCatching { player.setVideoEffects(if (sharpen) listOf(AnimeSharpenEffect()) else emptyList()) }
+    }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { state.playing = isPlaying }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 state.buffering = playbackState == Player.STATE_BUFFERING
                 state.ended = playbackState == Player.STATE_ENDED
+                if (playbackState == Player.STATE_IDLE) state.hasFirstFrame = false
                 if (playbackState == Player.STATE_READY) state.error = null
+            }
+            override fun onRenderedFirstFrame() { state.hasFirstFrame = true }
+            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                state.hasFirstFrame = false
+            }
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    state.videoWidth = videoSize.width
+                    state.videoHeight = videoSize.height
+                }
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 state.error = error.errorCodeName.let { "播放失败（$it）" }
@@ -277,15 +359,56 @@ internal fun PluginPlayerFrame(
     /** d10：解析 / 换集中（只横屏模式用：统一的 COUI 转圈，不再叠播放三角）。 */
     loading: Boolean = false,
     loadingText: String? = null,
-    /** d19：顶部轻提示（如「线路1 不可用，已切到线路3」），为空时淡出。 */
+    /** d19：顶部轻提示（如「已自动切换至线路3」），为空时淡出。 */
     hint: String? = null,
+    /** 播放器重做包：底栏「选集」打开右侧面板（同 topActions 里的选集钮）。 */
+    onOpenPanel: () -> Unit = {},
+    /** 播放器重做包：底栏「下一集」；null = 没有下一集（不显示按钮）。 */
+    onNext: (() -> Unit)? = null,
+    /** 播放器重做包：顶栏「线路切换」的线路列表与当前线路（>1 条时才显示切换钮）。 */
+    roads: List<String> = emptyList(),
+    selectedRoad: Int = 0,
+    onSelectRoad: (Int) -> Unit = {},
+    /** 播放器重做包：脚本 / 界面共享的倍速状态（长按 2× 不改写保存的默认倍速）。 */
+    speedState: PluginSpeedState? = null,
+    /** 播放器重做包：左亮度 / 右音量 / 横滑进度的用户手势设置（原样取红果播放器的同一份设置）。 */
+    gestureSettings: com.hongguo.android.PlayerGestureSettings = com.hongguo.android.PlayerGestureSettings(),
+    /** 第 4 波：底部无边框选集剧照带的集名 / 当前集 / 选集回调（取代旧右侧抽屉）。 */
+    episodes: List<String> = emptyList(),
+    currentEpisode: Int? = null,
+    onSelectEpisode: (Int) -> Unit = {},
+    episodeImage: (Int) -> String? = { null },
+    /** 播放器 Phase 2：画中画（PiP）入口。 */
+    pipSupported: Boolean = false,
+    onEnterPiP: (() -> Unit)? = null,
+    /** 第 3 波：每部作品记住的画面比例状态。 */
+    aspectState: PluginAspectState? = null,
+    /** 第 3 波：外挂字幕样式 / 当前文件 / 选择与清除入口。 */
+    subtitleStyle: PluginSubtitleStyle = PluginSubtitleStyle(),
+    subtitleLabel: String? = null,
+    onPickSubtitle: (() -> Unit)? = null,
+    onClearSubtitle: (() -> Unit)? = null,
+    /** 第 3 波：睡眠定时状态。 */
+    sleepState: PluginSleepTimerState? = null,
+    /** 第 3 波：自动连播前的 5 秒倒计时（null = 不显示）。 */
+    nextCountdown: Int? = null,
+    onCancelAutoNext: () -> Unit = {},
+    onNextNow: (() -> Unit)? = null,
 ) {
     if (landscapeOnly) {
         // d10：退出时先把屏幕转回竖屏、转好了再关页面，详情页不会以横屏布局闪一帧。
         val exit = { fullScreen.exitToPortraitThen(onBack) }
         PluginLandscapePlayer(title, subtitle, player, playback, onBack = exit, loading = loading, loadingText = loadingText, hint = hint,
-            modifier = modifier, centerOverlay = centerOverlay, topActions = topActions, hidden = hidden,
-            panelVisible = panelVisible, onDismissPanel = onDismissPanel, panel = panel)
+            modifier = modifier, centerOverlay = centerOverlay, hidden = hidden,
+            panelVisible = panelVisible, onDismissPanel = onDismissPanel,
+            onOpenPanel = onOpenPanel, onNext = onNext, roads = roads, selectedRoad = selectedRoad, onSelectRoad = onSelectRoad,
+            speedState = speedState, gestureSettings = gestureSettings,
+            episodes = episodes, currentEpisode = currentEpisode, onSelectEpisode = onSelectEpisode, episodeImage = episodeImage,
+            pipSupported = pipSupported, onEnterPiP = onEnterPiP,
+            aspectState = aspectState, subtitleStyle = subtitleStyle, subtitleLabel = subtitleLabel,
+            onPickSubtitle = onPickSubtitle, onClearSubtitle = onClearSubtitle,
+            sleepState = sleepState, nextCountdown = nextCountdown,
+            onCancelAutoNext = onCancelAutoNext, onNextNow = onNextNow)
         return
     }
     val landscape = fullScreen.landscape || landscapeOnly
@@ -388,3 +511,39 @@ internal fun BoxScope.PlayerCenterMessage(text: String, modifier: Modifier = Mod
     }
 }
 
+/** 播放器重做包：只订阅「横屏手势设置」这一项（模型状态里其他字段变化不带着播放页重组）。 */
+@Composable
+internal fun rememberPluginGestureSettings(model: com.hongguo.android.HongguoViewModel): com.hongguo.android.PlayerGestureSettings {
+    val flow = remember(model) { model.state.map { it.playerGestures }.distinctUntilChanged() }
+    return flow.collectAsStateWithLifecycle(initialValue = model.state.value.playerGestures).value
+}
+
+/** 播放器重做包：只订阅「下一集预加载」开关（设置 → 播放 → 连播与预加载；关闭可节省流量）。第 3 波：省流量模式也跳过预加载。 */
+@Composable
+internal fun rememberPluginPreloadNext(model: com.hongguo.android.HongguoViewModel): Boolean {
+    val flow = remember(model) { model.state.map { it.preloadNext }.distinctUntilChanged() }
+    val enabled = flow.collectAsStateWithLifecycle(initialValue = model.state.value.preloadNext).value
+    return enabled && !com.hongguo.android.DiemuPrefs.dataSaver
+}
+
+/** 第 3 波：只订阅「自动连播下一集」开关（插件播放器同样遵守，倒计时前判断）。 */
+@Composable
+internal fun rememberPluginAutoPlayNext(model: com.hongguo.android.HongguoViewModel): Boolean {
+    val flow = remember(model) { model.state.map { it.autoPlayNext }.distinctUntilChanged() }
+    return flow.collectAsStateWithLifecycle(initialValue = model.state.value.autoPlayNext).value
+}
+
+/** 第 3 波：只订阅「后台播放」开关（默认关；开启后插件播放器也接 MediaSession / 通知栏）。 */
+@Composable
+internal fun rememberPluginBackgroundPlayback(model: com.hongguo.android.HongguoViewModel): Boolean {
+    val flow = remember(model) { model.state.map { it.backgroundPlayback }.distinctUntilChanged() }
+    return flow.collectAsStateWithLifecycle(initialValue = model.state.value.backgroundPlayback).value
+}
+
+/** 播放器 Phase 2：只订阅「自动进入画中画」相关开关（自动画中画开且后台播放关），其他状态变化不带着播放页重组。 */
+@Composable
+internal fun rememberPluginAutoPip(model: com.hongguo.android.HongguoViewModel): Boolean {
+    val pick = { s: com.hongguo.android.HongguoUiState -> s.autoPictureInPicture && !s.backgroundPlayback }
+    val flow = remember(model) { model.state.map(pick).distinctUntilChanged() }
+    return flow.collectAsStateWithLifecycle(initialValue = pick(model.state.value)).value
+}

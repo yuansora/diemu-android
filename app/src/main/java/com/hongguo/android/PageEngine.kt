@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import io.github.suqi8.coui.kmp.utils.rememberCOUIFlingBehavior
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -30,9 +31,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -166,7 +169,6 @@ internal fun PageCardsView(cards: List<PageCard>, view: PageView, preview: Boole
 
 // ---------------- 视图 ----------------
 
-private val ScoreOrange = Color(0xFFFF9F0A)
 private val ImageRadius = 12.dp
 // 卡皮巴拉参考帧实测（720px 帧 = 360dp）：卡间 11dp、标题 12sp、年份 11sp、信息卡粗标题 13sp、简介 11sp。
 private val CardGap = 10.dp
@@ -175,7 +177,7 @@ private const val InfoRatio = 1.63f
 
 @Composable
 private fun PeRow(cards: List<PageCard>, gap: Dp = CardGap, content: @Composable (PageCard) -> Unit) {
-    LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = PeMargin),
+    LazyRow(flingBehavior = rememberCOUIFlingBehavior(), modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = PeMargin),
         horizontalArrangement = Arrangement.spacedBy(gap)) {
         itemsIndexed(cards, key = { i, c -> "${c.key}_$i" }) { _, c -> content(c) }
     }
@@ -197,23 +199,31 @@ private fun PeImage(url: String, ratio: Float, onClick: () -> Unit, modifier: Mo
 }
 
 @Composable
-private fun PeTitle(text: String, modifier: Modifier = Modifier, bold: Boolean = false, center: Boolean = false, size: Float = 10.5f) {
+private fun PeTitle(text: String, modifier: Modifier = Modifier, bold: Boolean = false, center: Boolean = false, size: Float = 12f) {
     Text(text, modifier, color = COUITheme.colorScheme.labelPrimary, fontSize = size.sp, lineHeight = (size + 2.5f).sp,
         fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
         textAlign = if (center) TextAlign.Center else null)
 }
 
-/** 「2026 · ★ 7.3」：年份灰色、中点更淡，星和分数橙色（参考帧 11sp）。 */
+/** 年份或副标题过长时优先保留评分。 */
 @Composable
-private fun PeMeta(card: PageCard, withScore: Boolean, center: Boolean = false, size: Float = 9.5f) {
+private fun PeMeta(card: PageCard, withScore: Boolean, center: Boolean = false) {
     val year = card.year.ifBlank { card.subtitle }
-    if (year.isBlank() && (!withScore || card.score <= 0)) return
+    val showScore = withScore && card.score > 0
+    if (year.isBlank() && !showScore) return
+    val colors = COUITheme.colorScheme
+    val style = COUITheme.textStyles.description.copy(fontSize = if (center) 12.sp else 11.sp, lineHeight = 15.sp)
     Row(Modifier.then(if (center) Modifier.fillMaxWidth() else Modifier), horizontalArrangement = if (center) Arrangement.Center else Arrangement.Start,
         verticalAlignment = Alignment.CenterVertically) {
-        if (year.isNotBlank()) Text(year, color = COUITheme.colorScheme.labelSecondary, fontSize = size.sp, maxLines = 1)
-        if (withScore && card.score > 0) {
-            if (year.isNotBlank()) Text(" · ", color = COUITheme.colorScheme.labelTertiary, fontSize = (size - 3f).sp)
-            Text("★ %.1f".format(card.score), color = ScoreOrange, fontSize = size.sp, maxLines = 1)
+        if (year.isNotBlank()) {
+            Text(year, modifier = Modifier.weight(1f, fill = false), color = colors.labelSecondary, style = style,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (showScore) {
+            if (year.isNotBlank()) Text(" · ", color = colors.labelSecondary, style = style, maxLines = 1)
+            // 亮底压深橙色，暗底略微提亮，保持小字号评分清晰。
+            val scoreColor = lerp(colors.orange, colors.labelPrimary.copy(alpha = 1f), if (colors.isDark) .20f else .45f)
+            Text("★ %.1f".format(card.score), color = scoreColor, style = style, fontWeight = FontWeight.Medium, maxLines = 1)
         }
     }
 }
@@ -257,9 +267,10 @@ private fun PeSideInfo(card: PageCard, width: Dp) {
     Row(Modifier.width(width), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         PeImage(card.wide, InfoRatio, card.onClick, Modifier.width(136.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            PeTitle(card.title, bold = true, size = 12f)
-            PeMeta(card, withScore = true, size = 10f)
-            if (card.summary.isNotBlank()) Text(card.summary, color = COUITheme.colorScheme.labelSecondary, fontSize = 10.sp, lineHeight = 12.sp,
+            PeTitle(card.title, bold = true, size = 13f)
+            PeMeta(card, withScore = true)
+            if (card.summary.isNotBlank()) Text(card.summary, color = COUITheme.colorScheme.labelSecondary,
+                style = COUITheme.textStyles.description.copy(fontSize = 11.sp, lineHeight = 14.sp),
                 maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -270,9 +281,10 @@ private fun PeTopInfo(card: PageCard, width: Dp) {
     Column(Modifier.width(width), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         PeImage(card.wide, InfoRatio, card.onClick)
         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            PeTitle(card.title, bold = true, size = 11f)
-            PeMeta(card, withScore = true, size = 10f)
-            if (card.summary.isNotBlank()) Text(card.summary, color = COUITheme.colorScheme.labelSecondary, fontSize = 10.sp, lineHeight = 11.5.sp,
+            PeTitle(card.title, bold = true, size = 13f)
+            PeMeta(card, withScore = true)
+            if (card.summary.isNotBlank()) Text(card.summary, color = COUITheme.colorScheme.labelSecondary,
+                style = COUITheme.textStyles.description.copy(fontSize = 11.sp, lineHeight = 14.sp),
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -301,64 +313,95 @@ private fun PeStack(cards: List<PageCard>, ratio: Float, widthFraction: Float, s
         Column(Modifier.fillMaxWidth().padding(horizontal = PeMargin), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp)) {
             PeTitle(current.title, Modifier.fillMaxWidth(), bold = true, center = true, size = 15f)
-            if (showMeta) PeMeta(current, withScore = true, center = true, size = 11f)
+            if (showMeta) PeMeta(current, withScore = true, center = true)
         }
     }
 }
 
 /**
- * 片单视图（全网热播发现）：24dp 圆角大卡，上半是首部作品剧照，向下渐变到从剧照取色的深色卡底；
- * 左下大标题两侧细四角星，下一行灰「精选…」，右侧「共 N 部」；卡内底部 16:9 小卡横滑，卡底在小卡下留 20dp。
+ * 片单视图（全网热播发现）—— 推荐首页「片单列表」聚合大卡与页面引擎共用。
+ * 按 Capy 录屏（96e395b t=09~14s、片单视图预览帧）与参考图 1000026868：24dp 圆角大卡，上半是全幅横版剧照
+ * 多段柔渐变融进下方同系淡彩磨砂卡底（卡底跟着页面淡彩洗色走，不再是生硬灰底）；左下半透大标题「✦ 标题 ✦」
+ * 24sp 半粗 + 左右对齐一行灰字「精选…」／「共 N 部」；卡内底部 16:9 横版预览卡（125dp、圆角 12dp）横滑，
+ * 预览图无卡片容器 / 无描边（只留图本身的圆角），片名与年份用主文字色（浅色主题深字浅底；深色自动反色）。
+ * 整张卡后面垫一层模糊的同图（高斯磨砂质感）。
  */
 @Composable
-private fun PagePlaylist(slot: PageSlot, preview: Boolean) {
-    // d22 实测（卡皮巴拉首页 / 选择视图帧，720px = 360dp）：卡左右 15dp、圆角 24dp；头图 210dp（预览 142dp）直接接卡内横排；
-    // 「✦ 标题 ✦」24sp 半粗、下行灰 12sp「精选…」与「共 N 部」，距头图底 19dp；内卡 125dp 16:9、圆角 12dp、间距 11dp、左 14dp；
-    // 卡底是剧照取色压到很深（近黑带一点色），底部再暗一档；小卡下留 18dp。
-    val cards = slot.cards
+internal fun PlaylistBigCard(title: String, kind: String, cards: List<PageCard>, preview: Boolean = false) {
     val head = cards.firstOrNull { it.backdrop.isNotBlank() }?.backdrop ?: cards.firstOrNull()?.wide.orEmpty()
     val context = LocalContext.current
     @Suppress("UNUSED_VARIABLE") val revision = PosterColors.revision.intValue
     if (head.isNotBlank()) LaunchedEffect(head) { PosterColors.ensure(context, head) }
-    val avg = PosterColors.palette(head)?.average?.let { Color(it) } ?: Color(0xFF26262A)
-    val base = androidx.compose.ui.graphics.lerp(avg, Color.Black, .80f)
-    val bottom = androidx.compose.ui.graphics.lerp(avg, Color.Black, .93f)
+    val colors = COUITheme.colorScheme
+    val dark = colors.isDark
+    val avg = PosterColors.palette(head)?.average?.let { Color(it) } ?: colors.backgroundWithCard
+    // 卡底：海报主色往页面淡彩底（backgroundWithCard = 搭色后的底）靠——浅色主题是同系淡彩磨砂，深色主题压暗。
+    val base = if (dark) lerp(avg, Color.Black, .82f) else lerp(avg, colors.backgroundWithCard, .72f)
+    val bottom = if (dark) lerp(avg, Color.Black, .92f) else lerp(avg, colors.backgroundWithCard, .84f)
     val headHeight = if (preview) 142.dp else 210.dp
+    val titleColor = colors.labelPrimary
+    val detailColor = lerp(colors.labelSecondary, colors.labelPrimary, .4f)
+    // 推荐页减负：磨砂底和头图分别按自己的实际显示尺寸解码——磨砂底 28dp 模糊后细节看不出来，
+    // 只要 64dp 小图就够；头图按卡片宽度 × 头图高度解码，不按原图全尺寸解码。
+    val headWidth = LocalConfiguration.current.screenWidthDp.dp - PeMargin * 2
+    val blurReq = rememberSizedRequest(head, 64.dp, 64.dp)
+    val headRequest = rememberSizedRequest(head, headWidth, headHeight)
     Box(Modifier.padding(horizontal = PeMargin).fillMaxWidth().clip(SquircleShape(24.dp))
         .background(Brush.verticalGradient(0f to base, 1f to bottom)).testTag("pe_playlist")) {
+        // 半透明高斯底：整张卡后面垫一张模糊的同图，质感像录屏里的磨砂玻璃。
+        if (blurReq != null) {
+            AsyncImage(blurReq, null, Modifier.matchParentSize().blur(28.dp), contentScale = ContentScale.Crop,
+                alpha = if (dark) .35f else .30f)
+        }
         Column {
             Box(Modifier.fillMaxWidth().height(headHeight)) {
-                val request = rememberCrossfadeRequest(head)
-                if (request != null) AsyncImage(request, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.4f to Color.Transparent, 0.75f to base.copy(alpha = .7f), 1f to base)))
-                Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 16.dp).padding(bottom = if (preview) 12.dp else 19.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text("✦", color = Color.White, fontSize = 12.sp)
-                        Text(slot.title, color = Color.White, fontSize = if (preview) 20.sp else 24.sp, lineHeight = if (preview) 26.sp else 30.sp,
-                            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                        Text("✦", color = Color.White, fontSize = 12.sp)
-                    }
-                    Row(Modifier.fillMaxWidth()) {
-                        Text("精选${slot.kind}", color = Color.White.copy(alpha = .55f), fontSize = 12.sp)
-                        Spacer(Modifier.weight(1f))
-                        Text("共 ${cards.size} 部", color = Color.White.copy(alpha = .55f), fontSize = 12.sp)
-                    }
+                if (headRequest != null) AsyncImage(headRequest, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                // 柔雾融底：全幅剧照从 30% 处开始多段缓入地溶进卡底（不再是 42% 处突变的硬边），到标题处已完全融进。
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                    0f to Color.Transparent, 0.26f to Color.Transparent, 0.46f to base.copy(alpha = .18f),
+                    0.62f to base.copy(alpha = .46f), 0.76f to base.copy(alpha = .74f),
+                    0.88f to base.copy(alpha = .92f), 1f to base)))
+                Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 18.dp)
+                    .padding(bottom = if (preview) 8.dp else 12.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("✦", color = titleColor.copy(alpha = .88f), fontSize = 13.sp)
+                    Text(title, color = titleColor, fontSize = if (preview) 20.sp else 24.sp, lineHeight = if (preview) 26.sp else 30.sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Text("✦", color = titleColor.copy(alpha = .88f), fontSize = 13.sp)
                 }
             }
-            LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 4.dp)) {
+                Text("精选$kind", color = detailColor, fontSize = 12.sp)
+                Spacer(Modifier.weight(1f))
+                Text("共 ${cards.size} 部", color = detailColor, fontSize = 12.sp)
+            }
+            LazyRow(flingBehavior = rememberCOUIFlingBehavior(), modifier = Modifier.padding(top = if (preview) 8.dp else 12.dp), contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(11.dp)) {
                 itemsIndexed(if (preview) cards.take(6) else cards, key = { i, c -> "${c.key}_$i" }) { _, c ->
+                    val img = rememberSizedRequest(c.wide, 125.dp, 70.dp)
                     Column(Modifier.width(125.dp)) {
-                        PeImage(c.wide, 16f / 9f, c.onClick)
-                        Spacer(Modifier.height(8.dp))
-                        Text(c.title, color = Color.White.copy(alpha = .72f), fontSize = 12.5.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (c.year.isNotBlank()) Text(c.year, color = Color.White.copy(alpha = .42f), fontSize = 10.5.sp, lineHeight = 13.sp, maxLines = 1)
+                        // 无卡片容器 / 无描边的纯图圆角预览卡（不叠 COUI Card 的底与边，避免生硬框线）。
+                        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(SquircleShape(ImageRadius))
+                            .background(colors.container4).couiClickable(onClick = c.onClick)) {
+                            if (img != null) AsyncImage(img, c.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(c.title, color = colors.labelPrimary, fontSize = 12.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (c.year.isNotBlank()) Text(c.year, color = detailColor,
+                            style = COUITheme.textStyles.description.copy(fontSize = 11.sp, lineHeight = 14.sp),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(if (preview) 12.dp else 18.dp))
         }
     }
+}
+
+@Composable
+private fun PagePlaylist(slot: PageSlot, preview: Boolean) {
+    PlaylistBigCard(slot.title, slot.kind, slot.cards, preview)
 }
 
 /** 页面底部居中「编辑页面」（图标 + 文字）。 */

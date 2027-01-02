@@ -26,7 +26,9 @@ data class AppUpdate(
 object UpdateManifestCodec {
     const val MAX_MANIFEST_BYTES = 128 * 1024
     const val MAX_APK_BYTES = 150L * 1024 * 1024
-    private const val APPLICATION_ID = "com.hongguo.android"
+    // 预览包只读取同品牌正式包的清单；其余包名必须原样匹配。
+    internal val officialPackage = BuildConfig.APPLICATION_ID.removeSuffix(".uipreview")
+    internal const val LEGACY_RELEASE = "UPDATE_LEGACY_RELEASE"
 
     fun parse(json: String, expectedRepository: String): AppUpdate {
         val repository = validatedRepository(expectedRepository)
@@ -36,7 +38,9 @@ object UpdateManifestCodec {
         val root = try { Json.parseObject(text) }
         catch (_: RuntimeException) { throw IllegalArgumentException("UPDATE_MANIFEST_INVALID_JSON") }
         require(integer(root, "schemaVersion", 1, 1) == 1L) { "UPDATE_SCHEMA_UNSUPPORTED" }
-        require(root["applicationId"] == APPLICATION_ID) { "UPDATE_APPLICATION_MISMATCH" }
+        val packageName = root["applicationId"]
+        require(!BuildConfig.DIEMU_BRAND || packageName != "com.hongguo.android") { LEGACY_RELEASE }
+        require(packageName == officialPackage) { "UPDATE_APPLICATION_MISMATCH" }
         val code = integer(root, "versionCode", 1, Long.MAX_VALUE)
         val name = string(root, "versionName", 80, required = true)
         require(name.none { it.isISOControl() }) { "UPDATE_VERSION_NAME_INVALID" }
@@ -60,7 +64,15 @@ object UpdateManifestCodec {
         return value
     }
 
-    private fun validateApkUrl(value: String, repository: String) {
+    /** 预览包只能查看所选版本的发布页，不能把 Beta 或旧版本重定向到最新正式版。 */
+    internal fun releasePageUrl(update: AppUpdate, expectedRepository: String): String {
+        val repository = validatedRepository(expectedRepository)
+        val asset = validateApkUrl(update.apkUrl, repository)
+        val tag = asset.path.substringBeforeLast('/').substringAfterLast('/')
+        return URI("https", "github.com", "/$repository/releases/tag/$tag", null).toASCIIString()
+    }
+
+    private fun validateApkUrl(value: String, repository: String): URI {
         val uri = try { URI(value) }
         catch (_: Exception) { throw IllegalArgumentException("UPDATE_APK_URL_INVALID") }
         val prefix = "/$repository/releases/download/"
@@ -79,6 +91,7 @@ object UpdateManifestCodec {
         val suffix = path.substring(prefix.length).split('/')
         require(suffix.size == 2 && suffix.all { it.isNotBlank() }
             && suffix.last().endsWith(".apk", ignoreCase = true)) { "UPDATE_APK_URL_INVALID" }
+        return uri
     }
 
     private fun integer(root: Map<String, Any?>, key: String, minimum: Long, maximum: Long): Long {

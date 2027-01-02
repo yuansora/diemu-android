@@ -1,9 +1,9 @@
 {
     "api": "9",
     "type": "anime",
-    "name": "MIKAN",
+    "name": "海星动漫",
     "author": "氦喵",
-    "version": "1.5",
+    "version": "1.1",
     "muliSources": false,
     "useWebview": false,
     "useNativePlayer": false,
@@ -11,52 +11,16 @@
     "useLegacyParser": false,
     "adBlocker": false,
     "directConnection": false,
-    "baseURL": "https://www.mgnacg.com",
+    "baseURL": "https://www.haixingdmx.com",
     "userAgent": "",
     "referer": "",
-    "searchMode": "api",
-    "searchApiConfig": {
-        "request": {
-            "method": "GET",
-            "url": "https://www.mgnacg.com/api/v1/anime",
-            "headers": {},
-            "query": {
-                "q": "@keyword"
-            },
-            "bodyType": "none"
-        },
-        "listPath": "$.items[*]",
-        "namePath": "$.title",
-        "sourcePath": "$.id"
-    },
-    "chapterMode": "api",
-    "chapterApiConfig": {
-        "request": {
-            "method": "GET",
-            "url": "https://www.mgnacg.com/api/v1/anime/@source",
-            "headers": {},
-            "query": {},
-            "bodyType": "none"
-        },
-        "format": "nested",
-        "roadsPath": "",
-        "roadNamePath": "",
-        "episodesPath": "$.episodes[*]",
-        "episodeNamePath": "$.title",
-        "episodeUrlPath": "$.ep_no",
-        "episodePage": {
-            "url": "https://www.mgnacg.com/api/v1/anime/@source/play/@episodeUrl",
-            "query": {}
-        },
-        "play": {
-            "request": {
-                "method": "GET",
-                "url": "",
-                "headers": {},
-                "query": {},
-                "bodyType": "none"
-            },
-            "urlPath": "$.default_url"
-        }
-    }
+    "searchMode": "xpath",
+    "searchURL": "https://www.haixingdmx.com/s_all?ex=1&kw=@keyword",
+    "searchList": "//div[@class='lpic']//li",
+    "searchName": "//h2/a",
+    "searchResult": "//a",
+    "chapterMode": "xpath",
+    "chapterRoads": "//div[@class='movurl']",
+    "chapterRoadName": "//li[@onclick^='setTab(']",
+    "chapterResult": "//a"
 }

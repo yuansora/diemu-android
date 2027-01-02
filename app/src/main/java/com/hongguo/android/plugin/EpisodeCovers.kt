@@ -26,21 +26,37 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 import java.io.File
 import java.lang.ref.WeakReference
 import java.security.MessageDigest
 
-/*
- * d19（用户 17:12「下方选集展示的是我真实的每集的封面而不是一个固定封面 如果无法获取到就展示固定的那个」）：
- * 每集卡片取图顺序：
- *  1. 源本身的单集图——Kazumi 规则、苹果CMS play_url、TVBox jar 的选集格式里都没有单集图字段，所以这一步目前永远为空；
- *  2. TVmaze 单集图：只在能确认是同一部作品时用（推荐里来自 TVmaze 的条目直接用它的 id；否则按片名精确匹配 + 年份一致），
- *     按「第N季」+ 集号对应，对不上就不用；Bangumi 的 episodes 接口没有图，豆瓣没有单集数据，跳过；
- *  3. 用户看过的集：播放到 10% 或稳定播放 30 秒（先到为准）时从画面截一帧存本地，之后一直用；
- *  4. 都没有：作品海报（原样）。
- * 没看过的集不去拉视频截帧。
- */
+/** 由详情页传给播放请求。换集和换线时不再根据源站别名重新猜测作品。 */
+data class EpisodeArtwork(
+    val title: String,
+    val year: String = "",
+    val tvmazeId: String? = null,
+    val tmdbId: String? = null,
+) {
+    internal val remoteKey get() = EpisodeCovers.remoteKey(title, year, tvmazeId, tmdbId)
+
+    internal fun frameKeys(episode: String, sourceTitle: String): List<String> = buildList {
+        if (title.isNotBlank()) add(EpisodeCovers.frameKey(title, episode, year))
+        if (sourceTitle.isNotBlank() && EpisodeCovers.seasonOf(sourceTitle) == EpisodeCovers.seasonOf(title)) {
+            val alias = EpisodeCovers.frameKey(sourceTitle, episode, year)
+            if (alias !in this) add(alias)
+        }
+    }
+}
+
+internal fun RecItem.episodeArtwork() = EpisodeArtwork(
+    title, year,
+    tvmazeId = id.takeIf { providerId == "tvmaze" },
+    tmdbId = id.takeIf { providerId == "tmdb" && mediaType == "tv" },
+)
+
+/** 取图顺序：源站单集图、整季元数据、已看集的小封面。缺图留空，不为选集预拉视频。 */
 internal object EpisodeCovers {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     /** key = 作品键 → (集号键 → 图地址)。 */
@@ -51,32 +67,33 @@ internal object EpisodeCovers {
 
     fun workKey(title: String): String = title.trim().lowercase().replace(Regex("\\s+"), "")
 
-    fun frameKey(title: String, episodeName: String): String = workKey(title) + "#" + episodeMatchKey(episodeName)
+    private val Season = Regex("""(?i)第\s*([0-9一二三四五六七八九十百零〇两]+)\s*季|\bseason\s*(\d+)|\bS(\d{1,2})(?=\b|E\d)""")
+    private val NonEpisode = Regex("""(?i)预告|預告|花絮|特别篇|特別篇|番外|彩蛋|幕后|幕後|先导|先導|(?:^|\W)(?:SP|OVA|OAD|PV|TRAILER)(?=\d|\W|$)""")
 
-    /** 片名里的季号：「第二季」「第2季」「Season 2」「S2」；没有就是 1。纯函数。 */
-    fun seasonOf(title: String): Int {
-        Regex("第([0-9一二三四五六七八九十]+)季").find(title)?.let { return cnNumber(it.groupValues[1]) ?: 1 }
-        Regex("(?i)season\\s*(\\d+)").find(title)?.let { return it.groupValues[1].toInt() }
-        Regex("(?i)\\bS(\\d{1,2})\\b").find(title)?.let { return it.groupValues[1].toInt() }
-        return 1
+    private fun explicitSeason(text: String): Int? = Season.find(text)?.groupValues?.drop(1)
+        ?.firstOrNull { it.isNotEmpty() }?.let(EpisodeProgress::chineseNumber)
+
+    fun seasonOf(title: String): Int = explicitSeason(title) ?: 1
+
+    private fun searchTitle(title: String): String = title.replace(Season, "").trim()
+    fun baseTitle(title: String): String = workKey(searchTitle(title))
+
+    fun coverNumber(name: String, season: Int): String? {
+        if (NonEpisode.containsMatchIn(name) || (explicitSeason(name) ?: season) != season) return null
+        return EpisodeProgress.episodeNumber(name)?.takeIf { it > 0 }?.toString()
     }
 
-    private fun cnNumber(s: String): Int? = s.toIntOrNull() ?: run {
-        val digits = "零一二三四五六七八九"
-        when {
-            s == "十" -> 10
-            s.length == 1 -> digits.indexOf(s[0]).takeIf { it > 0 }
-            s.startsWith("十") -> 10 + digits.indexOf(s[1]).coerceAtLeast(0)
-            s.length == 2 && s.endsWith("十") -> digits.indexOf(s[0]) * 10
-            s.length == 3 && s[1] == '十' -> digits.indexOf(s[0]) * 10 + digits.indexOf(s[2])
-            else -> null
-        }
+    fun frameKey(title: String, episodeName: String, year: String = ""): String {
+        val key = workKey(title) + year.takeIf { it.isNotBlank() }?.let { "@$it" }.orEmpty()
+        return key + "#" + (coverNumber(episodeName, seasonOf(title)) ?: workKey(episodeName))
     }
 
-    /** 片名去掉季号后的比对键（「名侦探 第二季」→「名侦探」）。 */
-    fun baseTitle(title: String): String = workKey(title
-        .replace(Regex("第[0-9一二三四五六七八九十]+季"), "")
-        .replace(Regex("(?i)season\\s*\\d+"), ""))
+    /** 多集指向同一张图片时，通常是固定海报或占位图，留给下一级数据源填补。 */
+    fun uniqueStills(urls: List<String>): List<String?> {
+        val images = urls.map { it.trim().takeIf(String::isNotEmpty)?.toHttpUrlOrNull()?.toString() }
+        val counts = images.groupingBy { it }.eachCount()
+        return images.map { it?.takeIf { url -> counts[url] == 1 } }
+    }
 
     /**
      * TVmaze episodes JSON → 集号键 → 图。只取 [season] 这一季、有 number 和 image 的集。纯函数（单测覆盖）。
@@ -88,8 +105,9 @@ internal object EpisodeCovers {
             val ep = arr.optJSONObject(i) ?: continue
             if (ep.optInt("season") != season) continue
             val number = ep.optInt("number", -1).takeIf { it > 0 } ?: continue
-            val img = ep.optJSONObject("image")?.let { it.optString("medium").ifBlank { it.optString("original") } }.orEmpty()
-            if (img.isNotBlank()) out[number.toString()] = img.replace("http://", "https://")
+            val image = ep.optJSONObject("image") ?: continue
+            val img = sequenceOf("medium", "original").mapNotNull { image.optString(it).toHttpUrlOrNull() }.firstOrNull() ?: continue
+            out[number.toString()] = img.toString().replaceFirst("http://", "https://")
         }
         return out
     }
@@ -99,30 +117,55 @@ internal object EpisodeCovers {
         val name = baseTitle(show.optString("name"))
         if (name.isEmpty() || name != baseTitle(title)) return false
         val premiered = show.optString("premiered").take(4)
-        return year.isBlank() || premiered.isBlank() || premiered == year.take(4)
+        return year.isBlank() || premiered == year.take(4)
     }
 
-    /** 读一部作品的 TVmaze 单集图（每部作品一次会话只查一次）。 */
-    fun ensureRemote(context: Context, title: String, year: String, tvmazeId: String?) {
-        val key = workKey(title)
-        if (key.isEmpty() || !requested.add(key)) return
+    fun remoteKey(title: String, year: String, tvmazeId: String?, tmdbId: String?): String =
+        listOf(workKey(title), year.trim(), tvmazeId.orEmpty(), tmdbId.orEmpty()).joinToString("\u0001")
+
+    /** 一次只请求作品级数据。显式 ID 优先，否则片名、年份都要吻合且只命中一部剧。 */
+    fun ensureRemote(context: Context, title: String, year: String, tvmazeId: String?, tmdbId: String?) {
+        val key = remoteKey(title, year, tvmazeId, tmdbId)
+        if (title.isBlank() || key in remote.value || !requested.add(key)) return
         scope.launch {
             val http = PluginRepository.get(context).http
+            val season = seasonOf(title)
+            val query = searchTitle(title)
             fun get(url: String): String? = runCatching {
                 http.newCall(Request.Builder().url(url).header("User-Agent", "Diemu/1.0 (Android)").build()).execute().use {
                     if (it.isSuccessful) it.body?.string() else null
                 }
             }.getOrNull()
-            val id = tvmazeId?.takeIf { it.isNotBlank() } ?: run {
-                val text = get("https://api.tvmaze.com/singlesearch/shows?q=" + java.net.URLEncoder.encode(baseTitle(title).ifEmpty { title }, "UTF-8"))
-                    ?: return@launch
-                val show = runCatching { JSONObject(text) }.getOrNull() ?: return@launch
-                if (!sameShow(show, title, year)) return@launch
-                show.optInt("id").takeIf { it > 0 }?.toString()
-            } ?: return@launch
-            val json = get("https://api.tvmaze.com/shows/$id/episodes") ?: return@launch
-            val map = parseTvmazeEpisodes(json, seasonOf(title))
-            if (map.isNotEmpty()) remote.update { it + (key to map) }
+            fun fromMaze(): Map<String, String> {
+                val id = tvmazeId?.toIntOrNull()?.takeIf { it > 0 } ?: run {
+                    if (query.isBlank()) return emptyMap()
+                    val text = get("https://api.tvmaze.com/singlesearch/shows?q=" + java.net.URLEncoder.encode(query, "UTF-8")) ?: return emptyMap()
+                    val show = runCatching { JSONObject(text) }.getOrNull() ?: return emptyMap()
+                    if (!sameShow(show, title, year)) return emptyMap()
+                    show.optInt("id").takeIf { it > 0 } ?: return emptyMap()
+                }
+                return parseTvmazeEpisodes(get("https://api.tvmaze.com/shows/$id/episodes") ?: return emptyMap(), season)
+            }
+            fun fromTmdb(): Map<String, String> {
+                if (!TmdbProvider.isConfigured) return emptyMap()
+                val id = tmdbId ?: run {
+                    if (query.isBlank()) return emptyMap()
+                    TmdbProvider.search(http, query).singleOrNull { item ->
+                        item.mediaType == "tv" && (year.isBlank() || item.year == year.take(4)) &&
+                            (listOf(item.title) + item.aliases).any { baseTitle(it) == baseTitle(title) }
+                    }?.id ?: return emptyMap()
+                }
+                return TmdbProvider.seasonStills(http, id, season)
+            }
+            try {
+                val stills = if (!tvmazeId.isNullOrBlank()) fromMaze() else
+                    runCatching { fromTmdb() }.getOrDefault(emptyMap()).ifEmpty { fromMaze() }
+                val distinct = uniqueStills(stills.values.toList()).filterNotNull().toSet()
+                if (distinct.isNotEmpty()) remote.update { it + (key to stills.filterValues { url -> url in distinct }) }
+            } finally {
+                // 短时网络失败后，重新打开页面可以重试。
+                requested.remove(key)
+            }
         }
     }
 
@@ -175,8 +218,13 @@ internal object EpisodeCovers {
         if (!ok || isBlack(bmp)) { bmp.recycle(); return false }
         withContext(Dispatchers.IO) {
             val file = fileOf(context, key)
-            file.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 82, it) }
-            bmp.recycle()
+            try {
+                file.outputStream().use {
+                    if (!bmp.compress(Bitmap.CompressFormat.JPEG, 82, it)) throw java.io.IOException("无法写入剧集缩略图")
+                }
+            } finally {
+                bmp.recycle()
+            }
             val uri = "file://" + file.absolutePath + "?t=" + file.lastModified()
             frames.update { it + keys.associateWith { uri } }
             saveIndex(context)
@@ -206,25 +254,30 @@ internal object EpisodeCovers {
         positionMs >= 30_000L || (durationMs > 0 && positionMs >= durationMs / 10 && positionMs >= 5_000L)
 }
 
-/** 详情页 / 播放器选集用：第 i 集的图（单集图 → 本地截帧 → null，调用方再退回作品海报）。 */
+/** 详情页和播放器共用同一套以实际集号为键的剧照，缺失返回 null。 */
 @Composable
-internal fun rememberEpisodeCovers(title: String, year: String, episodes: List<String>, tvmazeId: String? = null): (Int) -> String? {
-    val context = LocalContext.current
-    LaunchedEffect(title) {
+internal fun rememberEpisodeCovers(
+    artwork: EpisodeArtwork, episodes: List<String>, sourceCovers: List<String> = emptyList(),
+): (Int) -> String? {
+    val (title, year, tvmazeId, tmdbId) = artwork
+    val context = LocalContext.current.applicationContext
+    val source = remember(sourceCovers) { EpisodeCovers.uniqueStills(sourceCovers) }
+    val key = remember(artwork) { artwork.remoteKey }
+    val season = remember(title) { EpisodeCovers.seasonOf(title) }
+    LaunchedEffect(key, episodes, source) {
         EpisodeCovers.loadFrames(context)
-        if (title.isNotBlank() && episodes.isNotEmpty()) EpisodeCovers.ensureRemote(context, title, year, tvmazeId)
+        if (episodes.indices.any { source.getOrNull(it) == null && EpisodeCovers.coverNumber(episodes[it], season) != null }) {
+            EpisodeCovers.ensureRemote(context, title, year, tvmazeId, tmdbId)
+        }
     }
     val remote by EpisodeCovers.remote.collectAsState()
     val frames by EpisodeCovers.frames.collectAsState()
-    val key = EpisodeCovers.workKey(title)
     val work = remote[key]
-    return remember(work, frames, episodes, key) {
+    return remember(work, frames, episodes, key, source) {
         { i: Int ->
-            val name = episodes.getOrNull(i)
-            if (name == null) null
-            else {
-                val n = episodeMatchKey(name)
-                work?.get(n) ?: frames[EpisodeCovers.frameKey(title, name)]
+            episodes.getOrNull(i)?.let { name ->
+                source.getOrNull(i) ?: EpisodeCovers.coverNumber(name, season)?.let { work?.get(it) }
+                    ?: frames[EpisodeCovers.frameKey(title, name, year)]
             }
         }
     }
@@ -233,21 +286,23 @@ internal fun rememberEpisodeCovers(title: String, year: String, episodes: List<S
 /** 播放中：到 10% / 30 秒时截一帧作为这一集的封面（每集只截一次，已有就不截）。 */
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-internal fun EpisodeFrameCapture(player: ExoPlayer, titles: List<String>, episodeName: String) {
+internal fun EpisodeFrameCapture(player: ExoPlayer, artwork: EpisodeArtwork, episodeName: String, sourceTitle: String) {
     val context = LocalContext.current
-    val names = titles.filter { it.isNotBlank() }.distinctBy { EpisodeCovers.workKey(it) }
-    LaunchedEffect(player, names, episodeName) {
-        if (names.isEmpty() || episodeName.isBlank()) return@LaunchedEffect
+    if (com.hongguo.android.DiemuPrefs.incognito) return
+    LaunchedEffect(player, artwork, episodeName, sourceTitle) {
+        if (episodeName.isBlank()) return@LaunchedEffect
+        val keys = artwork.frameKeys(episodeName, sourceTitle)
+        val key = keys.firstOrNull() ?: return@LaunchedEffect
         EpisodeCovers.loadFrames(context)
-        val keys = names.map { EpisodeCovers.frameKey(it, episodeName) }
-        val key = keys.first()
         delay(3_000)
         var tries = 0
         while (EpisodeCovers.frames.value[key] == null && tries < 5) {
             delay(2_000)
             if (!player.isPlaying) continue
             if (!EpisodeCovers.shouldCapture(player.currentPosition, player.duration.coerceAtLeast(0))) continue
-            if (EpisodeCovers.capture(context, keys)) break
+            // 磁盘已满等情况只跳过缩略图，不中断播放。
+            val saved = try { EpisodeCovers.capture(context, keys) } catch (_: java.io.IOException) { false }
+            if (saved) break
             tries++
         }
     }

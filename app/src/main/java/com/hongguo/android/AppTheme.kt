@@ -62,7 +62,7 @@ import io.github.suqi8.coui.kmp.theme.lightColorScheme as couiLightColorScheme
 /** User-selectable interface styles. The key is what is persisted, so never rename an existing key. */
 enum class AppThemeStyle(val key: String, val label: String, val summary: String) {
     WARM("warm", "暖白精修", "温暖留白的经典布局：推荐位、继续观看横滑和三列封面，适合日常找剧。"),
-    IMMERSIVE("immersive", "沉浸暗场", "竖屏沉浸布局：首页上下滑动刷剧，发现看榜单，片单页接着看。"),
+    IMMERSIVE("immersive", "沉浸暗场", "竖屏沉浸布局：首页上下滑动刷剧，观看页接着看。"),
     CARDS("cards", "内容卡片", "切换推荐、新剧和漫剧频道，用双列卡片浏览剧集。");
 
     companion object {
@@ -479,6 +479,7 @@ internal fun HongguoTheme(style: AppThemeStyle = AppThemeStyle.WARM, dark: Boole
         ThemeController(colorSchemeMode = couiMode, themeColor = accent)
     }
     COUITheme(couiController) {
+        val inner: @Composable () -> Unit = {
         val couiColors = COUITheme.colorScheme
         val palette = remember(couiColors) { couiHongguoPalette(couiColors) }
         val view = LocalView.current
@@ -509,8 +510,24 @@ internal fun HongguoTheme(style: AppThemeStyle = AppThemeStyle.WARM, dark: Boole
                 content = content,
             )
         }
+        }
+        // 第 3 波：OLED 纯黑模式（深色模式下背景 #000000）。
+        if (dark && DiemuPrefs.oledBlack) {
+            val base = COUITheme.colorScheme
+            val oledColors = remember(base) { oledBlackColors(base) }
+            COUITheme(colors = oledColors, textStyles = COUITheme.textStyles) { inner() }
+        } else inner()
     }
 }
+
+/** 第 3 波：OLED 纯黑——把深色主题的背景槽位压到 #000000，卡片 / 容器保持原层次。 */
+internal fun oledBlackColors(c: Colors): Colors = c.copy(
+    background = Color.Black,
+    backgroundTop = Color.Black,
+    backgroundElevated = Color.Black,
+    backgroundElevatedWithCard = Color.Black,
+    backgroundWithCard = Color.Black,
+)
 
 /**
  * Bridge the live COUI colors into the Material3 scheme the non-COUI screens still read. This is

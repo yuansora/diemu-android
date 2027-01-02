@@ -177,6 +177,7 @@ object AniListRecommend : RecommendProvider {
 private val GenreZh = mapOf(
     "action" to "动作", "adventure" to "冒险", "comedy" to "喜剧", "drama" to "剧情", "fantasy" to "奇幻", "horror" to "恐怖",
     "mystery" to "悬疑", "romance" to "爱情", "science-fiction" to "科幻", "sci-fi" to "科幻", "thriller" to "惊悚",
+    "science fiction" to "科幻", "action & adventure" to "动作冒险", "sci-fi & fantasy" to "科幻奇幻", "war & politics" to "战争政治",
     "crime" to "犯罪", "family" to "家庭", "history" to "历史", "music" to "音乐", "war" to "战争", "western" to "西部",
     "anime" to "动画", "animation" to "动画", "documentary" to "纪录片", "children" to "儿童", "sports" to "运动", "supernatural" to "超自然",
     "legal" to "律政", "medical" to "医疗", "espionage" to "谍战", "food" to "美食", "travel" to "旅行", "nature" to "自然",

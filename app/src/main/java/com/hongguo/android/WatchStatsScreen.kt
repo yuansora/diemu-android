@@ -25,6 +25,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -177,6 +179,7 @@ private fun LocalDate.monthDay() = "${monthValue}月${dayOfMonth}日"
 private fun LocalDate.weekday() = "周${"一二三四五六日"[dayOfWeek.value - 1]}"
 
 /** 今日观看摘要：COUI [Card]（原来是带暖色渐变和描边的 Material Surface），分隔线是 COUI [HorizontalDivider]。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WatchSummary(stats: WatchStatsSnapshot, today: LocalDate) {
     val colors = COUITheme.colorScheme
@@ -209,8 +212,8 @@ private fun WatchSummary(stats: WatchStatsSnapshot, today: LocalDate) {
             if (maxWidth < 244.dp * LocalDensity.current.fontScale) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     metrics.forEach { (label, value) ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(label, Modifier.weight(1f), color = colors.labelSecondary, style = COUITheme.textStyles.bodyXS)
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(label, Modifier.padding(end = 8.dp), color = colors.labelSecondary, style = COUITheme.textStyles.bodyXS)
                             Text(value, color = colors.labelPrimary, style = COUITheme.textStyles.bodyM, fontWeight = FontWeight.SemiBold)
                         }
                     }
@@ -313,7 +316,7 @@ private fun WatchHeatmap(
             val next = shown < today
             IconButton(
                 onClick = { onPick(shown.minusDays(1)) }, enabled = previous,
-                modifier = controls.testTag("my_watch_heatmap_previous"),
+                modifier = controls.testTag("my_watch_heatmap_previous").dayButton(previous),
                 material = false,
             ) {
                 Icon(COUIIcons.ChevronBackward, "前一天",
@@ -334,7 +337,7 @@ private fun WatchHeatmap(
             }
             IconButton(
                 onClick = { onPick(shown.plusDays(1)) }, enabled = next,
-                modifier = controls.testTag("my_watch_heatmap_next"),
+                modifier = controls.testTag("my_watch_heatmap_next").dayButton(next),
                 material = false,
             ) {
                 Icon(COUIIcons.ChevronForward, "后一天",
@@ -343,6 +346,13 @@ private fun WatchHeatmap(
         }
     }
     LaunchedEffect(television) { if (television) focus.requestFocus() }
+}
+
+// COUI removes the clickable modifier when disabled. Keep the icon's label and
+// expose the unavailable action as a single button to accessibility services.
+private fun Modifier.dayButton(enabled: Boolean) = if (enabled) this else semantics(mergeDescendants = true) {
+    role = Role.Button
+    disabled()
 }
 
 private val HeatmapCardCorner = 22.dp

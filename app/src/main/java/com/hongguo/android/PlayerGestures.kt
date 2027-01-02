@@ -922,6 +922,8 @@ internal fun PlayerGestureHud(
     kind: LandscapeGestureKind,
     level: Float,
     modifier: Modifier = Modifier,
+    /** 第 5 波：轻薄单行胶囊（插件横屏播放器用它放偏上位置，不挡主角脸）。 */
+    compact: Boolean = false,
 ) {
     // 手势给到的 level 是离散步进值，显示层过一层弹簧追随（第十三轮；动画第六轮改 COUI 跟手弹簧，不过冲）：
     // 百分比与条长共用平滑值；真实音量 / 亮度由手势层即时设定，不受显示平滑影响。
@@ -942,6 +944,32 @@ internal fun PlayerGestureHud(
         LandscapeGestureKind.HORIZONTAL_SEEK, LandscapeGestureKind.SWITCH_EPISODE -> return
     }
     val label = if (kind == LandscapeGestureKind.BRIGHTNESS) "亮度" else "音量"
+    if (compact) {
+        // 第 5 波：细长轻薄的单行胶囊（图标 + 标签 + 百分比 + 细进度条），适合放在画面上方不遮脸。
+        Row(
+            modifier = modifier
+                .playerOsdSurface()
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .testTag("player_gesture_hud")
+                .semantics { contentDescription = "$label $percent%" },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+            Text(text = label, color = Color.White.copy(alpha = 0.86f), style = PlayerOsdCaptionStyle)
+            LinearProgressIndicator(
+                progress = clamped,
+                modifier = Modifier.width(72.dp),
+                colors = ProgressIndicatorDefaults.progressIndicatorColors(
+                    foregroundColor = COUITheme.colorScheme.primary,
+                    backgroundColor = Color.White.copy(alpha = 0.24f),
+                ),
+                height = 3.dp,
+            )
+            Text(text = "$percent%", color = Color.White, style = PlayerOsdCaptionStyle.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold))
+        }
+        return
+    }
     Column(
         modifier = modifier
             // sync17：与其它播放器提示同一个胶囊底（PlayerOsd.kt）：同形状、同底、同内边距。

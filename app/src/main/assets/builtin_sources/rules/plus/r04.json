@@ -1,7 +1,7 @@
 {
     "api": "9",
     "type": "anime",
-    "name": "Animoe",
+    "name": "BILFUN",
     "author": "氦喵",
     "version": "1.1",
     "muliSources": false,
@@ -11,26 +11,15 @@
     "useLegacyParser": false,
     "adBlocker": false,
     "directConnection": false,
-    "baseURL": "https://animoe.org",
-    "searchMode": "api",
-    "searchApiConfig": {
-        "request": {
-            "method": "GET",
-            "url": "https://animoe.org/index.php/ajax/suggest",
-            "headers": {},
-            "query": {
-                "mid": "1",
-                "wd": "@keyword"
-            },
-            "bodyType": "none"
-        },
-        "listPath": "$.list[*]",
-        "namePath": "$.name",
-        "sourcePath": "$.id",
-        "sourceTemplate": "https://animoe.org/info/@source.html"
-    },
+    "baseURL": "https://bilfun.cc",
+    "userAgent": "",
+    "searchMode": "xpath",
+    "searchURL": "https://bilfun.cc/search.php?searchword=@keyword",
+    "searchList": "//ul[@id='searchList']/li",
+    "searchName": "//h4/a",
+    "searchResult": "//h4/a",
     "chapterMode": "xpath",
-    "chapterRoads": "//*[@class~='tab-list']",
-    "chapterRoadName": "//*[@id='y-playList']//span",
+    "chapterRoads": "//ul[@class~='sort-list']",
+    "chapterRoadName": "//a[starts-with(@href,'#playlist')]",
     "chapterResult": "//a"
 }

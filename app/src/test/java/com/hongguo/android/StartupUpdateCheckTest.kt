@@ -390,6 +390,102 @@ class StartupUpdateCheckTest {
         assertEquals(1, manualCalls)
     }
 
+    @Test fun explicitOpenChecksOnceAndSharesAnInFlightRequest() = runTest {
+        val preferences = MemoryPreferences().apply { edit().putBoolean("automatic_checks", false).apply() }
+        val pending = CompletableDeferred<AppUpdate>()
+        var calls = 0
+        val model = model(preferences) { _, _ -> calls++; pending.await() }
+        model.showUpdateDialog(about = false)
+        model.showUpdateDialog(about = false)
+        runCurrent()
+        assertEquals(1, calls)
+        assertTrue(model.state.value.checking)
+        pending.complete(update(installedVersion))
+        runCurrent()
+        assertTrue(model.state.value.visible)
+        assertNotNull(model.state.value.publishedRelease)
+        assertFalse(model.state.value.noMatchingRelease)
+    }
+
+    @Test fun legacyReleaseNeverBecomesCurrentOrInstallableAndRetryRecovers() = runTest {
+        var calls = 0
+        val model = model { _, _ ->
+            if (++calls == 1) throw IOException("UPDATE_LEGACY_RELEASE")
+            update()
+        }
+        runCurrent()
+        assertFalse(model.state.value.visible)
+        assertTrue(model.state.value.noMatchingRelease)
+        assertNull(model.state.value.publishedRelease)
+        assertNull(model.state.value.update)
+        assertNull(model.state.value.error)
+        model.checkForUpdates()
+        runCurrent()
+        assertFalse(model.state.value.noMatchingRelease)
+        assertEquals(12L, model.state.value.update?.versionCode)
+    }
+
+    @Test fun previewCanShowDiemuBetaWhenStableStillBelongsToTheOldApp() = runTest {
+        val preferences = MemoryPreferences().apply { edit().putBoolean("beta_updates", true).apply() }
+        val preview = provider(preferences, canInstallOfficialUpdates = false, checkBeta = { _, _ -> update(15) }) { _, _ ->
+            throw IOException(UpdateManifestCodec.LEGACY_RELEASE)
+        }[UpdateViewModel::class.java]
+        runCurrent()
+        assertFalse(preview.state.value.visible)
+        preview.showUpdateDialog()
+        runCurrent()
+        val state = preview.state.value
+        assertTrue(state.visible)
+        assertTrue(state.updateIsBeta)
+        assertFalse(state.noMatchingRelease)
+        assertNull(state.update)
+        assertEquals(15L, state.publishedRelease?.versionCode)
+        preview.downloadUpdate()
+        assertFalse(preview.state.value.downloading)
+    }
+
+    @Test fun previewDoesNotOfferAnIncompatibleOfficialRelease() = runTest {
+        val preview = provider(MemoryPreferences(), canInstallOfficialUpdates = false) { _, _ ->
+            update(sdk = 99)
+        }[UpdateViewModel::class.java]
+        runCurrent()
+        assertFalse(preview.state.value.visible)
+        preview.showUpdateDialog()
+        runCurrent()
+        assertTrue(preview.state.value.visible)
+        assertNull(preview.state.value.update)
+        assertNotNull(preview.state.value.error)
+        assertTrue(preview.state.value.status.contains("不支持"))
+    }
+
+    @Test fun anOptedInBetaFailureIsNotHiddenByALegacyStableManifest() = runTest {
+        val preferences = MemoryPreferences().apply { edit().putBoolean("beta_updates", true).apply() }
+        val model = model(preferences, checkBeta = { _, _ -> throw IOException("UPDATE_CHECK_TIMEOUT") }) { _, _ ->
+            throw IOException(UpdateManifestCodec.LEGACY_RELEASE)
+        }
+        runCurrent()
+        assertFalse(model.state.value.visible)
+        assertFalse(model.state.value.noMatchingRelease)
+        assertNotNull(model.state.value.error)
+        assertNull(model.state.value.update)
+    }
+
+    @Test fun manualBetaChangesRefreshTheVisiblePageWithoutClosingIt() = runTest {
+        val preferences = MemoryPreferences().apply { edit().putBoolean("automatic_checks", false).apply() }
+        val model = model(preferences, checkBeta = { _, _ -> update(15) }) { _, _ -> update(13) }
+        model.showUpdateDialog()
+        runCurrent()
+        assertEquals(13L, model.state.value.update?.versionCode)
+        model.setBetaUpdatesEnabled(true)
+        runCurrent()
+        assertEquals(15L, model.state.value.update?.versionCode)
+        model.setBetaUpdatesEnabled(false)
+        runCurrent()
+        assertTrue(model.state.value.visible)
+        assertFalse(model.state.value.updateIsBeta)
+        assertEquals(13L, model.state.value.update?.versionCode)
+    }
+
     @Test fun diemuWithoutAnUpdateChannelNeverRequestsTheHongguoRelease() = runTest {
         var calls = 0
         val diemu = UpdateViewModel(

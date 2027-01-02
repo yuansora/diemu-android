@@ -1,73 +1,76 @@
 package com.hongguo.android
 
+import com.hongguo.android.plugin.PluginPlayerPrefs
+import com.hongguo.android.plugin.PluginSubtitleBackground
+import com.hongguo.android.plugin.PluginSubtitleSize
+
 import com.hongguo.android.ui.couiClickable
-import android.content.Intent
-import android.net.Uri
-import androidx.compose.foundation.Image
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.TextAutoSize
 import com.hongguo.android.ui.AppHaptic
 import com.hongguo.android.ui.AppMotion
 import com.hongguo.android.ui.rememberAppHaptics
 import com.hongguo.android.ui.coui.couiVerticalScroll
 import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.TextButton
+import io.github.suqi8.coui.kmp.icon.extended.Months
 import io.github.suqi8.coui.kmp.basic.Button
-import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.CardListGroupScope
-import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
-import io.github.suqi8.coui.kmp.basic.HorizontalDivider
+import io.github.suqi8.coui.kmp.basic.DropdownGroupDivider
+import io.github.suqi8.coui.kmp.basic.DropdownImpl
+import io.github.suqi8.coui.kmp.basic.DropdownItem
 import io.github.suqi8.coui.kmp.basic.Icon
-import io.github.suqi8.coui.kmp.basic.ProgressIndicatorDefaults
-import io.github.suqi8.coui.kmp.basic.Surface
+import io.github.suqi8.coui.kmp.basic.ListPopupColumn
+import io.github.suqi8.coui.kmp.basic.PopupPositionProvider
 import io.github.suqi8.coui.kmp.basic.Text
-import io.github.suqi8.coui.kmp.basic.LinearProgressIndicator
 import io.github.suqi8.coui.kmp.icon.COUIIcons
-import io.github.suqi8.coui.kmp.icon.basic.ArrowRight
 import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
 import io.github.suqi8.coui.kmp.icon.extended.Contacts
+import io.github.suqi8.coui.kmp.icon.extended.Ok
+import io.github.suqi8.coui.kmp.icon.extended.VolumeUp
+import io.github.suqi8.coui.kmp.icon.extended.Notes
 import io.github.suqi8.coui.kmp.icon.extended.Delete
 import io.github.suqi8.coui.kmp.icon.extended.Download
-import io.github.suqi8.coui.kmp.icon.extended.Months
+import io.github.suqi8.coui.kmp.icon.extended.Lock
+import io.github.suqi8.coui.kmp.icon.extended.Phone
+import io.github.suqi8.coui.kmp.icon.extended.RemoveContact
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.layout.DialogDefaults
 import io.github.suqi8.coui.kmp.overlay.OverlayDialog
+import io.github.suqi8.coui.kmp.overlay.OverlayListPopup
 import io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults
 import com.hongguo.android.ui.coui.panelBlur
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.suqi8.coui.kmp.icon.extended.Favorites
 import io.github.suqi8.coui.kmp.icon.extended.Folder
 import io.github.suqi8.coui.kmp.icon.extended.Info
 import io.github.suqi8.coui.kmp.icon.extended.Update
 import io.github.suqi8.coui.kmp.icon.extended.Layers
-import io.github.suqi8.coui.kmp.icon.extended.Ok
 import io.github.suqi8.coui.kmp.icon.extended.Play
-import io.github.suqi8.coui.kmp.icon.extended.Recent
-import io.github.suqi8.coui.kmp.icon.extended.Settings
-import io.github.suqi8.coui.kmp.icon.extended.Stopwatch
 import io.github.suqi8.coui.kmp.icon.extended.Theme
 import io.github.suqi8.coui.kmp.icon.extended.Tune
 import io.github.suqi8.coui.kmp.icon.extended.UploadCloud
@@ -80,97 +83,92 @@ import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.preference.SwitchPreference
 import io.github.suqi8.coui.kmp.squircle.SquircleShape
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.COUIThemeColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.navigation3.runtime.NavEntry
+import androidx.navigation3.runtime.rememberDecoratedNavEntries
+import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigation3.ui.NavDisplay
+import io.github.suqi8.coui.kmp.basic.IconButton
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
-import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.hongguo.account.AccountSection
 import com.hongguo.account.AccountState
+import com.hongguo.android.auth.DiemuAuth
+import com.hongguo.android.auth.DiemuSession
+import com.hongguo.android.auth.diemuProviderLabel
 import com.hongguo.android.ui.coui.CouiPageScaffold
 import com.hongguo.android.ui.coui.CouiTopBarStyle
 import com.hongguo.android.ui.coui.isWideWindow
 import com.hongguo.tv.DisplayMode
 import com.hongguo.tv.TvMode
 import com.hongguo.tv.findActivity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+
+private enum class SettingsSection { NONE, GENERAL, PRIVACY, SUBTITLE, AUDIO, ABOUT }
 
 @Composable
 internal fun MyScreen(
     state: HongguoUiState,
     model: HongguoViewModel,
     updateModel: UpdateViewModel,
-    onOpenAccountSection: (AccountSection) -> Unit,
-    accountName: String? = null,
-    accountStatus: String = "登录后查看收藏、历史与预约",
-    accountAvatar: String? = null,
-    accountSignedIn: Boolean = false,
+    onDiemuAuth: () -> Unit = {},
+    diemuSession: DiemuSession? = null,
 ) {
-    val openSettings = { model.selectTab(AppTab.SETTINGS) }
-    // 关于软件 and 软件更新 are one merged page; its single entry in the menu below
-    // is 关于软件, opening that page (the update flow lives on the page itself).
-    val openAbout = { updateModel.showUpdateDialog(about = true) }
-    val openLocalFavorites = { model.selectTab(AppTab.LOCAL_FAVORITES) }
-
+    val context = LocalContext.current
+    val authManager = remember(context) { DiemuAuth.get(context) }
+    val authState by authManager.state.collectAsStateWithLifecycle()
+    // 测试 / 预览可显式给一个已登录会话；正常运行跟随 DiemuAuth 的实时状态。
+    val session = diemuSession ?: authState.session
+    val notice = LocalAppNotice.current
+    val coroutineScope = rememberCoroutineScope()
+    var accountMenuOpen by remember { mutableStateOf(false) }
+    var deviceDialogOpen by remember { mutableStateOf(false) }
+    var securityDialogOpen by remember { mutableStateOf(false) }
+    var deleteConfirmOpen by remember { mutableStateOf(false) }
+    var incognito by remember { mutableStateOf(DiemuPrefs.incognito) }
+    var appLock by remember { mutableStateOf(DiemuPrefs.appLock) }
+    var section by rememberSaveable { mutableStateOf(SettingsSection.NONE) }
+    // 第 3 波：应用锁用系统锁屏验证（返回 RESULT_OK 才开启）。
+    val appLockLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            appLock = true; DiemuPrefs.updateAppLock(true); notice("已开启应用锁")
+        } else notice("未验证，应用锁未开启")
+    }
     val navClearance = LocalNavClearance.current
-    val accountCard: @Composable () -> Unit = {
-        RefinedAccountCard(
-            accountName = accountName,
-            accountStatus = accountStatus,
-            accountAvatar = accountAvatar,
-            signedIn = accountSignedIn,
-            onAccount = { onOpenAccountSection(AccountSection.FAVORITES) },
-            onOpenAccountSection = onOpenAccountSection,
-        )
-    }
-    val bento: @Composable () -> Unit = {
-        // d15（「这里不要只展示短剧」）：继续追剧取所有源里最近的一条；观看历史计数含影视 / 动漫。
-        // 收藏只有短剧有（影视 / 动漫没有收藏功能），计数照旧。
-        val pluginWatches = rememberPluginWatches(model)
-        val latestDrama = state.history.firstOrNull()
-        val latestPlugin = pluginWatches.firstOrNull()?.takeIf { latestDrama == null || it.updatedAt > latestDrama.updatedAt }
-        MyBentoSection(
-            latest = latestDrama,
-            latestPlugin = latestPlugin,
-            favoriteCount = state.chaseFavorites.size,
-            historyCount = state.history.size + pluginWatches.size,
-            onContinue = { entry ->
-                if (latestPlugin != null) latestPlugin.open()
-                else if (entry != null) model.openLibrary(entry) else model.selectTab(AppTab.HOME)
-            },
-            onFavorites = openLocalFavorites,
-            onHistory = model::openPlayHistory,
-        )
-    }
+
+    // 数据组右侧状态值：都是真实已有数据（下载进度 / 缓存占用 / 已装源数 / 版本号）。
     val downloadSummary by model.downloadManager.summary.collectAsStateWithLifecycle()
     val downloadStatus = when {
         downloadSummary.inProgressCount > 0 -> "下载中 ${downloadSummary.inProgressCount}"
@@ -178,197 +176,680 @@ internal fun MyScreen(
         downloadSummary.completedCount > 0 -> "已下 ${downloadSummary.completedCount} 集"
         else -> null
     }
-    val menu: @Composable (Modifier) -> Unit = { menuModifier ->
-        MyMainMenuCard(
-            watchStats = model.watchStats,
-            onWatchStats = model::openWatchStats,
-            downloadStatus = downloadStatus,
-            onDownloads = model::openDownloadManager,
-            onSettings = openSettings,
-            onAbout = openAbout,
-            onUpdate = { updateModel.showUpdateDialog(about = false) },
-            modifier = menuModifier,
-        )
+    var cacheBytes by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(Unit) { cacheBytes = CacheStorage.measure(context).totalBytes }
+    val pluginRepo = remember(context) { com.hongguo.android.plugin.PluginRepository.get(context) }
+    val sourceRules by pluginRepo.rules.collectAsStateWithLifecycle()
+    val vodSites by remember(context) { com.hongguo.android.plugin.VodRepository.get(context) }.sites.collectAsStateWithLifecycle()
+    val sourceCount = (sourceRules.size + vodSites.size).takeIf { it > 0 }
+    val themeModeLabel = state.themeMode.orDefaultFor(state.themeStyle).label
+    // 旧版已保存的 session 没有 avatarUrl：进入「我的」页时向 /auth/v1/user 静默补拉一次。
+    LaunchedEffect(session?.userId, session?.avatarUrl) {
+        if (session != null && session.avatarUrl.isBlank()) authManager.fetchMissingAvatar()
     }
-
-    // 卡片自己提供页边距；宽屏使用独立的账号栏和设置栏。
-    CouiPageScaffold(
-        title = "我的",
-        topBarStyle = CouiTopBarStyle.Section,
-        wide = isWideWindow(),
-        modifier = Modifier.testTag("my_screen"),
-    ) { scope ->
-        // 横屏：账号卡与快捷数据在左，设置菜单在右；竖屏仍是原来的一整列。
-        if (isWideLayout()) {
-            val density = LocalDensity.current
-            // 右栏只有一张菜单卡，跟左栏的账号卡保持同高。
-            var accountCardHeight by remember { mutableStateOf(0.dp) }
-            WarmTwoPane(
-                contentPadding = scope.contentPadding,
-                left = {
-                    Column(
-                        modifier = Modifier.padding(bottom = 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        Box(Modifier.onSizeChanged { accountCardHeight = with(density) { it.height.toDp() } }) {
-                            accountCard()
-                        }
-                        PreferenceCategory(title = "继续观看")
-                        bento()
-                    }
-                },
-                rightScroll = true,
-                right = {
-                    Column(
-                        modifier = Modifier.padding(bottom = 24.dp + navClearance),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        PreferenceCategory(title = "设置与关于")
-                        menu(if (accountCardHeight > 0.dp) Modifier.heightIn(min = accountCardHeight) else Modifier)
-                    }
-                },
-            )
+    val changeIncognito: (Boolean) -> Unit = { incognito = it; DiemuPrefs.updateIncognito(it); notice(if (it) "无痕模式已开启" else "无痕模式已关闭") }
+    val changeAppLock: (Boolean) -> Unit = { on ->
+        if (!on) {
+            appLock = false; DiemuPrefs.updateAppLock(false); notice("已关闭应用锁")
+        } else if (!AppLock.isAvailable(context)) {
+            appLock = false; notice("设备未设置锁屏，无法开启应用锁")
         } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .couiVerticalScroll(rememberScrollState())
-                    .padding(scope.contentPadding)
-                    .padding(bottom = 24.dp + navClearance),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                accountCard()
-                PreferenceCategory(title = "继续观看")
-                bento()
-                PreferenceCategory(title = "设置与关于")
-                menu(Modifier)
-            }
+            val intent = AppLock.confirmIntent(context, "开启应用锁")
+            if (intent == null) { appLock = false; notice("设备未设置锁屏，无法开启应用锁") }
+            else runCatching { appLockLauncher.launch(intent) }.onFailure { appLock = false; notice("无法调起验证") }
         }
     }
-}
 
-@Composable
-private fun RefinedAccountCard(
-    accountName: String?,
-    accountStatus: String,
-    accountAvatar: String?,
-    signedIn: Boolean,
-    onAccount: () -> Unit,
-    onOpenAccountSection: (AccountSection) -> Unit,
-) {
-    val shape = SquircleShape(22.dp)
-    // 品牌渐变卡：渐变两端只走 COUI 槽位（cardBackground → container4），光晕是
-    // primary 的低透明度，没有写死 hex；COUI Card 没有渐变背景槽位，所以这里
-    // 保留自定义 Box 而不用 Card，描边已去掉、只留卡片本身的圆角。
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .clip(shape)
-            .background(if (BuildConfig.DIEMU_BRAND) Brush.linearGradient(listOf(COUITheme.colorScheme.cardBackground, COUITheme.colorScheme.cardBackground))
-                else Brush.linearGradient(listOf(COUITheme.colorScheme.cardBackground, COUITheme.colorScheme.container4))),
-    ) {
-        // d12（用户截图「背景图还是原来红果的」）：叠幕不画红果 logo 水印与右上光晕，登录卡就是 COUI 卡片实底。
-        if (!BuildConfig.DIEMU_BRAND) Box(Modifier.matchParentSize(), contentAlignment = Alignment.TopEnd) {
-            Box(
-                Modifier.offset(x = 28.dp, y = (-32).dp).size(136.dp)
-                    .background(Brush.radialGradient(listOf(COUITheme.colorScheme.primary.copy(alpha = 0.10f), Color.Transparent))),
-            )
-            Image(
-                painter = painterResource(R.drawable.ic_logo),
-                contentDescription = null,
-                modifier = Modifier.offset(x = 12.dp, y = (-12).dp).size(84.dp).alpha(0.05f),
-            )
+    // 与外层页面共用 COUI 导航库，保留首页滚动位置并支持预测返回。
+    // Pager 缓存的相邻标签不能拦截当前标签的系统返回。
+    val stack = remember(section, state.tab) {
+        buildList {
+            add(SettingsSection.NONE)
+            if (section != SettingsSection.NONE && state.tab != AppTab.HOME && state.tab != AppTab.CATEGORY) add(section)
         }
-
-        Column(Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("my_account_card")
-                    .couiClickable(onClick = onAccount)
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(if (signedIn) COUITheme.colorScheme.containerRed else COUITheme.colorScheme.container4),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (signedIn) {
-                        val initial = accountName?.trim()?.firstOrNull()?.toString() ?: if (BuildConfig.DIEMU_BRAND) "我" else "果"
-                        Text(initial, color = COUITheme.colorScheme.primaryText, style = COUITheme.textStyles.headlineS, fontWeight = FontWeight.Bold)
-                    } else {
-                        Icon(COUIIcons.Contacts, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.labelSecondary)
-                    }
-                    AccountAvatarImage(accountAvatar)
-                }
-
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(
-                        text = accountName ?: "登录${BrandText.account}",
-                        color = COUITheme.colorScheme.labelPrimary,
-                        style = COUITheme.textStyles.headlineXS,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+    }
+    val homePage: @Composable () -> Unit = {
+        CouiPageScaffold(
+            title = "设置",
+            topBarStyle = if (isWideWindow()) CouiTopBarStyle.Small else CouiTopBarStyle.SettingsHome,
+            modifier = Modifier.testTag("my_screen"),
+            actions = {
+                Box {
+                    MyAccountAvatarButton(
+                        session = session,
+                        onClick = {
+                            if (session == null) onDiemuAuth() else accountMenuOpen = true
+                        },
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        if (signedIn) {
-                            Box(Modifier.size(7.dp).clip(CircleShape).background(COUITheme.colorScheme.success))
-                        }
-                        Text(
-                            text = accountStatus,
-                            color = COUITheme.colorScheme.labelSecondary,
-                            style = COUITheme.textStyles.bodyXS,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    if (session != null) {
+                        DiemuAccountBubbleMenu(
+                            show = accountMenuOpen,
+                            onDismiss = { accountMenuOpen = false },
+                            onDeviceManagement = { accountMenuOpen = false; deviceDialogOpen = true },
+                            onAccountSecurity = { accountMenuOpen = false; securityDialogOpen = true },
+                            onSignOut = {
+                                accountMenuOpen = false
+                                deviceDialogOpen = false
+                                securityDialogOpen = false
+                                deleteConfirmOpen = false
+                                coroutineScope.launch {
+                                    authManager.signOut()
+                                    notice("已退出叠幕账号")
+                                }
+                            },
                         )
                     }
                 }
-
-                Surface(
-                    shape = CircleShape,
-                    color = if (signedIn) COUITheme.colorScheme.container4 else COUITheme.colorScheme.containerRed,
+            },
+        ) { contentScope ->
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 680.dp)
+                        .fillMaxSize()
+                        .couiVerticalScroll(rememberScrollState())
+                        .padding(contentScope.contentPadding)
+                        .padding(bottom = 24.dp + navClearance),
                 ) {
-                    Text(
-                        text = if (signedIn) "我的账号" else "去登录",
-                        color = if (signedIn) COUITheme.colorScheme.labelPrimary else COUITheme.colorScheme.primaryText,
-                        style = COUITheme.textStyles.bodyXS,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    SettingsGroup(title = "常规") {
+                        item {
+                            SettingsEntry(
+                                title = "外观",
+                                icon = COUIIcons.Theme,
+                                tag = "my_theme",
+                                value = themeModeLabel,
+                                onClick = { model.selectTab(AppTab.THEME_STYLE) },
+                            )
+                        }
+                        item {
+                            SettingsEntry(
+                                title = "通用",
+                                icon = COUIIcons.Tune,
+                                tag = "my_general",
+                                onClick = { section = SettingsSection.GENERAL },
+                            )
+                        }
+                        item {
+                            SettingsEntry(
+                                title = "隐私与安全",
+                                icon = COUIIcons.Lock,
+                                tag = "my_privacy_security",
+                                onClick = { section = SettingsSection.PRIVACY },
+                            )
+                        }
+                    }
+                    SettingsGroup(title = "播放") {
+                        item {
+                            SettingsEntry(
+                                title = "字幕",
+                                icon = COUIIcons.Notes,
+                                tag = "my_subtitle",
+                                onClick = { section = SettingsSection.SUBTITLE },
+                            )
+                        }
+                        item {
+                            SettingsEntry(
+                                title = "音频",
+                                icon = COUIIcons.VolumeUp,
+                                tag = "my_audio",
+                                onClick = { section = SettingsSection.AUDIO },
+                            )
+                        }
+                        item {
+                            SettingsEntry(
+                                title = "播放",
+                                icon = COUIIcons.Play,
+                                tag = "my_playback",
+                                value = playbackSpeedLabel(state.playbackSpeed),
+                                onClick = { model.selectTab(AppTab.PLAYBACK_SETTINGS) },
+                            )
+                        }
+                    }
+                    SettingsGroup(title = "数据") {
+                        item {
+                            SettingsEntry(
+                                title = "缓存",
+                                icon = COUIIcons.Folder,
+                                tag = "my_cache",
+                                value = cacheBytes?.let(CacheStorage::formatBytes) ?: "计算中…",
+                                onClick = { model.selectTab(AppTab.STORAGE_SETTINGS) },
+                            )
+                        }
+                        item {
+                            SettingsEntry(
+                                title = "下载",
+                                icon = COUIIcons.Download,
+                                tag = "my_downloads",
+                                value = downloadStatus,
+                                onClick = model::openDownloadManager,
+                            )
+                        }
+                        item {
+                            SettingsEntry(
+                                title = "源与订阅",
+                                icon = COUIIcons.Layers,
+                                tag = "my_sources",
+                                value = sourceCount?.let { "$it 个" },
+                                onClick = { model.selectTab(AppTab.SOURCE_MANAGER) },
+                            )
+                        }
+                        item {
+                            SettingsEntry(
+                                title = "备份与还原",
+                                icon = COUIIcons.UploadCloud,
+                                tag = "my_backup_sync",
+                                onClick = { model.selectTab(AppTab.BACKUP_SYNC) },
+                            )
+                        }
+                        item {
+                            SettingsEntry(
+                                title = "年度报告",
+                                icon = COUIIcons.Months,
+                                tag = "my_annual_report",
+                                onClick = { model.selectTab(AppTab.ANNUAL_REPORT) },
+                            )
+                        }
+                    }
+                    SettingsGroup(title = "其它") {
+                        item {
+                            SettingsEntry(
+                                title = "检查更新",
+                                icon = COUIIcons.Update,
+                                tag = "my_update",
+                                value = "v${BuildConfig.VERSION_NAME}",
+                                onClick = { updateModel.showUpdateDialog(about = false) },
+                            )
+                        }
+                        item {
+                            SettingsEntry(
+                                title = "关于",
+                                icon = COUIIcons.Info,
+                                tag = "my_about",
+                                onClick = { section = SettingsSection.ABOUT },
+                            )
+                        }
+                    }
+                }
+                val activeSession = session
+                if (deviceDialogOpen && activeSession != null) {
+                    DiemuDeviceManagementDialog(session = activeSession, onDismiss = { deviceDialogOpen = false })
+                }
+                if (securityDialogOpen && activeSession != null) {
+                    DiemuAccountSecurityDialog(
+                        session = activeSession,
+                        onDismiss = { securityDialogOpen = false },
+                        onDeleteAccount = { deleteConfirmOpen = true },
+                    )
+                }
+                if (deleteConfirmOpen && activeSession != null) {
+                    DiemuDeleteAccountDialog(
+                        onDismiss = { deleteConfirmOpen = false },
+                        onConfirm = {
+                            deleteConfirmOpen = false
+                            securityDialogOpen = false
+                            notice(authManager.requestAccountDeletion())
+                        },
                     )
                 }
             }
+        }
+    }
+    val renderPage: @Composable (SettingsSection) -> Unit = { page ->
+        when (page) {
+            SettingsSection.GENERAL -> GeneralSettingsPage(model, onBack = { section = SettingsSection.NONE })
+            SettingsSection.PRIVACY -> PrivacySettingsPage(
+                incognito = incognito, appLock = appLock, hiddenCount = DiemuPrefs.hiddenWorks.size,
+                onIncognito = changeIncognito, onAppLock = changeAppLock,
+                onBack = { section = SettingsSection.NONE },
+            )
+            SettingsSection.SUBTITLE -> SubtitleSettingsPage(onBack = { section = SettingsSection.NONE })
+            SettingsSection.AUDIO -> AudioSettingsPage(
+                backgroundPlayback = state.backgroundPlayback, onBackgroundPlayback = model::setBackgroundPlayback,
+                onBack = { section = SettingsSection.NONE },
+            )
+            SettingsSection.ABOUT -> AboutSettingsPage(model, onBack = { section = SettingsSection.NONE })
+            SettingsSection.NONE -> homePage()
+        }
+    }
+    val currentPage by rememberUpdatedState(renderPage)
+    val entries = rememberDecoratedNavEntries(
+        backStack = stack,
+        entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
+        entryProvider = { page -> NavEntry(page) { currentPage(page) } },
+    )
+    NavDisplay(entries = entries, onBack = { section = SettingsSection.NONE })
+}
 
-            if (signedIn) {
-                // 品牌渐变卡内的分隔线不是设置行分隔线，用 COUI 自己的
-                // HorizontalDivider（卡组之外的分隔线正应用它），不手绘 1dp Box。
-                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
-                AccountShortcut("我的预约", Modifier.fillMaxWidth().padding(horizontal = 4.dp).testTag("my_reservations")) {
-                    onOpenAccountSection(AccountSection.RESERVATIONS)
-                }
+@Composable
+private fun GeneralSettingsPage(model: HongguoViewModel, onBack: () -> Unit) {
+    SettingsPage(title = "通用", onBack = onBack, tag = "settings_general_page") {
+        DiemuHomeSettings(model)
+        SettingsGroup(title = "显示") {
+            item {
+                SettingSwitch(
+                    title = "隐藏状态栏",
+                    subtitle = "",
+                    checked = DiemuPrefs.hideStatusBar,
+                    tag = "hide_status_bar",
+                    onChange = DiemuPrefs::updateHideStatusBar,
+                )
+            }
+        }
+        SettingsGroup(title = "通知") { item { ChaseReminderRow() } }
+    }
+}
+
+@Composable
+private fun PrivacySettingsPage(
+    incognito: Boolean,
+    appLock: Boolean,
+    hiddenCount: Int,
+    onIncognito: (Boolean) -> Unit,
+    onAppLock: (Boolean) -> Unit,
+    onBack: () -> Unit,
+) {
+    var hiddenDialogOpen by remember { mutableStateOf(false) }
+    SettingsPage(title = "隐私与安全", onBack = onBack, tag = "settings_privacy_page") {
+        SettingsGroup {
+            item {
+                SettingSwitch(
+                    title = "无痕模式",
+                    subtitle = "",
+                    checked = incognito,
+                    tag = "incognito_mode",
+                    onChange = onIncognito,
+                )
+            }
+            item {
+                SettingSwitch(
+                    title = "应用锁",
+                    subtitle = "",
+                    checked = appLock,
+                    tag = "app_lock",
+                    onChange = onAppLock,
+                )
+            }
+            item {
+                BasicComponent(
+                    title = "隐藏的作品",
+                    modifier = Modifier.testTag("my_hidden_works"),
+                    endActions = { if (hiddenCount > 0) SettingsValueText("$hiddenCount 部") },
+                    onClick = { hiddenDialogOpen = true },
+                )
+            }
+        }
+        DiemuCrashReportSettings()
+        if (hiddenDialogOpen) HiddenWorksDialog(onDismiss = { hiddenDialogOpen = false })
+    }
+}
+
+/** 第 5 波：设置 → 播放 → 字幕（字号 / 描边 / 底色，播放器外挂字幕按这套样式渲染）。 */
+@Composable
+private fun SubtitleSettingsPage(onBack: () -> Unit) {
+    val context = LocalContext.current
+    var subtitleStyle by remember(context) { mutableStateOf(PluginPlayerPrefs.readSubtitleStyle(context)) }
+    SettingsPage(title = "字幕", onBack = onBack, tag = "settings_subtitle_page") {
+        SettingsGroup(title = "字幕样式") {
+            item {
+                OverlayDropdownPreference(
+                    items = PluginSubtitleSize.entries.map { it.label },
+                    selectedIndex = subtitleStyle.size.ordinal,
+                    title = "字幕字号",
+                    modifier = Modifier.testTag("settings_subtitle_size"),
+                    onSelectedIndexChange = {
+                        subtitleStyle = subtitleStyle.copy(size = PluginSubtitleSize.entries[it])
+                        PluginPlayerPrefs.writeSubtitleStyle(context, subtitleStyle)
+                    },
+                )
+            }
+            item {
+                SettingSwitch(
+                    title = "字幕描边",
+                    subtitle = "",
+                    checked = subtitleStyle.outline,
+                    tag = "settings_subtitle_outline",
+                    onChange = {
+                        subtitleStyle = subtitleStyle.copy(outline = it)
+                        PluginPlayerPrefs.writeSubtitleStyle(context, subtitleStyle)
+                    },
+                )
+            }
+            item {
+                OverlayDropdownPreference(
+                    items = PluginSubtitleBackground.entries.map { it.label },
+                    selectedIndex = subtitleStyle.background.ordinal,
+                    title = "字幕底色",
+                    modifier = Modifier.testTag("settings_subtitle_background"),
+                    onSelectedIndexChange = {
+                        subtitleStyle = subtitleStyle.copy(background = PluginSubtitleBackground.entries[it])
+                        PluginPlayerPrefs.writeSubtitleStyle(context, subtitleStyle)
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** 第 5 波：设置 → 播放 → 音频（夜间音量 / 后台播放）。 */
+@Composable
+private fun AudioSettingsPage(backgroundPlayback: Boolean, onBackgroundPlayback: (Boolean) -> Unit, onBack: () -> Unit) {
+    val context = LocalContext.current
+    var nightVolume by remember(context) { mutableStateOf(PluginPlayerPrefs.readNightVolume(context)) }
+    SettingsPage(title = "音频", onBack = onBack, tag = "settings_audio_page") {
+        SettingsGroup {
+            item {
+                SettingSwitch(
+                    title = "夜间音量",
+                    subtitle = "",
+                    checked = nightVolume,
+                    tag = "settings_night_volume",
+                    onChange = {
+                        nightVolume = it
+                        PluginPlayerPrefs.writeNightVolume(context, it)
+                    },
+                )
+            }
+            item {
+                SettingSwitch(
+                    title = "后台播放",
+                    subtitle = "",
+                    checked = backgroundPlayback,
+                    tag = "settings_background_playback",
+                    onChange = onBackgroundPlayback,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun AccountShortcut(label: String, modifier: Modifier, onClick: () -> Unit) {
-    Row(
-        modifier = modifier.couiClickable(role = Role.Button, onClick = onClick)
-            .heightIn(min = 48.dp).padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+private fun AboutSettingsPage(model: HongguoViewModel, onBack: () -> Unit) {
+    SettingsPage(title = stringResource(R.string.policy_about), onBack = onBack, tag = "settings_about_page") {
+        AboutIdentity(Modifier.testTag("about_app_info"))
+        SettingsGroup {
+            item { AboutGuideEntry() }
+            item {
+                ArrowPreference(
+                    title = stringResource(R.string.policy_privacy),
+                    modifier = Modifier.testTag("my_privacy_about"),
+                    onClick = { model.selectTab(AppTab.PRIVACY_POLICY) },
+                )
+            }
+            item {
+                ArrowPreference(
+                    title = stringResource(R.string.policy_credits),
+                    modifier = Modifier.testTag("my_licenses_about"),
+                    onClick = { model.selectTab(AppTab.OPEN_SOURCE_LICENSES) },
+                )
+            }
+            item { ProjectHomeEntry() }
+        }
+    }
+}
+
+/** 第 3 波：隐藏列表（继续观看里被隐藏的作品，可一键恢复）。 */
+@Composable
+private fun HiddenWorksDialog(onDismiss: () -> Unit) {
+    val hidden = DiemuPrefs.hiddenWorks
+    // 第 4.1 刀：弹窗内容显式沿用当前页面配色（深色模式下绝不出现深字压深底）。
+    val scheme = COUITheme.colorScheme
+    COUITheme(colors = scheme, textStyles = COUITheme.textStyles) {
+        OverlayDialog(show = true, title = "隐藏的作品", onDismissRequest = onDismiss, customContent = {
+            COUITheme(colors = scheme, textStyles = COUITheme.textStyles) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (hidden.isEmpty()) {
+                        Text("还没有隐藏的作品", style = COUITheme.textStyles.bodyM, color = scheme.labelSecondary,
+                            modifier = Modifier.padding(vertical = 12.dp).testTag("hidden_works_empty"))
+                    } else {
+                        hidden.sorted().forEach { key ->
+                            BasicComponent(
+                                title = key,
+                                modifier = Modifier.testTag("hidden_work_$key"),
+                                endActions = {
+                                    TextButton("恢复", onClick = { DiemuPrefs.unhideWork(key) },
+                                        modifier = Modifier.testTag("hidden_work_restore"), minWidth = 0.dp, materialBackdrop = false)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }) {
+            COUITheme(colors = scheme, textStyles = COUITheme.textStyles) {
+                DialogButtonBar(negative = null, positive = null, neutral = DialogButtonBarAction("完成") { onDismiss() })
+            }
+        }
+    }
+}
+
+@Composable
+private fun MyAccountAvatarButton(
+    session: DiemuSession?,
+    onClick: () -> Unit,
+) {
+    val colors = COUITheme.colorScheme
+    val context = LocalContext.current
+    val avatarUrl = session?.avatarUrl.orEmpty()
+    var avatarFailed by remember(avatarUrl) { mutableStateOf(false) }
+    IconButton(
+        onClick = onClick,
+        backgroundColor = if (session != null) colors.primary else Color.Unspecified,
+        modifier = Modifier.size(40.dp).testTag("my_account_avatar")
+            .semantics { contentDescription = if (session != null) "账号菜单" else "登录叠幕账号" },
     ) {
-        Text(label, modifier = Modifier.weight(1f), color = COUITheme.colorScheme.labelPrimary, style = COUITheme.textStyles.bodyM, fontWeight = FontWeight.Medium)
-        Icon(COUIIcons.ChevronForward, null, modifier = Modifier.size(16.dp), tint = COUITheme.colorScheme.labelSecondary)
+        if (session != null) {
+            // 首字母兜底：加载中 / 头像地址为空 / 加载失败时都显示它，不出现空白圆。
+            Text(
+                text = session.displayName.trim().take(1).uppercase().ifEmpty { "叠" },
+                color = colors.onPrimary,
+                style = COUITheme.textStyles.headlineXS,
+                fontWeight = FontWeight.Bold,
+            )
+            if (avatarUrl.isNotBlank() && !avatarFailed) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(avatarUrl)
+                        .crossfade(AppMotion.ImageCrossfadeMillis)
+                        .build(),
+                    contentDescription = "账号头像",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().clip(CircleShape),
+                    onError = { avatarFailed = true },
+                )
+            }
+        } else {
+            Icon(COUIIcons.Contacts, null, modifier = Modifier.size(22.dp), tint = colors.labelSecondary)
+        }
+    }
+}
+
+/** 头像下方的轻量气泡菜单（对齐录屏 t=08s / t=10s）：设备管理 / 账号与安全 > / 分割线 / 红色退出登录。 */
+@Composable
+private fun DiemuAccountBubbleMenu(
+    show: Boolean,
+    onDismiss: () -> Unit,
+    onDeviceManagement: () -> Unit,
+    onAccountSecurity: () -> Unit,
+    onSignOut: () -> Unit,
+) {
+    val menuHaptics = rememberAppHaptics()
+    val items = listOf(
+        DropdownItem(
+            text = "设备管理",
+            icon = { iconModifier -> Icon(COUIIcons.Phone, null, iconModifier) },
+        ),
+        DropdownItem(
+            text = "账号与安全",
+            icon = { iconModifier -> Icon(COUIIcons.Lock, null, iconModifier) },
+            trailingContent = {
+                Icon(COUIIcons.ChevronForward, null, Modifier.size(16.dp), tint = COUITheme.colorScheme.labelSecondary)
+            },
+        ),
+        DropdownItem(
+            text = "退出登录",
+            alert = true,
+            icon = { iconModifier -> Icon(COUIIcons.RemoveContact, null, iconModifier) },
+        ),
+    )
+    OverlayListPopup(
+        show = show,
+        alignment = PopupPositionProvider.Align.TopEnd,
+        onDismissRequest = onDismiss,
+        minWidth = 176.dp,
+    ) {
+        ListPopupColumn {
+            items.forEachIndexed { index, item ->
+                // 分割线在「退出登录」之前（录屏 t=08s / t=10s）：渲染成中性带，不占选项序号。
+                if (index == 2) DropdownGroupDivider()
+                DropdownImpl(
+                    item = item,
+                    optionSize = items.size,
+                    isSelected = false,
+                    index = index,
+                    reserveIconSlot = true,
+                    onSelectedIndexChange = { selected ->
+                        menuHaptics(AppHaptic.Tap)
+                        when (selected) {
+                            0 -> onDeviceManagement()
+                            1 -> onAccountSecurity()
+                            2 -> onSignOut()
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiemuAccountInfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(label, color = COUITheme.colorScheme.labelSecondary, style = COUITheme.textStyles.bodyS, modifier = Modifier.width(72.dp))
+        Text(value, color = COUITheme.colorScheme.labelPrimary, style = COUITheme.textStyles.bodyM, modifier = Modifier.weight(1f))
+    }
+}
+
+/** 设备管理：本机设备名 / 平台 / 当前叠幕账号会话状态提示。 */
+@Composable
+private fun DiemuDeviceManagementDialog(session: DiemuSession, onDismiss: () -> Unit) {
+    val blur = panelBlur(MaterialBlurDefaults::dialog)
+    val deviceName = listOf(Build.MANUFACTURER, Build.MODEL)
+        .map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ").ifBlank { "本机设备" }
+    OverlayDialog(
+        show = true,
+        modifier = Modifier.testTag("diemu_device_dialog"),
+        title = "设备管理",
+        backgroundModifier = blur?.backgroundModifier ?: Modifier,
+        backgroundColor = blur?.backgroundColor ?: DialogDefaults.backgroundColor(),
+        materialStroke = blur != null,
+        onDismissRequest = onDismiss,
+        customContent = {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                DiemuAccountInfoRow("当前设备", deviceName)
+                DiemuAccountInfoRow("系统平台", "Android ${Build.VERSION.RELEASE}（API ${Build.VERSION.SDK_INT}）")
+                DiemuAccountInfoRow("会话状态", "已登录 · ${diemuProviderLabel(session.provider)}")
+                Text(
+                    "本机是当前登录设备；多设备列表与远程下线将在叠幕云端同步开通后可用。",
+                    style = COUITheme.textStyles.bodyXS,
+                    color = COUITheme.colorScheme.labelSecondary,
+                )
+            }
+        },
+    ) {
+        DialogButtonBar(
+            negative = null,
+            positive = DialogButtonBarAction(text = "知道了", recommended = true, onClick = onDismiss),
+            neutral = null,
+        )
+    }
+}
+
+/** 账号与安全（二级菜单）：当前账号邮箱 / 登录方式 + 红色「删除账号」入口。 */
+@Composable
+private fun DiemuAccountSecurityDialog(
+    session: DiemuSession,
+    onDismiss: () -> Unit,
+    onDeleteAccount: () -> Unit,
+) {
+    val blur = panelBlur(MaterialBlurDefaults::dialog)
+    OverlayDialog(
+        show = true,
+        modifier = Modifier.testTag("diemu_security_dialog"),
+        title = "账号与安全",
+        backgroundModifier = blur?.backgroundModifier ?: Modifier,
+        backgroundColor = blur?.backgroundColor ?: DialogDefaults.backgroundColor(),
+        materialStroke = blur != null,
+        onDismissRequest = onDismiss,
+        customContent = {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                DiemuAccountInfoRow("当前账号", session.email.ifBlank { session.displayName })
+                DiemuAccountInfoRow("登录方式", diemuProviderLabel(session.provider))
+                DiemuAccountInfoRow("会话存储", "仅本机（Keystore 加密）")
+                Text(
+                    "删除账号后，叠幕账号与云端同步数据将无法恢复。",
+                    style = COUITheme.textStyles.bodyXS,
+                    color = COUITheme.colorScheme.labelSecondary,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp)
+                        .clip(SquircleShape(12.dp))
+                        .testTag("diemu_account_delete")
+                        .couiClickable(role = Role.Button, onClick = onDeleteAccount)
+                        .padding(horizontal = 4.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(COUIIcons.Delete, null, modifier = Modifier.size(20.dp), tint = COUITheme.colorScheme.error)
+                    Text("删除账号", color = COUITheme.colorScheme.error, style = COUITheme.textStyles.bodyM, fontWeight = FontWeight.Medium)
+                }
+            }
+        },
+    ) {
+        DialogButtonBar(
+            negative = DialogButtonBarAction(text = "关闭", onClick = onDismiss),
+            positive = null,
+            neutral = null,
+        )
+    }
+}
+
+/** 「删除账号」二次确认：破坏性操作用 COUI neutral 槽（错误红色）。 */
+@Composable
+private fun DiemuDeleteAccountDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    val blur = panelBlur(MaterialBlurDefaults::dialog)
+    OverlayDialog(
+        show = true,
+        modifier = Modifier.testTag("diemu_delete_confirm"),
+        title = "删除账号？",
+        backgroundModifier = blur?.backgroundModifier ?: Modifier,
+        backgroundColor = blur?.backgroundColor ?: DialogDefaults.backgroundColor(),
+        materialStroke = blur != null,
+        onDismissRequest = onDismiss,
+        customContent = {
+            Text(
+                "删除后叠幕账号及云端同步数据将无法恢复。",
+                modifier = Modifier.padding(horizontal = 24.dp),
+                style = COUITheme.textStyles.bodyM,
+            )
+        },
+    ) {
+        DialogButtonBar(
+            negative = DialogButtonBarAction(text = "取消", onClick = onDismiss),
+            positive = null,
+            neutral = DialogButtonBarAction(text = "确认删除", onClick = onConfirm),
+        )
     }
 }
 
@@ -419,243 +900,12 @@ internal fun AccountQuickStat(
 }
 
 @Composable
-private fun MyBentoSection(
-    latest: LibraryEntry?,
-    latestPlugin: PluginWatch?,
-    favoriteCount: Int,
-    historyCount: Int,
-    onContinue: (LibraryEntry?) -> Unit,
-    onFavorites: () -> Unit,
-    onHistory: () -> Unit,
-) {
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-        val posterWidth = minOf((maxWidth - 10.dp) * 7f / 12f, 168.dp)
-        val titleLines = if (posterWidth < 132.dp * LocalDensity.current.fontScale) 3 else 2
-        Row(Modifier.fillMaxWidth().height(posterWidth / DramaPosterRatio), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            ContinueWatchingCard(latest, latestPlugin, titleLines, Modifier.width(posterWidth), onClick = { onContinue(latest) })
-            Column(
-                Modifier.weight(1f).fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                BentoStatTile(
-                    label = "我的收藏",
-                    count = favoriteCount,
-                    icon = COUIIcons.Favorites,
-                    modifier = Modifier.weight(1f).fillMaxWidth().testTag("my_favorites"),
-                    onClick = onFavorites,
-                )
-                BentoStatTile(
-                    label = "观看历史",
-                    count = historyCount,
-                    icon = COUIIcons.Recent,
-                    modifier = Modifier.weight(1f).fillMaxWidth().testTag("my_history"),
-                    onClick = onHistory,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ContinueWatchingCard(drama: LibraryEntry?, plugin: PluginWatch?, titleLines: Int, modifier: Modifier, onClick: () -> Unit) {
-    val colors = COUITheme.colorScheme
-    // d15：最近一条是影视 / 动漫时，大卡显示它（海报、标题、集与进度），标签写明来源。
-    val latest = if (plugin != null) LibraryEntry(DramaCard(plugin.id, plugin.title, plugin.cover, 0, "")) else drama
-    val sourceLabel = when {
-        plugin != null -> plugin.sourceName
-        drama != null && BuildConfig.DIEMU_BRAND -> "短剧"
-        else -> null
-    }
-    val hasPoster = latest != null && latest.card.cover.isNotBlank()
-    val captionColor = if (hasPoster) Color.White else colors.labelPrimary
-    val secondaryColor = if (hasPoster) Color.White.copy(alpha = .9f) else colors.labelSecondary
-    val progress = plugin?.progressCaption ?: latest?.completedCaption ?: when {
-        latest == null -> "去首页找部好剧"
-        latest.episodeIndex > 0 && latest.card.episodeCount > 0 -> {
-            val percent = (100L * latest.episodeIndex / latest.card.episodeCount).coerceIn(1L, 100L)
-            "第 ${latest.episodeIndex} 集 · 已看 $percent%"
-        }
-        latest.episodeIndex > 0 -> "第 ${latest.episodeIndex} 集 · ${libraryPositionLabel(latest.positionMs)}"
-        latest.positionMs > 0 -> "看到 ${libraryPositionLabel(latest.positionMs)}"
-        else -> "查看剧集"
-    }
-    Box(
-        modifier.fillMaxHeight().clip(DramaPosterShape)
-            .background(if (hasPoster) colors.container4 else colors.cardBackground)
-            .testTag("my_continue_watching")
-            .couiClickable(role = Role.Button, onClickLabel = if (latest == null) "前往首页" else "打开剧集详情", onClick = onClick),
-    ) {
-        if (hasPoster) {
-            PosterArtwork(latest.card.cover, Modifier.matchParentSize().testTag("my_continue_poster"))
-        } else {
-            Box(Modifier.matchParentSize().padding(bottom = 48.dp), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(52.dp).background(colors.containerRed, CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(COUIIcons.Play, null, modifier = Modifier.size(26.dp), tint = colors.primaryText)
-                }
-            }
-        }
-        val scrim = if (hasPoster) Modifier.background(
-            Brush.verticalGradient(
-                0f to Color.Transparent,
-                .25f to Color.Black.copy(alpha = .68f),
-                1f to Color.Black.copy(alpha = .91f),
-            ),
-        ) else Modifier
-        Column(
-            modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().then(scrim)
-                .padding(start = 11.dp, end = 11.dp, top = if (hasPoster) 32.dp else 12.dp, bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            PosterCaption(if (sourceLabel != null) "继续追剧 · $sourceLabel" else "继续追剧", 10.sp, 12.sp, secondaryColor, FontWeight.SemiBold)
-            PosterCaption(
-                latest?.card?.title ?: "还没有观看记录", 13.sp, 20.sp, captionColor, FontWeight.Bold,
-                maxLines = titleLines, modifier = Modifier.weight(1f, fill = false),
-            )
-            PosterCaption(progress, 10.sp, 12.sp, secondaryColor)
-            if (plugin != null) LinearProgressIndicator(
-                progress = plugin.fraction, modifier = Modifier.padding(top = 3.dp),
-                colors = ProgressIndicatorDefaults.progressIndicatorColors(foregroundColor = colors.primary,
-                    backgroundColor = if (hasPoster) Color.White.copy(alpha = .32f) else colors.container12),
-                height = 3.dp,
-            ) else if (latest != null) WatchProgress(latest, Modifier.padding(top = 3.dp),
-                track = if (hasPoster) Color.White.copy(alpha = .32f) else colors.container12, fill = colors.primary)
-        }
-    }
-}
-
-@Composable
-private fun PosterCaption(
-    text: String, minSize: TextUnit, maxSize: TextUnit, color: Color,
-    weight: FontWeight = FontWeight.Normal, maxLines: Int = 1, modifier: Modifier = Modifier,
-) {
-    BasicText(
-        text, modifier,
-        style = COUITheme.textStyles.bodyM.copy(color = color, fontWeight = weight, lineHeight = 1.18.em, letterSpacing = 0.sp),
-        autoSize = TextAutoSize.StepBased(minSize, maxSize, 1.sp),
-        maxLines = maxLines, overflow = TextOverflow.Ellipsis,
-    )
-}
-
-@Composable
-private fun BentoStatTile(
-    label: String,
-    count: Int,
-    icon: ImageVector,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Card(
-        modifier = modifier,
-        onClick = onClick,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 13.dp, vertical = 11.dp),
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                // COUI 第二十三轮：与设置行同一套官方图标用法（24dp COUI 图标、强调色），
-                // 原来两张卡各配一色（primaryText / tips）是自定的；右侧箭头换成 COUI
-                // ArrowPreference 跳转箭头本身（COUIIcons.Basic.ArrowRight，12×24dp，labelTertiary）。
-                Icon(icon, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.primary)
-                Image(
-                    imageVector = COUIIcons.Basic.ArrowRight,
-                    contentDescription = null,
-                    modifier = Modifier.size(width = 12.dp, height = 24.dp),
-                    colorFilter = ColorFilter.tint(COUITheme.colorScheme.labelTertiary),
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(label, color = COUITheme.colorScheme.labelPrimary, style = COUITheme.textStyles.bodyXL, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("$count 部", color = COUITheme.colorScheme.labelSecondary, style = COUITheme.textStyles.bodyXS, maxLines = 1)
-        }
-    }
-}
-
-@Composable
-private fun MyMainMenuCard(
-    watchStats: WatchStatsStore,
-    onWatchStats: () -> Unit,
-    downloadStatus: String?,
-    onDownloads: () -> Unit,
-    onSettings: () -> Unit,
-    onAbout: () -> Unit,
-    onUpdate: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    // 第二十三轮：照 ColorOS 分组习惯拆成两张卡——功能（观看统计、下载管理）/ 设置与关于。
-    Column(modifier) {
-    SettingsGroup {
-        item {
-            // 上游 #94 观看统计：本机记录，近 16 周热力图；右侧是今天的观看时长。
-            val today = rememberWatchToday(watchStats)
-            val stats by watchStats.state.collectAsStateWithLifecycle()
-            val watched = stats.millisOn(today)
-            SettingsEntry(
-                title = "观看统计",
-                summary = "本机记录 · 近 16 周",
-                icon = COUIIcons.Stopwatch,
-                value = if (watched > 0) "今日 ${formatWatchDuration(watched)}" else "今日未看",
-                tag = "my_watch_stats",
-                onClick = onWatchStats,
-            )
-        }
-        item {
-            // 上游 #53 离线下载：下载进度与离线视频。
-            SettingsEntry(
-                title = "下载管理",
-                summary = "下载进度 · 离线视频",
-                icon = COUIIcons.Download,
-                value = downloadStatus,
-                tag = "my_downloads",
-                onClick = onDownloads,
-            )
-        }
-    }
-    SettingsGroup {
-        item {
-            SettingsEntry(
-                title = stringResource(R.string.settings_title),
-                icon = COUIIcons.Settings,
-                tag = "my_settings",
-                onClick = onSettings,
-            )
-        }
-        item {
-            // The merged page's single entry is 关于软件 (round 5 reversal: round 4
-            // kept the 软件更新 entry and dropped this one). The entry opens the
-            // merged 关于/更新 page — titled 关于软件, with the whole update flow
-            // on it — and the update-available snackbar still deep-links to the
-            // same page. The old 软件更新 row (with its status badge) is gone, so
-            // the page has exactly one door, named after what the page is called.
-            SettingsEntry(
-                title = stringResource(R.string.settings_about),
-                icon = COUIIcons.Info,
-                value = "v${BuildConfig.VERSION_NAME}",
-                tag = "my_about",
-                onClick = onAbout,
-            )
-        }
-        // d15（用户 16:17「更新软件应该放在下面 连着关于软件」）：「软件更新」入口从软件设置首页移到这里，紧接「关于软件」。
-        if (BuildConfig.DIEMU_BRAND) item {
-            SettingsEntry(
-                title = stringResource(R.string.update_expanded_title),
-                icon = COUIIcons.Update,
-                tag = "my_update",
-                onClick = onUpdate,
-            )
-        }
-    }
-    }
-}
-
-@Composable
 internal fun SettingsPage(
     title: String,
     onBack: () -> Unit,
     tag: String,
     topBarStyle: CouiTopBarStyle = CouiTopBarStyle.Large,
+    topBarScrim: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val scrollState = rememberScrollState()
@@ -665,6 +915,7 @@ internal fun SettingsPage(
         onBack = onBack,
         wide = isWideWindow(),
         topBarStyle = topBarStyle,
+        topBarScrim = topBarScrim,
         modifier = Modifier.testTag(tag),
     ) { scope ->
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -829,65 +1080,139 @@ private fun SettingsEntry(
         title = title,
         summary = summary,
         modifier = Modifier.testTag(tag),
-        startAction = { SettingsGlyph(icon) },
+        startAction = { Icon(icon, contentDescription = null, tint = COUITheme.colorScheme.primary, modifier = Modifier.size(24.dp)) },
         endActions = { if (value != null) SettingsValueText(value) },
         onClick = onClick,
     )
 }
 
-/**
- * sync17（用户 2026-12-26 18:42 选定）：设置入口图标照 COUI 官方示例写法——coui-src
- * example/shared/.../demo/preference/CardPreferenceDemo.kt 309–326 行 `DemoEntranceIcon`：36dp 实心圆，
- * 底色 COUITheme.colorScheme.primary，里面 20dp 的 COUIIcons 线性图标，tint = onPrimary。
- * 全部用主题色（不做每行不同色），跟着主题色族 / 深浅色由 COUI 配色自动变；只用 COUIIcons 同一套图标。
- * 只用于入口行（设置首页、我的页入口）；二级页普通行不加圆底。
- */
+/** 第 5 波：外观主题弹窗——三张小预览卡片（跟随系统 / 浅色模式 / 深色模式）+ 8 颗圆形主题色球 + OLED 纯黑开关。 */
 @Composable
-private fun SettingsGlyph(icon: ImageVector) {
-    Box(
-        modifier = Modifier
-            .size(36.dp)
-            .background(COUITheme.colorScheme.primary, CircleShape),
-        contentAlignment = Alignment.Center,
+private fun ThemePickerDialog(state: HongguoUiState, model: HongguoViewModel, onDismiss: () -> Unit) {
+    val colors = COUITheme.colorScheme
+    val systemDark = isSystemInDarkTheme()
+    val systemAccent = rememberThemeAccentFamily(ThemeAccent.DYNAMIC) ?: COUIThemeColors.Blue
+    OverlayDialog(
+        show = true,
+        title = "外观主题",
+        onDismissRequest = onDismiss,
+        customContent = {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                // 三张预览卡片
+                Row(Modifier.fillMaxWidth().testTag("theme_preview_cards"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ThemeMode.entries.forEach { mode ->
+                        val selected = state.themeMode.orDefaultFor(state.themeStyle) == mode
+                        val previewDark = resolveDark(mode, systemDark)
+                        val label = when (mode) {
+                            ThemeMode.SYSTEM -> "跟随系统"
+                            ThemeMode.LIGHT -> "浅色模式"
+                            ThemeMode.DARK -> "深色模式"
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f)
+                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                                .background(if (selected) colors.containerTheme else colors.container4)
+                                .border(if (selected) 2.dp else 1.dp, if (selected) colors.primary else colors.divider,
+                                    androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                                .semantics { this.selected = selected }
+                                .couiClickable(role = Role.RadioButton) { if (!selected) model.setThemeMode(mode) }
+                                .padding(8.dp)
+                                .testTag("theme_preview_${mode.key}"),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Box(
+                                Modifier.fillMaxWidth().height(56.dp)
+                                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                                    .background(if (previewDark) Color(0xFF17191E) else Color(0xFFF7F5F0)),
+                            ) {
+                                Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Box(Modifier.fillMaxWidth(.72f).height(6.dp)
+                                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(3.dp))
+                                        .background(if (previewDark) Color.White.copy(alpha = .78f) else Color(0xFF14181F)))
+                                    Box(Modifier.fillMaxWidth(.48f).height(5.dp)
+                                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(3.dp))
+                                        .background(if (previewDark) Color.White.copy(alpha = .38f) else Color(0xFF5F646C).copy(alpha = .7f)))
+                                    Box(Modifier.width(24.dp).height(11.dp)
+                                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                                        .background(colors.primary))
+                                }
+                            }
+                            Text(label, style = COUITheme.textStyles.bodyXS,
+                                color = if (selected) colors.primaryText else colors.labelPrimary,
+                                maxLines = 1, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                        }
+                    }
+                }
+                // 8 颗圆形主题色球
+                Column(Modifier.fillMaxWidth().testTag("theme_color_balls"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ThemeAccent.entries.chunked(4).forEach { row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                            row.forEach { accent ->
+                                val selected = state.themeAccent == accent
+                                val family = accent.family ?: systemAccent
+                                val swatch = if (colors.isDark) family.dark.primary else family.light.primary
+                                Box(
+                                    modifier = Modifier.size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(swatch)
+                                        .border(if (selected) 2.5.dp else 1.dp, if (selected) colors.labelPrimary else colors.divider, CircleShape)
+                                        .semantics {
+                                            contentDescription = accent.label
+                                            this.selected = selected
+                                        }
+                                        .couiClickable(role = Role.RadioButton) { if (!selected) model.setThemeAccent(accent) }
+                                        .testTag("theme_accent_${accent.key}"),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (selected) {
+                                        val argb = swatch.toArgb()
+                                        val blackContrast = PosterColorMath.contrast(argb, Color.Black.toArgb())
+                                        val whiteContrast = PosterColorMath.contrast(argb, Color.White.toArgb())
+                                        Icon(
+                                            COUIIcons.Ok, null,
+                                            tint = if (blackContrast > whiteContrast) Color.Black else Color.White,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                // OLED 纯黑开关（放在主题弹窗里，选深色后压到 #000000）
+                SettingSwitch(
+                    title = "OLED 纯黑",
+                    subtitle = "",
+                    checked = DiemuPrefs.oledBlack,
+                    tag = "oled_black",
+                    onChange = DiemuPrefs::updateOledBlack,
+                )
+            }
+        },
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = COUITheme.colorScheme.onPrimary,
-            modifier = Modifier.size(20.dp),
-        )
+        DialogButtonBar(negative = null, positive = DialogButtonBarAction("完成") { onDismiss() }, neutral = null)
     }
 }
 
 @Composable
 internal fun ThemeStyleScreen(state: HongguoUiState, model: HongguoViewModel, onBack: () -> Unit) {
+    var themeDialog by remember { mutableStateOf(false) }
     SettingsPage(stringResource(R.string.settings_appearance), onBack, "theme_screen") {
-        SettingsGroup(title = stringResource(R.string.settings_display_appearance)) {
+        SettingsGroup(title = "主题") {
             item {
-                OverlayDropdownPreference(
-                    items = ThemeMode.entries.map { it.label },
-                    selectedIndex = state.themeMode.orDefaultFor(state.themeStyle).ordinal,
-                    title = stringResource(R.string.settings_color_mode),
+                BasicComponent(
+                    title = "外观主题",
                     modifier = Modifier.testTag("theme_mode"),
-                    onSelectedIndexChange = { model.setThemeMode(ThemeMode.entries[it]) },
+                    endActions = { SettingsValueText("${state.themeMode.orDefaultFor(state.themeStyle).label} · ${state.themeAccent.label}") },
+                    onClick = { themeDialog = true },
                 )
             }
-            // 第二十七轮：主题色。照 COUI 官方示例 app 设置页「Key color」的写法用 OverlayDropdownPreference
-            // （coui-src example/shared/.../page/SettingsPage.kt:146–163），选中即全应用生效并持久化。
+        }
+        // d10：取色开关在「海报取色」一组（界面跟随 / 详情页跟随 / 取色强度）。
+        DiemuTintSettings(state, model)
+        if (!BuildConfig.DIEMU_BRAND) SettingsGroup(title = stringResource(R.string.settings_display_appearance)) {
             item {
-                OverlayDropdownPreference(
-                    items = ThemeAccent.entries.map { it.label },
-                    selectedIndex = state.themeAccent.ordinal,
-                    title = stringResource(R.string.settings_theme_accent),
-                    summary = stringResource(R.string.settings_theme_accent_summary),
-                    modifier = Modifier.testTag("theme_accent"),
-                    onSelectedIndexChange = { model.setThemeAccent(ThemeAccent.entries[it]) },
-                )
-            }
-            // d10：取色开关移到下面「海报取色」一组（界面跟随 / 详情页跟随 / 取色强度）。
-            // d11：原「内容模式」并入「首页 → 主页源」（页面管理），这里不再单列。
-            // d14：叠幕固定内容卡片布局，「页面布局」选项只在红果 flavor 出现。
-            if (!BuildConfig.DIEMU_BRAND) item {
                 OverlayDropdownPreference(
                     items = AppThemeStyle.entries.map { it.label },
                     selectedIndex = state.themeStyle.ordinal,
@@ -897,14 +1222,10 @@ internal fun ThemeStyleScreen(state: HongguoUiState, model: HongguoViewModel, on
                 )
             }
         }
-        DiemuTintSettings(state, model)
-        DiemuDisplaySettings()
-        DiemuHomeSettings(model)
-        DiemuCrashReportSettings()
-        // d11：叠幕删掉了电视界面，「设备显示 → 界面模式」只在红果 flavor 出现。
         if (BuildConfig.TV_UI) SettingsGroup(title = stringResource(R.string.settings_display_device)) {
             item { DisplayModeSetting() }
         }
+        if (themeDialog) ThemePickerDialog(state, model) { themeDialog = false }
     }
 }
 
@@ -932,18 +1253,21 @@ private fun DisplayModeSetting() {
 
 @Composable
 internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewModel, onBack: () -> Unit) {
+    // 第 5 波：播放页只留播放相关（字幕 / 音频 / 夜间音量 / 字幕样式已收进各自二级子页）。
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var animeSharpen by remember(context) { mutableStateOf(PluginPlayerPrefs.readSharpen(context)) }
+    var preferSoftware by remember(context) { mutableStateOf(PluginPlayerPrefs.readPreferSoftwareDecode(context)) }
+    var dataSaver by remember(context) { mutableStateOf(DiemuPrefs.dataSaver) }
     SettingsPage(
         title = stringResource(R.string.settings_playback),
         onBack = onBack,
         tag = "playback_screen",
     ) {
-        // 第二十三轮：原「播放」一组 8 项照 ColorOS 设置的分组习惯拆开：连播与预加载 / 默认画质与倍速 /
-        // 后台与画中画 / 播放界面（竖屏状态栏 + 弹幕）。设置项与行为不变。
         SettingsGroup(title = "连播与预加载") {
             item {
                 SettingSwitch(
                     title = "自动连播下一集",
-                    subtitle = "本集结束后自动切集",
+                    subtitle = "",
                     checked = state.autoPlayNext,
                     tag = "settings_autoplay",
                     onChange = model::setAutoPlayNext,
@@ -952,7 +1276,7 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
             item {
                 SettingSwitch(
                     title = "下一集预加载",
-                    subtitle = "关闭可节省流量",
+                    subtitle = "",
                     checked = state.preloadNext,
                     tag = "settings_preload",
                     onChange = model::setPreloadNext,
@@ -961,14 +1285,52 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
             item {
                 SettingSwitch(
                     title = "推荐预加载",
-                    subtitle = "提前准备下一部的续播集",
+                    subtitle = "",
                     checked = state.preloadRecommend,
                     tag = "settings_preload_recommend",
                     onChange = model::setPreloadRecommend,
                 )
             }
+            item {
+                SettingSwitch(
+                    title = "省流量模式",
+                    subtitle = "",
+                    checked = dataSaver,
+                    tag = "settings_data_saver",
+                    onChange = { dataSaver = it; DiemuPrefs.updateDataSaver(it) },
+                )
+            }
         }
-        SettingsGroup(title = "默认画质与倍速", footer = "所选清晰度不可用时自动匹配相近档位。") {
+        SettingsGroup(title = "画质增强") {
+            item {
+                SettingSwitch(
+                    title = "动漫超清锐化",
+                    subtitle = "",
+                    checked = animeSharpen,
+                    tag = "settings_anime_sharpen",
+                    onChange = {
+                        animeSharpen = it
+                        PluginPlayerPrefs.writeSharpen(context, it)
+                    },
+                )
+            }
+        }
+        // 第 3 波：硬解 / 软解切换（自动 = 系统硬解优先；优先软解 = Media3 PREFER_SOFTWARE）。
+        SettingsGroup(title = "解码") {
+            item {
+                SettingSwitch(
+                    title = "优先软件解码",
+                    subtitle = "",
+                    checked = preferSoftware,
+                    tag = "settings_software_decode",
+                    onChange = {
+                        preferSoftware = it
+                        PluginPlayerPrefs.writePreferSoftwareDecode(context, it)
+                    },
+                )
+            }
+        }
+        SettingsGroup(title = "默认画质与倍速") {
             item {
                 OverlayDropdownPreference(
                     items = PlaybackQualities.map(::playbackQualityLabel),
@@ -988,31 +1350,22 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                 )
             }
         }
-        SettingsGroup(title = "后台与画中画") {
+        SettingsGroup(title = "画中画") {
             item {
                 SettingSwitch(
                     title = "自动进入画中画",
-                    subtitle = "返回桌面时继续播放",
+                    subtitle = "",
                     checked = state.autoPictureInPicture,
                     tag = "settings_auto_pip",
                     onChange = model::setAutoPictureInPicture,
                 )
             }
-            item {
-                SettingSwitch(
-                    title = "后台播放",
-                    subtitle = "切出应用或锁屏时继续播放音频，并显示播控通知",
-                    checked = state.backgroundPlayback,
-                    tag = "settings_background_playback",
-                    onChange = model::setBackgroundPlayback,
-                )
-            }
         }
-        SettingsGroup(title = "播放界面", footer = "弹幕显示样式可在播放页调整。") {
+        SettingsGroup(title = "播放界面") {
             item {
                 SettingSwitch(
                     title = "竖屏默认隐藏状态栏",
-                    subtitle = "也可在播放页双指缩放切换",
+                    subtitle = "",
                     checked = state.portraitHideStatusBar,
                     tag = "settings_portrait_hide_status_bar",
                     onChange = model::setPortraitHideStatusBar,
@@ -1021,7 +1374,7 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
             item {
                 SettingSwitch(
                     title = "默认开启官方弹幕",
-                    subtitle = "进入播放页时显示官方弹幕",
+                    subtitle = "",
                     checked = state.danmaku.enabled,
                     tag = "settings_danmaku",
                     onChange = model::setDanmakuEnabled,
@@ -1031,7 +1384,6 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
         SettingsGroup(
             modifier = Modifier.testTag("settings_gestures_card"),
             title = "横屏手势",
-            footer = "长按画面可临时加速；长按后下滑锁定倍速，再次长按下滑解除。",
         ) {
             item {
                 OverlayDropdownPreference(
@@ -1047,7 +1399,6 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                     items = LandscapeVerticalGesture.entries.map { it.label },
                     selectedIndex = state.playerGestures.middleVertical.ordinal,
                     title = "中间上下滑动",
-                    summary = "设为切换剧集后，上滑下一集、下滑上一集",
                     modifier = Modifier.testTag("settings_gesture_middle"),
                     onSelectedIndexChange = { model.setLandscapeMiddleGesture(LandscapeVerticalGesture.entries[it]) },
                 )
@@ -1074,7 +1425,7 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
     }
 }
 
-/** 存储设置: 实时展示视频/封面/更新包缓存占用并支持单项与一键清理. */
+/** 第 5 波：缓存管理——顶部横向彩色占用比例条 + 分类明细（图片 / 接口 / 下载 / 其他）+ 一键清除全部缓存。 */
 @Composable
 internal fun StorageSettingsScreen(
     updateState: UpdateUiState,
@@ -1083,125 +1434,204 @@ internal fun StorageSettingsScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var snapshot by remember { mutableStateOf(CacheSnapshot()) }
-    var loading by remember { mutableStateOf(true) }
-    var clearing by remember { mutableStateOf(false) }
-    var feedback by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(Unit) {
-        snapshot = CacheStorage.measure(context)
-        loading = false
-    }
-
-    fun clearSingle(category: CacheCategory, label: String) {
-        if (clearing) return
-        if (category == CacheCategory.UPDATES && updateState.downloading) {
-            feedback = "更新包正在下载中，暂不可清理"
-            return
-        }
-        val before = when (category) {
-            CacheCategory.MEDIA -> snapshot.mediaBytes
-            CacheCategory.IMAGE -> snapshot.imageBytes
-            CacheCategory.UPDATES -> snapshot.updatesBytes
-        }
-        if (before <= 0L) return
-        clearing = true
-        scope.launch {
-            snapshot = CacheStorage.clear(context, category, allowUpdatesCleanup = !updateState.downloading)
-            if (category == CacheCategory.UPDATES && !updateState.downloading) {
-                updateModel.clearDownloadedFile()
-            }
-            feedback = "已清理$label（释放 ${CacheStorage.formatBytes(before)}）"
-            clearing = false
-        }
-    }
-
-    fun clearAll() {
-        if (clearing || snapshot.totalBytes <= 0L) return
-        val before = snapshot.totalBytes
-        clearing = true
-        scope.launch {
-            val allowUpdates = !updateState.downloading
-            snapshot = CacheStorage.clearAll(context, allowUpdatesCleanup = allowUpdates)
-            if (allowUpdates) updateModel.clearDownloadedFile()
-            val freed = (before - snapshot.totalBytes).coerceAtLeast(0L)
-            feedback = if (allowUpdates) "已清理全部缓存（释放 ${CacheStorage.formatBytes(freed)}）"
-            else "已清理视频与图片缓存，正在下载的更新包已跳过"
-            clearing = false
-        }
-    }
-
     SettingsPage(
-        title = stringResource(R.string.settings_storage),
+        title = stringResource(R.string.storage_title),
         onBack = onBack,
         tag = "storage_screen",
     ) {
-        // 第二十三轮：原自绘的大号占用数字、三段占比条、图例圆点、胶囊标签、绿色提示条和彩色圆点行
-        // 全部换成 COUI 设置行（ColorOS「存储空间 / 清除缓存」的列表写法）：占用是带值文本的行，
-        // 一键清理是蓝色文字按钮行，分项清理用 COUI ButtonPreference（行尾官方小按钮，
-        // coui-preference/.../ButtonPreference.kt:56–76，参数全默认）。
-        val canClearAll = !loading && !clearing && snapshot.totalBytes > 0L
-        SettingsGroup(title = "缓存占用", footer = feedback) {
-            item {
-                BasicComponent(
-                    title = "当前缓存占用",
-                    summary = if (loading) null else "视频 ${CacheStorage.formatBytes(snapshot.mediaBytes)} · 图片 ${CacheStorage.formatBytes(snapshot.imageBytes)} · 安装包 ${CacheStorage.formatBytes(snapshot.updatesBytes)}",
-                    endActions = { SettingsValueText(if (loading) "计算中…" else CacheStorage.formatBytes(snapshot.totalBytes)) },
-                )
-            }
-            item {
-                BasicComponent(
-                    title = when {
-                        clearing -> "正在清理缓存…"
-                        canClearAll -> "一键清理全部缓存"
-                        else -> "缓存已清空"
-                    },
-                    titleColor = BasicComponentDefaults.titleColor(color = COUITheme.colorScheme.primaryText),
-                    modifier = Modifier.testTag("storage_clear_all"),
-                    enabled = canClearAll,
-                    role = Role.Button,
-                    onClick = ::clearAll,
-                )
-            }
-        }
-        SettingsGroup(title = "分项清理") {
-            item {
-                CacheItemRow(
-                    title = "视频播放缓存",
-                    subtitle = "剧集分段缓冲与预加载文件",
-                    bytes = snapshot.mediaBytes,
-                    enabled = !loading && !clearing && snapshot.mediaBytes > 0L,
-                    tag = "storage_clear_media",
-                    onClear = { clearSingle(CacheCategory.MEDIA, "视频播放缓存") },
-                )
-            }
-            item {
-                CacheItemRow(
-                    title = "封面图片缓存",
-                    subtitle = "首页、榜单与收藏剧集封面",
-                    bytes = snapshot.imageBytes,
-                    enabled = !loading && !clearing && snapshot.imageBytes > 0L,
-                    tag = "storage_clear_image",
-                    onClear = { clearSingle(CacheCategory.IMAGE, "封面图片缓存") },
-                )
-            }
-            item {
-                CacheItemRow(
-                    title = "更新安装包",
-                    subtitle = if (updateState.downloading) "正在下载更新包，暂不可清理" else "已下载待安装或残留的 APK",
-                    bytes = snapshot.updatesBytes,
-                    enabled = !loading && !clearing && !updateState.downloading && snapshot.updatesBytes > 0L,
-                    tag = "storage_clear_updates",
-                    onClear = { clearSingle(CacheCategory.UPDATES, "更新安装包") },
-                )
-            }
-        }
+        CacheUsageGroups(
+            downloading = updateState.downloading,
+            measure = { CacheStorage.measure(context) },
+            clear = { category, allowUpdates ->
+                val after = if (category == null) {
+                    CacheStorage.clearAll(context, allowUpdatesCleanup = allowUpdates)
+                } else {
+                    CacheStorage.clear(context, category, allowUpdatesCleanup = allowUpdates)
+                }
+                if (allowUpdates && category.includesUpdates() && after.updatesBytes == 0L) {
+                    updateModel.clearDownloadedFile()
+                }
+                after
+            },
+        )
         val watchStatsState by model.watchStats.state.collectAsStateWithLifecycle()
         SettingsGroup(title = "观看统计") {
             item { ClearWatchStatsRow(enabled = watchStatsState.dayMillis.isNotEmpty()) { model.watchTimeTracker.clear() } }
         }
-        SettingsFooter(summary = stringResource(R.string.settings_storage_privacy))
+    }
+}
+
+/** null 表示全部分类。更新下载期间只保护安装包，「其他」中的视频缓冲仍可清理。 */
+private fun CacheCategory?.includesUpdates() =
+    this == null || this == CacheCategory.OTHER || this == CacheCategory.UPDATES
+
+private fun CacheSnapshot.bytesFor(category: CacheCategory?, includeUpdates: Boolean = true): Long {
+    val bytes = when (category) {
+        null -> totalBytes
+        CacheCategory.MEDIA -> mediaBytes
+        CacheCategory.IMAGE -> imageBytes
+        CacheCategory.UPDATES -> updatesBytes
+        CacheCategory.API -> apiBytes
+        CacheCategory.DOWNLOAD -> downloadBytes
+        CacheCategory.OTHER -> otherBytes
+    }
+    return if (includeUpdates || !category.includesUpdates()) bytes else bytes - updatesBytes
+}
+
+private data class CacheSection(
+    val category: CacheCategory,
+    val label: Int,
+    val title: Int,
+    val subtitle: Int,
+    val color: Color,
+    val tag: String,
+)
+
+private data class CacheRelease(val bytes: Long, val skippedUpdate: Boolean)
+
+@Composable
+internal fun CacheUsageGroups(
+    downloading: Boolean,
+    measure: suspend () -> CacheSnapshot,
+    clear: suspend (CacheCategory?, Boolean) -> CacheSnapshot,
+) {
+    val scope = rememberCoroutineScope()
+    var snapshot by remember { mutableStateOf<CacheSnapshot?>(null) }
+    var attempt by remember { mutableStateOf(0) }
+    var error by remember { mutableStateOf<Int?>(null) }
+    var clearing by remember { mutableStateOf(false) }
+    var release by remember { mutableStateOf<CacheRelease?>(null) }
+
+    LaunchedEffect(attempt, downloading) {
+        // 清理操作本身会重新统计，不在并行测量结束时覆盖它的结果。
+        if (clearing) return@LaunchedEffect
+        snapshot = null
+        error = null
+        release = null
+        try {
+            snapshot = measure()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            error = R.string.storage_measure_failed
+        }
+    }
+
+    fun clearCache(category: CacheCategory?) {
+        val allowUpdates = !downloading
+        val before = snapshot?.bytesFor(category, allowUpdates) ?: return
+        if (clearing || before <= 0L) return
+        clearing = true
+        release = null
+        scope.launch {
+            try {
+                val after = clear(category, allowUpdates)
+                snapshot = after
+                release = CacheRelease(
+                    bytes = (before - after.bytesFor(category, allowUpdates)).coerceAtLeast(0L),
+                    skippedUpdate = !allowUpdates && category.includesUpdates(),
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // 删除可能只完成了一部分，旧快照不能再当成当前占用。
+                snapshot = null
+                error = R.string.storage_clear_failed
+            } finally {
+                clearing = false
+            }
+        }
+    }
+
+    val colors = COUITheme.colorScheme
+    val usage = snapshot
+    val canClearAll = !clearing && (usage?.bytesFor(null, !downloading) ?: 0L) > 0L
+    val sections = listOf(
+        CacheSection(CacheCategory.IMAGE, R.string.storage_image, R.string.storage_image_title,
+            R.string.storage_image_summary, colors.primary, "storage_clear_image"),
+        CacheSection(CacheCategory.API, R.string.storage_api, R.string.storage_api_title,
+            R.string.storage_api_summary, colors.labelPrimary, "storage_clear_api"),
+        CacheSection(CacheCategory.DOWNLOAD, R.string.storage_download, R.string.storage_download_title,
+            R.string.storage_download_summary, colors.labelSecondary, "storage_clear_download"),
+        CacheSection(CacheCategory.OTHER, R.string.storage_other, R.string.storage_other_title,
+            if (downloading) R.string.storage_other_downloading else R.string.storage_other_summary,
+            colors.labelTertiary, "storage_clear_other"),
+    )
+    val feedback = error?.let { stringResource(it) } ?: release?.let {
+        val message = when {
+            it.skippedUpdate -> R.string.storage_released_except_update
+            it.bytes == 0L -> R.string.storage_no_release
+            else -> R.string.storage_released
+        }
+        stringResource(message, CacheStorage.formatBytes(it.bytes))
+    }
+    SettingsGroup(title = stringResource(R.string.storage_usage), footer = feedback) {
+        item {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                    Text(stringResource(R.string.storage_usage_total), style = COUITheme.textStyles.bodyM,
+                        color = colors.labelSecondary, modifier = Modifier.weight(1f))
+                    Text(
+                        usage?.let { CacheStorage.formatBytes(it.totalBytes) }
+                            ?: stringResource(if (error == null) R.string.storage_measuring else R.string.storage_unknown),
+                        style = COUITheme.textStyles.headlineXS.copy(fontWeight = FontWeight.Bold),
+                        color = colors.labelPrimary, modifier = Modifier.testTag("storage_total"),
+                    )
+                }
+                Row(Modifier.fillMaxWidth().height(12.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                    .background(colors.container4).testTag("storage_ratio_bar")) {
+                    if (usage != null) {
+                        sections.forEach { section ->
+                            val bytes = usage.bytesFor(section.category)
+                            if (bytes > 0L) Box(Modifier.weight(bytes.toFloat()).fillMaxHeight().background(section.color))
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    sections.forEach { section ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(section.color))
+                            val label = stringResource(section.label)
+                            Text(
+                                if (usage == null) label else "$label ${CacheStorage.formatBytes(usage.bytesFor(section.category))}",
+                                style = COUITheme.textStyles.bodyXS, color = colors.labelSecondary, maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                val retry = error != null
+                BasicComponent(
+                    title = stringResource(when {
+                        retry -> R.string.storage_retry
+                        clearing -> R.string.storage_clearing
+                        usage?.totalBytes == 0L -> R.string.storage_empty
+                        downloading && usage != null && !canClearAll -> R.string.storage_update_in_progress
+                        downloading -> R.string.storage_clear_available
+                        else -> R.string.storage_clear_all
+                    }),
+                    titleColor = BasicComponentDefaults.titleColor(color = colors.primaryText),
+                    modifier = Modifier.testTag(if (retry) "storage_retry" else "storage_clear_all")
+                        .semantics { if (!retry && !canClearAll) disabled() },
+                    enabled = retry || canClearAll,
+                    role = Role.Button,
+                    onClick = { if (retry) attempt++ else clearCache(null) },
+                )
+            }
+        }
+    }
+    SettingsGroup(title = stringResource(R.string.storage_categories)) {
+        sections.forEach { section ->
+            item {
+                CacheItemRow(
+                    title = stringResource(section.title),
+                    subtitle = stringResource(section.subtitle),
+                    bytes = usage?.bytesFor(section.category),
+                    enabled = !clearing && (usage?.bytesFor(section.category, !downloading) ?: 0L) > 0L,
+                    tag = section.tag,
+                    onClear = { clearCache(section.category) },
+                )
+            }
+        }
     }
 }
 
@@ -1247,152 +1677,64 @@ internal fun ClearWatchStatsRow(enabled: Boolean, onClear: () -> Unit) {
 private fun CacheItemRow(
     title: String,
     subtitle: String,
-    bytes: Long,
+    bytes: Long?,
     enabled: Boolean,
     tag: String,
     onClear: () -> Unit,
 ) {
     ButtonPreference(
         title = title,
-        summary = "$subtitle · ${CacheStorage.formatBytes(bytes)}",
-        buttonText = if (bytes > 0L) "清理" else "已清",
+        summary = if (bytes == null) subtitle else "$subtitle · ${CacheStorage.formatBytes(bytes)}",
+        buttonText = stringResource(if (bytes == 0L) R.string.storage_none else R.string.storage_clear),
         onButtonClick = onClear,
         modifier = Modifier.testTag(tag),
         enabled = enabled,
     )
 }
 
-/**
- * The 关于软件 content, hosted at the bottom of the merged 关于软件 page since the
- * two pages merged: the app identity block and the 开源信息 group, unchanged in
- * entries and behaviour. The "about_screen" tag moved with the content so
- * existing tests keep finding it.
- */
+/** 更新宿主中的关于区与设置页共用同一套应用信息、引导和项目链接。 */
 @Composable
 internal fun AboutSoftwareSection(modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val colors = COUITheme.colorScheme
-    val styles = COUITheme.textStyles
     Column(modifier = modifier.testTag("about_screen")) {
-        // The identity block: app name over version, centered — the ColorOS about
-        // header's arrangement, composed for a section in the middle of a page
-        // rather than the top of a standalone about page. It deliberately does
-        // not use AppInfoPreference: that component's icon-less mode still
-        // reserves the removed icon's 42.dp top margin (its IconTopMargin is
-        // applied to the name when no icon is passed), which is exactly the
-        // orphaned gap this section was left with when the app icon came out in
-        // round 4. The block keeps the component's own text styles and colors
-        // (headlineM name over bodyXS version, labelPrimary / labelSecondary —
-        // AppInfoPreferenceDefaults' palette) with spacing chosen for this
-        // section: 24.dp above the name, 4.dp between name and version, 20.dp
-        // below before the first group, so the block reads as a designed header
-        // in the page's rhythm instead of text floating in the icon's hole.
-        // d12（用户截图「这里应该加logo」）：叠幕用 COUI 自己的 AppInfoPreference（60dp 图标 16dp 圆角 + 名称 + 版本），
-        // 图标是叠幕胶片 launcher 图。红果 flavor 保持原来的无图标标题块。
-        if (BuildConfig.DIEMU_BRAND) io.github.suqi8.coui.kmp.preference.AppInfoPreference(
-            appName = stringResource(R.string.settings_about_app_name),
-            // d13：版本只在这里出现一处（0.01 beta N），Build 号放进下面「软件版本」行。
-            appVersion = BuildConfig.VERSION_NAME,
-            icon = { androidx.compose.foundation.Image(painterResource(R.drawable.ic_logo), null, Modifier.fillMaxSize()) },
-            modifier = Modifier.padding(top = 8.dp).testTag("about_app_info"),
-        ) else Column(
-            modifier = Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 20.dp).testTag("about_app_info"),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                text = stringResource(R.string.settings_about_app_name),
-                style = styles.headlineM,
-                color = colors.labelPrimary,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = stringResource(R.string.settings_about_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
-                style = styles.bodyXS,
-                color = colors.labelSecondary,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 4.dp),
-            )
+        AboutIdentity(Modifier.testTag("about_app_info"))
+        SettingsGroup {
+            item { AboutGuideEntry() }
+            item { ProjectHomeEntry() }
         }
-        // rebrand2（用户 2026-12-27）：删掉「用户声明」入口，只留新手引导。
-        // 引导关闭动画没走完就再点时，旧的 onDismissFinished 不能把刚重新打开的对话框拆掉（之前「点不开」的原因）。
-        var showGuide by remember { mutableStateOf(false) }
-        var guideComposed by remember { mutableStateOf(false) }
-        // d13（用户「关于软件 布局有点不太合理」）：版本信息进 COUI 卡片列表，按 ColorOS「关于本机」排在最前。
-        if (BuildConfig.DIEMU_BRAND) SettingsGroup(title = "软件信息") {
-            item {
-                BasicComponent(
-                    title = "软件版本",
-                    endActions = { SettingsValueText("${BuildConfig.VERSION_NAME} · Build ${BuildConfig.VERSION_CODE}") },
-                    modifier = Modifier.testTag("about_version_row"),
-                )
-            }
-        }
-        SettingsGroup(title = "使用帮助") {
-            item {
-                ArrowPreference(
-                    title = "新手引导",
-                    summary = "长按倍速、离线缓存、后台播放等用法",
-                    modifier = Modifier.testTag("about_guide"),
-                    onClick = { guideComposed = true; showGuide = true },
-                )
-            }
-        }
-        if (guideComposed) AppGuideDialog(show = showGuide, onDone = { showGuide = false },
-            onDismissFinished = { if (!showGuide) guideComposed = false })
-        SettingsGroup(title = stringResource(R.string.settings_about_open_source)) {
-            item {
-                ArrowPreference(
-                    title = stringResource(R.string.settings_about_repository),
-                    summary = BuildConfig.UPDATE_REPOSITORY,
-                    onClick = {
-                        runCatching {
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/${BuildConfig.UPDATE_REPOSITORY}")),
-                            )
-                        }
-                    },
-                )
-            }
-            // sync17-d7：插件源的动漫规则兼容 Kazumi，按 GPL-3.0 署名。
-            item {
-                ArrowPreference(
-                    title = "Kazumi 规则兼容",
-                    summary = "动漫规则格式与解析方式来自 Predidit/Kazumi（GPL-3.0）",
-                    modifier = Modifier.testTag("about_credit_kazumi"),
-                    onClick = {
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Predidit/Kazumi")))
-                        }
-                    },
-                )
-            }
-            item {
-                BasicComponent(
-                    title = stringResource(R.string.settings_about_license),
-                    endActions = {
-                        Text("GPL-3.0-only", color = COUITheme.colorScheme.labelSecondary, style = COUITheme.textStyles.bodyS)
-                    },
-                )
-            }
-        }
-        // 改名叠幕后仍完整致谢上游与所用代码的来源（同 README / THIRD_PARTY_NOTICES.md）。
-        // 和上面「开源信息」同一套 ColorOS 设置分组 + ArrowPreference，点按打开对应 GitHub 页面。
-        SettingsGroup(title = "致谢") {
-            UpstreamCredits.forEach { credit ->
-                item {
-                    ArrowPreference(
-                        title = credit.repository,
-                        summary = "${credit.role} · ${credit.license}",
-                        onClick = {
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/${credit.repository}")))
-                            }
-                        },
-                    )
-                }
-            }
+        LicenseGroups(showProject = false)
+    }
+}
+
+@Composable
+private fun ChaseReminderRow() {
+    val context = LocalContext.current
+    var enabled by remember(context) { mutableStateOf(ChaseReminder.enabled(context)) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            enabled = true
+            ChaseReminder.setEnabled(context, true)
         }
     }
+    SettingSwitch(
+        title = "追更提醒",
+        subtitle = "",
+        checked = enabled,
+        tag = "my_chase_reminder",
+        onChange = { on ->
+            if (on) {
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    enabled = true
+                    ChaseReminder.setEnabled(context, true)
+                }
+            } else {
+                enabled = false
+                ChaseReminder.setEnabled(context, false)
+            }
+        },
+    )
 }
 
 @Composable
@@ -1404,12 +1746,11 @@ internal fun SettingSwitch(
     enabled: Boolean = true,
     onChange: (Boolean) -> Unit,
 ) {
-    val switchHaptics = rememberAppHaptics()
     SwitchPreference(
         checked = checked,
-        onCheckedChange = { switchHaptics(AppHaptic.Toggle); onChange(it) },
+        onCheckedChange = onChange,
         title = title,
-        summary = subtitle,
+        summary = subtitle.takeIf { it.isNotBlank() },
         modifier = Modifier.testTag(tag),
         enabled = enabled,
     )
@@ -1426,16 +1767,3 @@ internal fun AccountAvatarImage(url: String?) {
         modifier = Modifier.fillMaxSize(),
     )
 }
-
-internal data class UpstreamCredit(val repository: String, val role: String, val license: String)
-
-/** 关于页「致谢」：上游项目与代码来源。顺序：直接上游 → 协议 / 媒体核心 → 账号协议 → 界面库。 */
-internal val UpstreamCredits = listOf(
-    UpstreamCredit("OOIUa/hongguo-android", "原项目（本应用基于它修改）", "GPL-3.0-only"),
-    UpstreamCredit("sunnysky123/hongguo-web", "协议与媒体核心", "MIT"),
-    UpstreamCredit("jackotom/hongguo-drama", "PureSign / Sm3 / WebSource 实现来源", "GPL-3.0"),
-    UpstreamCredit("tsukiyo-zero/hongguoTV", "账号协议", "GPL-3.0-only"),
-    UpstreamCredit("charlie901208/HGTV", "账号设备与登录参考", "GPL-3.0-only"),
-    UpstreamCredit("pan8664716/HGTV", "账号接口与解析参考", "GPL-3.0-only"),
-    UpstreamCredit("suqi8/coui", "ColorOS 风格界面组件库", "Apache-2.0"),
-)

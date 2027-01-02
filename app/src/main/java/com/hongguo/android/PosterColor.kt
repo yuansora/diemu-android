@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.os.Process
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -17,6 +18,7 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.Colors
 import io.github.suqi8.coui.kmp.theme.ColorSchemeMode
 import io.github.suqi8.coui.kmp.theme.ThemeController
 import io.github.suqi8.coui.kmp.theme.ThemePaletteStyle
@@ -339,6 +341,67 @@ internal fun PosterColorMath.cinemaBackdrop(argb: Int, dark: Boolean, strength: 
 }
 
 /**
+ * 推荐首页淡彩洗色（Capy 参考图 1000026868 的浅薄荷冰蓝底）：在影院底色 [tone] 上再收一道，返回
+ * [顶色, 底色] 两端做垂直渐变。纯函数：
+ *  - 浅色模式：低饱和淡彩（饱和度 0.10–0.40，灰海报仍近灰），顶亮 0.91–0.96、底略深 0.84–0.93，
+ *    深色文字对比度 ≥ 7:1；
+ *  - 深色 / OLED 模式：保持深底，顶略亮一点、底略暗一点；L* 留在 [tone 亮度 + 1.5, 19.5] 以内，不刺眼。
+ */
+internal fun PosterColorMath.homeWash(tone: Int, dark: Boolean): IntArray {
+    val hsl = rgbToHsl(tone)
+    val h = hsl[0]
+    val s = hsl[1]
+    val l = hsl[2]
+    if (!dark) {
+        val ws = if (s < .05f) s else s.coerceIn(.10f, .40f)
+        val top = hslToRgb(h, ws, (l + .030f).coerceIn(.91f, .96f))
+        val bot = hslToRgb(h, (ws * 1.04f).coerceAtMost(.42f), (l - .045f).coerceIn(.84f, .93f))
+        return intArrayOf(top, bot)
+    }
+    val ceiling = maxOf(lstar(tone) + 1.5f, 19.5f)
+    fun capped(targetL: Float): Int {
+        var ll = targetL
+        var out = hslToRgb(h, s, ll)
+        while (ll > .05f && lstar(out) > ceiling) { ll -= .004f; out = hslToRgb(h, s, ll) }
+        return out
+    }
+    return intArrayOf(capped((l + .030f).coerceAtMost(.20f)), capped((l - .035f).coerceAtLeast(.07f)))
+}
+
+/** 第 5 波（settings-polish）：详情页按海报亮度自适应明暗的阈值（Rec.709 sRGB luma）。 */
+internal const val DetailDarkLumaThreshold = 0.52f
+
+/** 第 5 波：海报平均色是浅海报还是深海报（null = 还没取到色，跟随应用明暗）。纯函数。 */
+internal fun PosterColorMath.detailIsDark(avgArgb: Int?): Boolean? =
+    avgArgb?.let { luma(it) < DetailDarkLumaThreshold }
+
+/** RGB 线性混合（t=0 → a，t=1 → b）。 */
+internal fun blendArgb(a: Int, b: Int, t: Float): Int {
+    val k = t.coerceIn(0f, 1f)
+    fun mix(shift: Int): Int {
+        val ca = (a shr shift) and 0xFF
+        val cb = (b shr shift) and 0xFF
+        return (ca + (cb - ca) * k).toInt().coerceIn(0, 255)
+    }
+    return (0xFF shl 24) or (mix(16) shl 16) or (mix(8) shl 8) or mix(0)
+}
+
+/**
+ * 第 5 波：详情页自适应底色（纯函数）。
+ *  - 深海报 / 深色模式：沿用影院深炭底（[cinemaBackdrop] dark），亮字对比 ≥ 4.5；
+ *  - 浅海报 / 浅色模式：柔和浅米底——海报淡彩向暖米 [0xFFF6F0E6] 收 38%，深字对比 ≥ 7。
+ * 底色永远和成对的字色（[lightColorScheme] / [darkColorScheme]）一起走，绝不出现深底黑字。
+ */
+internal fun PosterColorMath.detailBackdrop(argb: Int, dark: Boolean, strength: TintStrength = TintStrength.STANDARD): Int {
+    val tone = cinemaBackdrop(argb, dark, strength)
+    if (dark) return tone
+    val beige = 0xFFF6F0E6.toInt()
+    val mixed = blendArgb(tone, beige, .38f)
+    // 守住浅底可读性：相对亮度不低于 0.72（深字 WCAG 对比 ≥ 7）。
+    return if (relativeLuminance(mixed) < .72) beige else mixed
+}
+
+/**
  * COUITheme 在深色下会把 L* 低于系统深色风格（增强 0 / 适中 8 / 柔和 20）的页面底色换成中性灰
  * （PlatformDarkStyle.kt applyDarkBackgroundLightness，嵌套主题继承外层值）。海报底色若低于外层 App 底色的 L*，
  * 就沿海报色相把 HSL 亮度抬到刚好高过它，免得被换成灰、看不出取色。
@@ -426,6 +489,20 @@ internal val LocalPosterTintEnabled = staticCompositionLocalOf { false }
 /** 详情页预热（DetailWarmup）用一个固定种子走一遍取色主题的组合路径。 */
 internal val LocalPosterSeedOverride = staticCompositionLocalOf<Color?> { null }
 
+/** 第 5 波：详情页整棵子树（含根弹窗层里的 BottomSheet / Dialog / 吸顶栏）成对使用的明暗色。 */
+@Immutable
+internal data class DetailTone(
+    val dark: Boolean,
+    val background: Color,
+    val card: Color,
+    val ink: Color,
+    val inkSecondary: Color,
+    val inkTertiary: Color,
+    val colors: Colors,
+)
+
+internal val LocalDetailTone = staticCompositionLocalOf<DetailTone?> { null }
+
 /**
  * 详情页的海报取色主题（sync17-b 返工）。
  *  - 颜色来源：点卡片时 [PosterColors.captureAtTap] 已从卡片位图同步算好（首帧就有）；没算好的在后台加急算，
@@ -447,6 +524,8 @@ internal fun PosterTintedTheme(
     drive: Boolean = false,
     /** d21（推荐详情照卡皮巴拉白底）：不取色，浅色模式页面纯白、深色模式用应用底色。 */
     plainPage: Boolean = false,
+    /** 第 3 波（Capy 真机）：详情页强制「海报主色沉浸深底」，即使应用是浅色模式。 */
+    forceDark: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     if (plainPage) {
@@ -463,8 +542,7 @@ internal fun PosterTintedTheme(
         return
     }
     val override = LocalPosterSeedOverride.current
-    val appColors = COUITheme.colorScheme
-    val dark = appColors.isDark
+    val themeColors = COUITheme.colorScheme
     // 卡片封面优先（详情显示的也是它），空或没取到时用详情数据里的封面。
     val candidates = listOfNotNull(coverUrl, fallbackUrl).map(PosterColors::keyOf).filter(String::isNotEmpty).distinct()
     val key = candidates.firstOrNull().orEmpty()
@@ -477,6 +555,19 @@ internal fun PosterTintedTheme(
             if (candidates.none { PosterColors.palette(it) != null }) candidates.forEach { PosterColors.ensureUrgent(context, it) }
         }
     }
+    // 第 5 波（settings-polish）：forceDark 现在是「详情页按海报亮度自适应」——
+    // 浅海报 → 柔和浅米底 + 深字（lightColorScheme），深海报 → 深炭底 + 亮字（darkColorScheme）。
+    // 底色、字色、弹窗永远从同一套 COUI Colors 成对派生，不再出现浅色 App 里深底黑字 / 白糊条。
+    // OLED 模式比海报色优先；保留海报派生的强调色，不让浅色海报把暗色界面翻回浅色。
+    val oled = themeColors.isDark && DiemuPrefs.oledBlack
+    val adaptiveDark = if (forceDark && !oled) {
+        PosterColorMath.detailIsDark(posterPalette?.average) ?: themeColors.isDark
+    } else themeColors.isDark
+    val appColors = if (forceDark) {
+        if (adaptiveDark) io.github.suqi8.coui.kmp.theme.darkColorScheme()
+        else io.github.suqi8.coui.kmp.theme.lightColorScheme()
+    } else themeColors
+    val dark = adaptiveDark
     val rawSeed = override ?: posterPalette?.average?.let(::Color)
     // d11：全局取色跟轮播翻页时，新一张海报的颜色还没算出来的那几帧保留上一张的颜色，不先闪回主题色再补间过去。
     val heldSeed = remember { androidx.compose.runtime.mutableStateOf<Color?>(null) }
@@ -493,11 +584,14 @@ internal fun PosterTintedTheme(
         controller.currentColors()
     }
     val base = seedColors ?: appColors
-    val pageTarget = seed?.let {
+    val baselineBg = if (forceDark) Color(if (dark) 0xFF14181F else 0xFFF6F0E6) else appColors.backgroundWithCard
+    val pageTarget = if (oled) Color.Black else if (forceDark) {
+        posterPalette?.let { Color(PosterColorMath.detailBackdrop(it.average, dark, DiemuPrefs.tintStrength)) } ?: baselineBg
+    } else seed?.let {
         val tone = PosterColorMath.cinemaBackdrop(it.toArgb(), dark, DiemuPrefs.tintStrength)
-        Color(if (dark) PosterColorMath.liftAboveLstar(tone, PosterColorMath.lstar(appColors.backgroundWithCard.toArgb())) else tone)
+        Color(if (dark) PosterColorMath.liftAboveLstar(tone, PosterColorMath.lstar(baselineBg.toArgb())) else tone)
     } ?: appColors.backgroundWithCard
-    val cardTarget = if (seed != null) PosterCardOverlay(dark).compositeOver(pageTarget) else appColors.cardBackground
+    val cardTarget = if (seed != null || (forceDark && posterPalette != null)) PosterCardOverlay(dark).compositeOver(pageTarget) else appColors.cardBackground
     val primaryTarget = base.primary
     val spec = AppMotion.selectColorSpec()
     // d13（用户「背景色还是没做到实时取色 只有首页会实时取色 其他页面会慢一会」）：以前全局取色有三份各自的 Animatable
@@ -524,17 +618,28 @@ internal fun PosterTintedTheme(
         LaunchedEffect(card, cardTarget) { card.animateTo(cardTarget, spec) }
         LaunchedEffect(primary, primaryTarget) { primary.animateTo(primaryTarget, spec) }
     }
-    val colors = base.copy(
+    val colors = (if (oled) oledBlackColors(base) else base).copy(
         backgroundWithCard = page.value,
         background = page.value,
         cardBackground = card.value,
+        surface = page.value,
         primary = primary.value,
     )
     COUITheme(colors = colors) {
         val themed = COUITheme.colorScheme
         val palette = remember(themed.primary, themed.backgroundWithCard, themed.cardBackground, base) { couiHongguoPalette(themed) }
         val bridged = remember(palette, themed.primary, themed.backgroundWithCard, base) { palette.couiBridgedColorScheme(themed) }
-        CompositionLocalProvider(LocalHongguoPalette provides palette, LocalPosterPalette provides posterPalette) {
+        val detailTone = if (forceDark) DetailTone(
+            dark = dark,
+            background = page.value,
+            card = card.value,
+            ink = themed.labelPrimary,
+            inkSecondary = themed.labelSecondary,
+            inkTertiary = themed.labelTertiary,
+            colors = themed,
+        ) else null
+        CompositionLocalProvider(LocalHongguoPalette provides palette, LocalPosterPalette provides posterPalette,
+            LocalDetailTone provides detailTone) {
             MaterialTheme(colorScheme = bridged, content = content)
         }
     }

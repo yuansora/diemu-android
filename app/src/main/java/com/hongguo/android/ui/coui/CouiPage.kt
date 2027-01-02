@@ -2,6 +2,7 @@
 
 package com.hongguo.android.ui.coui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import com.hongguo.android.LocalNavClearance
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.lazy.LazyListScope
@@ -26,6 +28,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
@@ -33,6 +36,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.basic.COUIScrollBehavior
 import io.github.suqi8.coui.kmp.basic.FabPosition
 import io.github.suqi8.coui.kmp.basic.Scaffold
@@ -102,76 +106,72 @@ fun CouiPageScaffold(
     floatingToolbar: @Composable () -> Unit = {},
     floatingToolbarPosition: ToolbarPosition = ToolbarPosition.BottomCenter,
     backdrop: LayerBackdrop? = rememberPageBackdrop(),
+    /** 第 4 波：吸顶栏用足够不透明的渐变底（不让滚上来的图标 / 文字从标题与头像后透出来重叠）。 */
+    topBarScrim: Boolean = false,
     content: @Composable (CouiPageContentScope) -> Unit,
 ) {
     val overlayNav = LocalNavClearance.current > 0.dp
     val scrollBehavior = COUIScrollBehavior()
     val materialBackdrop = rememberMaterialBackdropProvider(backdrop)
     val popupBlur = rememberPopupMaterialBlur(backdrop)
-    Scaffold(
-        modifier = modifier,
-        contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout).let {
-            if (overlayNav) it.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal) else it
-        },
-        topBar = {
-            // topBarContainer 可以包住顶栏，例如把东西锚到它上面。
-            topBarContainer {
-                CouiPageTopBar(
-                    title = title,
-                    scrollBehavior = scrollBehavior,
-                    backdrop = backdrop,
-                    subtitle = subtitle,
-                    onBack = onBack,
-                    style = topBarStyle,
-                    wide = wide,
-                    actions = actions,
-                    searchState = topBarSearchState,
-                    bottomContent = topBarBottomContent,
-                )
+    // 顶栏、工具栏和弹出层共享页面录制。正文内部仍禁用自采样。
+    CompositionLocalProvider(
+        LocalPageBackdrop provides backdrop,
+        LocalMaterialBackdrop provides materialBackdrop,
+        LocalPopupMaterialBlur provides popupBlur,
+        LocalPanelMaterialBlur provides popupBlur,
+    ) {
+        Scaffold(
+            modifier = modifier,
+            contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout).let {
+                if (overlayNav) it.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal) else it
+            },
+            topBar = {
+                // topBarContainer 可以包住顶栏，例如把东西锚到它上面。
+                topBarContainer {
+                    val scrimColor = COUITheme.colorScheme.backgroundWithCard
+                    Box(if (topBarScrim && backdrop == null) Modifier.fillMaxWidth().background(
+                        Brush.verticalGradient(listOf(scrimColor, scrimColor, scrimColor.copy(alpha = .88f)))) else Modifier) {
+                        CouiPageTopBar(
+                            title = title,
+                            scrollBehavior = scrollBehavior,
+                            backdrop = backdrop,
+                            subtitle = subtitle,
+                            onBack = onBack,
+                            style = topBarStyle,
+                            wide = wide,
+                            actions = actions,
+                            searchState = topBarSearchState,
+                            bottomContent = topBarBottomContent,
+                        )
+                    }
+                }
+            },
+            // 这些槽位在页面录制之外，所以它们的材质可以模糊页面。
+            bottomBar = bottomBar,
+            floatingActionButton = floatingActionButton,
+            floatingActionButtonPosition = floatingActionButtonPosition,
+            floatingToolbar = floatingToolbar,
+            floatingToolbarPosition = floatingToolbarPosition,
+            snackbarHost = { if (snackbarHostState != null) SnackbarHost(state = snackbarHostState) },
+        ) { innerPadding ->
+            val navBottom = if (overlayNav) 0.dp else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            // 在列表布局时再读脚手架的内边距，不要在组合时读：否则列表会比
+            // 收缩中的顶栏慢一帧。
+            val padding = remember(innerPadding, navBottom) { PageContentPadding(innerPadding, navBottom) }
+            val scope = remember(padding, scrollBehavior, backdrop) {
+                CouiPageContentScope(padding, scrollBehavior, backdrop)
             }
-        },
-        // 这些槽位在页面录制之外，所以它们的材质可以模糊页面。
-        bottomBar = {
-            CompositionLocalProvider(
-                LocalPageBackdrop provides backdrop,
-                LocalMaterialBackdrop provides materialBackdrop,
-            ) { bottomBar() }
-        },
-        floatingActionButton = {
-            CompositionLocalProvider(
-                LocalPageBackdrop provides backdrop,
-                LocalMaterialBackdrop provides materialBackdrop,
-            ) { floatingActionButton() }
-        },
-        floatingActionButtonPosition = floatingActionButtonPosition,
-        floatingToolbar = {
-            CompositionLocalProvider(
-                LocalPageBackdrop provides backdrop,
-                LocalMaterialBackdrop provides materialBackdrop,
-            ) { floatingToolbar() }
-        },
-        floatingToolbarPosition = floatingToolbarPosition,
-        snackbarHost = { if (snackbarHostState != null) SnackbarHost(state = snackbarHostState) },
-    ) { innerPadding ->
-        val navBottom = if (overlayNav) 0.dp else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        // 在列表布局时再读脚手架的内边距，不要在组合时读：否则列表会比
-        // 收缩中的顶栏慢一帧。
-        val padding = remember(innerPadding, navBottom) { PageContentPadding(innerPadding, navBottom) }
-        val scope = remember(padding, scrollBehavior, backdrop) {
-            CouiPageContentScope(padding, scrollBehavior, backdrop)
-        }
-        Box(
-            Modifier.fillMaxSize()
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
-                .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
-        ) {
-            CompositionLocalProvider(
-                LocalPageBackdrop provides backdrop,
-                LocalMaterialBackdrop provides null,
-                LocalPopupMaterialBlur provides popupBlur,
-                LocalPanelMaterialBlur provides popupBlur, // COUI 2.3.0：照示例 AppPage.kt:226，库自己开的对话框/底部弹窗也用 COUI 17 模糊
+            Box(
+                Modifier.fillMaxSize()
+                    .nestedScroll(scrollBehavior.nestedScrollConnection)
+                    .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
             ) {
-                content(scope)
+                CompositionLocalProvider(
+                    LocalMaterialBackdrop provides null,
+                ) {
+                    content(scope)
+                }
             }
         }
     }

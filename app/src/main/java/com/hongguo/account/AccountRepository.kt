@@ -522,7 +522,7 @@ class AccountRepository internal constructor(
                 if (requiresLogin(error)) invalidate(g)
                 else state { it.copy(sessionStatus = AccountSessionStatus.NEEDS_VERIFICATION, busy = false,
                     loginDiagnostic = (error as? AccountProtocolException)?.diagnostic,
-                    message = loginFailureMessage(error, "账号验证未完成") + "；已保留本机登录态与片单，可点击重新验证") }
+                    message = loginFailureMessage(error, "账号验证未完成") + "；已保留本机登录态与收藏记录，可点击重新验证") }
             }
         }
     }
@@ -1006,7 +1006,7 @@ class AccountRepository internal constructor(
         mutableState.value = AccountState(phoneRemainingSeconds = ((disk.smsRetryAt - now() + 999) / 1000).coerceAtLeast(0).toInt(),
             localClearFailed = cleared == SessionClear.FAILED,
             message = when (cleared) {
-                SessionClear.SAVED -> "已退出账号，本机游客记录和账号片单保留"
+                SessionClear.SAVED -> "已退出账号，本机游客记录和账号收藏记录保留"
                 SessionClear.ERASED -> "已退出账号。账号资料保存失败，已清除加密登录文件及账号缓存；本机游客记录保留"
                 SessionClear.FAILED -> "已停止账号会话，但本机清除保存失败：原登录文件仍可能存在。请检查存储权限或空间后再次清除，重新启动可能恢复旧登录态"
             })

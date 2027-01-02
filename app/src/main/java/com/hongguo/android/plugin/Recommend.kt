@@ -15,6 +15,7 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import kotlin.math.roundToInt
 
 /*
  * d16（用户 16:35–16:48）：页面管理里单独一组「推荐」（与用户自己的「资源」分开）：Bangumi（动漫）、豆瓣（电影 + 剧集）、
@@ -43,11 +44,36 @@ data class RecItem(
     val genres: List<String> = emptyList(),
     /** d19：豆瓣条目类型 movie / tv（取详情与演员用）。 */
     val mediaType: String = "",
+    /** beta 11：别名 / 原名（Bangumi 的 name / name_cn 等），宽搜兜底与严配用。 */
+    val aliases: List<String> = emptyList(),
+    /** 首页提质（TMDB 列表自带）：热度 popularity，0 = 来源没给（豆瓣 / Bangumi 等）。 */
+    val popularity: Double = 0.0,
+    /** 首页提质（TMDB 列表自带）：票数 vote_count，0 = 来源没给。 */
+    val voteCount: Int = 0,
+    /** 首页提质（TMDB 列表自带）：原始语种 original_language（zh / en / ja / es …），空 = 来源没给。 */
+    val originalLanguage: String = "",
 )
 
-/** d19：推荐详情补充（简介、类型、演员 / 角色）。都来自对应推荐源的真实接口，取不到就空。 */
+/** d19：推荐详情补充（简介、类型、演员 / 角色）。都来自对应推荐源的真实接口，取不到就空。下一包：TMDB 详情额外带高清 backdrop 与 aliases（原名 / 别名，供宽搜严配）。 */
 data class RecPerson(val name: String, val role: String, val avatar: String)
-data class RecDetail(val summary: String = "", val genres: List<String> = emptyList(), val cast: List<RecPerson> = emptyList())
+data class RecDetail(
+    val summary: String = "",
+    val genres: List<String> = emptyList(),
+    val cast: List<RecPerson> = emptyList(),
+    val backdrop: String = "",
+    val aliases: List<String> = emptyList(),
+    /** TMDB 详情：总季数。 */
+    val seasonCount: Int = 0,
+    /** TMDB 详情 next_episode_to_air：如 "S2 E5 · 01-08"；没有为空。 */
+    val nextEpisode: String = "",
+    /** 第 4 波：外部链接小胶囊（TMDB / IMDb，有才显示）。 */
+    val tmdbId: String = "",
+    val imdbId: String = "",
+    /** 第 4.1 刀：透明剧名 Logo（TMDB images.logos，优先中文 / 日文 / 英文）；为空表示没有。 */
+    val logo: String = "",
+    /** 与缩略文案分开保留完整年月日，跨年时不猜年份。 */
+    val nextAirDate: String = "",
+)
 
 /** 豆瓣 card_subtitle「2026 / 美国 英国 / 奇幻 冒险 / 导演 / 演员」→ 类型（第三段）。纯函数。 */
 fun doubanGenres(cardSubtitle: String): List<String> =
@@ -90,8 +116,11 @@ object BangumiRecommend : RecommendProvider {
     override val credit = "番剧信息来自 Bangumi 番组计划"
     private val headers = mapOf("User-Agent" to BangumiClient.UserAgent, "Accept" to "application/json")
 
-    fun fromSubject(s: BangumiSubject) = RecItem(id, s.id.toString(), s.title, s.cover, s.score, s.airDate.take(4), s.platform, s.summary, anime = true,
-        genres = listOf("动画"))
+    fun fromSubject(s: BangumiSubject): RecItem {
+        val aliases = listOf(s.name, s.nameCn).map { it.trim() }.filter { it.isNotEmpty() && it != s.title }.distinct()
+        return RecItem(id, s.id.toString(), s.title, s.cover, s.score, s.airDate.take(4), s.platform, s.summary, anime = true,
+            genres = listOf("动画"), aliases = aliases)
+    }
 
     override fun rows(http: OkHttpClient): List<RecRow> {
         val days = BangumiParser.parseCalendar(http.getText("https://api.bgm.tv/calendar", headers))
@@ -284,7 +313,13 @@ object TvMazeRecommend : RecommendProvider {
 }
 
 // d21：加 B 站榜单与 AniList 动画趋势（见 RecommendMore.kt）。
-val RecommendProviders: List<RecommendProvider> = listOf(BangumiRecommend, DoubanRecommend, TvMazeRecommend, BilibiliRecommend, AniListRecommend)
+// 下一包：加 TMDB（需 local.properties 里的 Token）与 AniList 季度榜（免 Key；见 RecommendOpen.kt）。
+val RecommendProviders: List<RecommendProvider> = listOf(
+    BangumiRecommend, DoubanRecommend, TvMazeRecommend, BilibiliRecommend, AniListRecommend, AniListProvider, TmdbProvider,
+)
+
+/** 某推荐源当前是否可用：TMDB 没有配置 Token 时优雅隐藏（不请求、不出行、不报错）。 */
+fun RecommendProvider.isAvailable(): Boolean = this != TmdbProvider || TmdbProvider.isConfigured
 
 /**
  * d18（用户 2026-12-31「推荐要只有一个 然后里面啥都可以搜到」）：页面管理里只有一个「推荐」。
@@ -304,8 +339,9 @@ object AllRecommend : RecommendProvider {
 fun recommendProvider(id: String): RecommendProvider? =
     if (id == AllRecommend.id) AllRecommend else RecommendProviders.firstOrNull { it.id == id }
 
-/** 某个推荐入口背后实际要请求的数据来源（「推荐」= 三家；老版本存下的单家 id 也按三家处理）。 */
-fun recommendSourcesOf(id: String, blocked: Set<String>): List<RecommendProvider> = RecommendProviders.filter { it.id !in blocked }
+/** 某个推荐入口背后实际要请求的数据来源（「推荐」= 各家；老版本存下的单家 id 也按各家处理）。 */
+fun recommendSourcesOf(id: String, blocked: Set<String>): List<RecommendProvider> =
+    RecommendProviders.filter { it.id !in blocked && it.isAvailable() }
 
 /** 交错合并：每家第 1 行、每家第 2 行……（动漫 / 电影 / 剧集混排，不是一家排完再下一家）。纯函数。 */
 fun <T> interleave(lists: List<List<T>>): List<T> {
@@ -323,12 +359,23 @@ fun mergeRecHomes(homes: Map<String, RecHomeUi>, sources: List<RecommendProvider
     return RecHomeUi(loading = loading, rows = rows, error = if (!loading && rows.isEmpty()) "暂时不可用" else null)
 }
 
-/** 轮播：各家第一行交错取有封面的作品。纯函数。 */
+/**
+ * 轮播：各家第一行交错取有图的中文作品。首页提质：每家优先「带横版 backdrop + 票数 / 热度高」的作品，
+ * 没有热度数据的来源（豆瓣 / Bangumi 等）按原顺序稳定排序。纯函数。
+ */
 fun mergedRecSlides(homes: Map<String, RecHomeUi>, sources: List<RecommendProvider>): List<RecItem> =
     interleave(sources.map { p ->
         homes[p.id]?.rows?.firstOrNull { r -> r.items.any(::isChineseRecItem) }?.items.orEmpty()
-            .filter { it.cover.isNotBlank() && isChineseRecItem(it) }.take(4)
-    })
+            .filter { (it.cover.isNotBlank() || it.backdrop.isNotBlank()) && isChineseRecItem(it) }
+            .withIndex()
+            .sortedWith(compareByDescending<IndexedValue<RecItem>> { it.value.backdrop.isNotBlank() }
+                .thenByDescending { recQualityScore(it.value) }.thenBy { it.index })
+            .map { it.value }.take(4)
+    }).withIndex()
+        // 各家混排后再按质量排一次：带横版剧照 + 高热度（票数 / 评分 / 主流语种）的作品领衔 Hero。
+        .sortedWith(compareByDescending<IndexedValue<RecItem>> { it.value.backdrop.isNotBlank() }
+            .thenByDescending { recQualityScore(it.value) }.thenBy { it.index })
+        .map { it.value }
 
 /**
  * d20（用户 beta 7 真机：轮播和分区里出现 КСТАТИ / Большая Прожарка 这类俄文、英文条目）：片名里有汉字、
@@ -352,6 +399,42 @@ fun isChineseTitle(title: String): Boolean {
 
 fun isChineseRecItem(item: RecItem): Boolean = isChineseTitle(item.title)
 
+/** 首页提质：条目上至少有一张图（竖版海报或横版剧照），无图条目不占推荐位。纯函数。 */
+fun hasRecImage(item: RecItem): Boolean = item.cover.isNotBlank() || item.backdrop.isNotBlank()
+
+/** 首页提质：主流语种（中 / 英 / 日 / 韩）优先，冷门小语种条目不占前排。 */
+private val MainstreamRecLangs = setOf("zh", "en", "ja", "ko")
+
+/**
+ * 推荐首页的质量分（越高越该排前面，满分约 110）。纯函数，不依赖网络：
+ *  - 评分 0–35（8 分 ≈ 28）；
+ *  - 票数置信 0–25（对数曲线：3 票 ≈ 6，2000 票以上满分）——避免「10 分 3 票」的冷门片压过真正热门；
+ *  - 热度 popularity 0–20（100 封顶）；
+ *  - 横版 backdrop +12（Hero 轮播 / 横卡首要素材）、竖版海报 +4；
+ *  - 中文标题 +8；主流语种 +6。
+ */
+fun recQualityScore(item: RecItem): Double {
+    val rating = item.score.coerceIn(0.0, 10.0) / 10.0 * 35.0
+    val votes = if (item.voteCount <= 0) 0.0 else
+        (kotlin.math.ln(item.voteCount + 1.0) / kotlin.math.ln(2001.0)).coerceIn(0.0, 1.0) * 25.0
+    val pop = (item.popularity.coerceAtLeast(0.0) / 100.0).coerceAtMost(1.0) * 20.0
+    val backdrop = if (item.backdrop.isNotBlank()) 12.0 else 0.0
+    val poster = if (item.cover.isNotBlank()) 4.0 else 0.0
+    val zh = if (isChineseTitle(item.title)) 8.0 else 0.0
+    val lang = if (item.originalLanguage.trim().lowercase() in MainstreamRecLangs) 6.0 else 0.0
+    return rating + votes + pop + backdrop + poster + zh + lang
+}
+
+/**
+ * 推荐首页 / 列表的质量重排：默认丢掉完全无图的条目，其余按 [recQualityScore] 降序（同分保持原顺序）。
+ * 只用于首页与 TMDB 列表展示，搜索的相关性排序不经过这里。纯函数。
+ */
+fun rankRecItems(items: List<RecItem>, dropImageless: Boolean = true): List<RecItem> =
+    items.filter { !dropImageless || hasRecImage(it) }
+        .withIndex()
+        .sortedWith(compareByDescending<IndexedValue<RecItem>> { recQualityScore(it.value) }.thenBy { it.index })
+        .map { it.value }
+
 /** 首页底部署名：实际出了内容的那几家。 */
 fun mergedRecCredit(homes: Map<String, RecHomeUi>, sources: List<RecommendProvider>): String =
     sources.filter { p -> homes[p.id]?.rows?.any { it.items.isNotEmpty() } == true }.joinToString("；") { it.credit }
@@ -359,8 +442,11 @@ fun mergedRecCredit(homes: Map<String, RecHomeUi>, sources: List<RecommendProvid
 data class RecHomeUi(val loading: Boolean = true, val rows: List<RecRow> = emptyList(), val error: String? = null)
 data class RecSearchUi(val query: String = "", val loading: Boolean = false, val items: List<RecItem> = emptyList(), val error: String? = null)
 
-/** 推荐源仓库：每个 provider 首页按会话缓存；被限流的 provider 本次启动内标为不可用（页面管理里隐藏）。 */
-class RecommendRepository(private val http: OkHttpClient) {
+/** 推荐源仓库：每个 provider 首页按会话 + 24h 本地磁盘缓存；被限流的 provider 本次启动内标为不可用（页面管理里隐藏）。 */
+class RecommendRepository(
+    private val http: OkHttpClient,
+    private val cache: RecDiskCache = RecDiskCache(null),
+) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _home = MutableStateFlow<Map<String, RecHomeUi>>(emptyMap())
     val home: StateFlow<Map<String, RecHomeUi>> = _home.asStateFlow()
@@ -394,6 +480,8 @@ class RecommendRepository(private val http: OkHttpClient) {
                     BangumiRecommend.id -> BangumiRecommend.detail(http, item)
                     BilibiliRecommend.id -> BilibiliRecommend.detail(http, item)
                     AniListRecommend.id -> RecDetail(summary = item.summary, genres = item.genres)
+                    AniListProvider.id -> RecDetail(summary = item.summary, genres = item.genres, backdrop = item.backdrop, aliases = item.aliases)
+                    TmdbProvider.id -> TmdbProvider.detail(http, item)
                     else -> RecDetail()
                 }
             } catch (e: CancellationException) { throw e }
@@ -407,12 +495,26 @@ class RecommendRepository(private val http: OkHttpClient) {
     fun loadHome(providerId: String, force: Boolean = false) {
         val p = recommendProvider(providerId) ?: return
         if (providerId in _blocked.value) return
+        if (!p.isAvailable()) { _home.update { it + (providerId to RecHomeUi(loading = false)) }; return }
         val cur = _home.value[providerId]
         if (!force && cur != null && cur.error == null && (cur.rows.isNotEmpty())) return
         synchronized(loadingHome) { if (!loadingHome.add(providerId)) return }
+        // 24 小时（86400s）本地结果缓存：新鲜就秒开，不重复请求（防限流）。
+        if (!force) {
+            val cached = cache.get("home:$providerId")?.let { runCatching { recRowsFromJson(it) }.getOrNull() }.orEmpty()
+            if (cached.isNotEmpty()) {
+                _home.update { it + (providerId to RecHomeUi(loading = false, rows = cached)) }
+                synchronized(loadingHome) { loadingHome.remove(providerId) }
+                return
+            }
+        }
         _home.update { it + (providerId to RecHomeUi(loading = true)) }
         scope.launch {
-            val next = try { RecHomeUi(loading = false, rows = p.rows(http)) }
+            val next = try {
+                val rows = p.rows(http)
+                if (rows.isNotEmpty()) cache.put("home:$providerId", recRowsToJson(rows))
+                RecHomeUi(loading = false, rows = rows)
+            }
             catch (e: CancellationException) { throw e }
             catch (e: RateLimited) { _blocked.update { it + providerId }; RecHomeUi(loading = false, error = "暂时不可用") }
             catch (e: Exception) { RecHomeUi(loading = false, error = "推荐加载失败（${e.message ?: "网络错误"}）") }
@@ -421,8 +523,68 @@ class RecommendRepository(private val http: OkHttpClient) {
         }
     }
 
-    fun search(providerId: String, keyword: String) {
-        val p = recommendProvider(providerId) ?: return
+    private val _previews = MutableStateFlow<Map<String, List<RecItem>>>(emptyMap())
+    /** 流媒体平台卡片背景用的真实剧集海报（每个平台前 3 部热门剧集），异步加载、24h 缓存。 */
+    val platformPreviews: StateFlow<Map<String, List<RecItem>>> = _previews.asStateFlow()
+    private var previewsLoaded = false
+
+    /** 启动时后台预取每个流媒体平台前 3 部真实剧集海报（给首页「流媒体平台」叠放卡片做背景）；有缓存先给缓存。 */
+    fun loadPlatformPreviews() {
+        if (!TmdbProvider.isConfigured || previewsLoaded) return
+        previewsLoaded = true
+        scope.launch {
+            TmdbProvider.STREAMING.forEach { platform ->
+                val key = "tmdb_preview:${platform.id}"
+                val cached = cache.get(key)?.let { recRowsFromJson(it).firstOrNull()?.items }.orEmpty()
+                if (cached.isNotEmpty()) { _previews.update { it + (platform.id to cached) }; return@forEach }
+                val items = try { TmdbProvider.discoverPage(http, platform, "tv", 1).items } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyList() }
+                val picks = items.filter { it.cover.isNotBlank() }.take(3)
+                if (picks.isNotEmpty()) {
+                    cache.put(key, recRowsToJson(listOf(RecRow(key, platform.name, picks))))
+                    _previews.update { it + (platform.id to picks) }
+                }
+            }
+        }
+    }
+
+    private fun sourceCacheKey(source: RecSectionSource, page: Int): String = when (source) {
+        is RecSectionSource.TmdbList -> "tmdb_list:${source.defaultMediaType}${source.path.replace('/', '_')}:$page"
+        is RecSectionSource.TmdbPlatformSource -> "tmdb_stream:${source.platform.id}:${source.mediaType}:$page"
+    }
+
+    /**
+     * 某个可翻页分区来源的第 page 页（TMDB 榜单 / 流媒体平台 discover，tv 或 movie）：24h 缓存优先，
+     * 返回当前页条目 + 真实 total_pages。失败 / 无 Token 时返回空页（不崩溃、不抛异常）。
+     */
+    suspend fun sourcePage(source: RecSectionSource, page: Int): RecPage = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val p = page.coerceAtLeast(1)
+        val key = sourceCacheKey(source, p)
+        cache.get(key)?.let { text -> recPageFromJson(text)?.let { return@withContext it } }
+        val title = when (source) {
+            is RecSectionSource.TmdbList -> "TMDB"
+            is RecSectionSource.TmdbPlatformSource -> source.platform.name
+        }
+        val result = try {
+            when (source) {
+                is RecSectionSource.TmdbList -> TmdbProvider.listPage(http, source.path, source.defaultMediaType, p)
+                is RecSectionSource.TmdbPlatformSource -> TmdbProvider.discoverPage(http, source.platform, source.mediaType, p)
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (e: RateLimited) { _blocked.update { it + TmdbProvider.id }; RecPage(page = p, totalPages = p, failed = true) }
+        catch (e: Exception) { RecPage(page = p, totalPages = p, failed = true) }
+        if (result.items.isNotEmpty()) cache.put(key, recPageToJson(key, title, result))
+        result
+    }
+
+    /** 流媒体平台片单第 page 页（可指定 mediaType = "tv" / "movie"）；与 [sourcePage] 同一套 24h 缓存。 */
+    suspend fun platformItems(platform: TmdbPlatform, page: Int = 1, mediaType: String = platform.mediaType): RecPage =
+        sourcePage(RecSectionSource.TmdbPlatformSource(platform, mediaType), page)
+
+    /** 流媒体平台片单第一页（TMDB discover tv）：旧调用方兼容，等价于 [platformItems] 第 1 页。 */
+    suspend fun streamingItems(platform: TmdbPlatform): List<RecItem> =
+        platformItems(platform, 1, "tv").items
+
+    fun search(providerId: String, keyword: String) {        val p = recommendProvider(providerId) ?: return
         val k = keyword.trim()
         searchJobs.remove(providerId)?.cancel()
         if (k.isEmpty()) { _search.update { it - providerId }; return }
@@ -438,12 +600,57 @@ class RecommendRepository(private val http: OkHttpClient) {
             _search.update { if (it[providerId]?.query == k) it + (providerId to next) else it }
         }
     }
+
+    // ---------------- 猜你喜欢（本地观看 / 收藏 → TMDB 推荐） ----------------
+
+    private val _guess = MutableStateFlow<List<RecItem>>(emptyList())
+    val guess: StateFlow<List<RecItem>> = _guess.asStateFlow()
+    private var guessJob: Job? = null
+    private var guessKey: String = ""
+
+    /**
+     * 根据本地收藏 / 观看历史的片名拉取「猜你喜欢」（TMDB 搜索 + /recommendations，最多 3 个种子）。
+     * 没有任何本地记录时清空并隐藏；同一种子不重复请求；未配置 TMDB 时也隐藏（不报错）。
+     */
+    fun loadGuess(favoriteTitles: List<String>, historyTitles: List<String>) {
+        val seeds = GuessYouLike.seeds(favoriteTitles, historyTitles)
+        val key = seeds.joinToString("|")
+        if (key == guessKey) return
+        guessKey = key
+        guessJob?.cancel()
+        if (seeds.isEmpty() || !TmdbProvider.isConfigured) { _guess.value = emptyList(); return }
+        if (seeds.isEmpty()) { _guess.value = emptyList(); return }
+        guessJob = scope.launch {
+            val out = ArrayList<RecItem>()
+            for (seed in seeds.take(3)) {
+                try {
+                    val hit = TmdbProvider.searchFirst(http, seed) ?: continue
+                    out += TmdbProvider.recommendationsFor(http, hit)
+                } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+            }
+            val exclude = GuessYouLike.watchedKeys(favoriteTitles, historyTitles)
+            _guess.value = GuessYouLike.rankAndFilter(out, exclude, 12)
+        }
+    }
+
+    /** 清空「猜你喜欢」（无本地记录时用，保证整块完全不显示）。 */
+    fun clearGuess() {
+        guessJob?.cancel()
+        guessKey = ""
+        _guess.value = emptyList()
+    }
 }
 
 
 // ---------------- d19：推荐首页分区（照卡皮巴拉播放器录屏的顺序） ----------------
 
-enum class RecSectionStyle { RANKED, WIDE, CALENDAR, FEATURE, CATEGORIES }
+enum class RecSectionStyle { RANKED, WIDE, CALENDAR, FEATURE, CATEGORIES, POSTER_STACK }
+
+/** 可继续翻页的列表来源（TMDB 榜单 / 流媒体平台 discover，可切 tv 或 movie）。没有 source 的分区只有首页那一页。 */
+sealed interface RecSectionSource {
+    data class TmdbList(val path: String, val defaultMediaType: String = "movie") : RecSectionSource
+    data class TmdbPlatformSource(val platform: TmdbPlatform, val mediaType: String = "tv") : RecSectionSource
+}
 
 /** 推荐首页的一个分区。[days] 只有追番日历用（周一…周日），[categories] 只有「按分类浏览」用（类型 → 作品）。 */
 data class RecSection(
@@ -453,6 +660,8 @@ data class RecSection(
     val items: List<RecItem>,
     val days: List<RecRow> = emptyList(),
     val categories: List<Pair<String, List<RecItem>>> = emptyList(),
+    /** 可翻页来源：列表页触底加载下一页（TMDB 真实 total_pages）；null = 只有这一页。 */
+    val source: RecSectionSource? = null,
 )
 
 private fun normTitle(t: String) = t.lowercase().filter { it.isLetterOrDigit() }
@@ -476,16 +685,33 @@ fun recSections(homes: Map<String, RecHomeUi>, sources: List<RecommendProvider>)
     // d21：B 站榜单（中文标题）与 AniList 动画趋势（已换成 Bangumi 中文名）。
     val bili = rows(BilibiliRecommend.id).associateBy { it.key }
     fun b(key: String) = zh(bili[key]?.items.orEmpty())
-    val aniList = zh(rows(AniListRecommend.id).flatMap { it.items })
+    val aniList = (zh(rows(AniListRecommend.id).flatMap { it.items }) + zh(rows(AniListProvider.id).flatMap { it.items }))
+        .distinctBy { normTitle(it.title) }
+    // 下一包：TMDB（Token 配置后才有行）——今日 / 本周热门、正在热映、高分佳作、热门剧集。
+    val tmdb = rows(TmdbProvider.id).associateBy { it.key }
+    fun t(key: String) = zh(tmdb[key]?.items.orEmpty())
+    val tmdbWeek = t("tmdb_trending_week")
+    val tmdbDay = t("tmdb_trending_day")
+    val tmdbNow = t("tmdb_now_playing")
+    val tmdbTop = t("tmdb_top_rated")
+    val tmdbTv = t("tmdb_popular_tv")
     val out = ArrayList<RecSection>()
-    fun add(key: String, title: String, style: RecSectionStyle, items: List<RecItem>) {
-        if (items.isNotEmpty()) out += RecSection(key, title, style, items)
+    fun add(key: String, title: String, style: RecSectionStyle, items: List<RecItem>, source: RecSectionSource? = null) {
+        if (items.isNotEmpty()) out += RecSection(key, title, style, items, source = source)
     }
-    add("trend_tv", "热门剧集趋势", RecSectionStyle.RANKED, tv.take(10).ifEmpty { b("bili_tv").take(10) })
-    add("trend_movie", "热门电影趋势", RecSectionStyle.RANKED, movie.take(10).ifEmpty { b("bili_movie").take(10) })
+    add("trend_tv", "热门剧集趋势", RecSectionStyle.RANKED, tv.take(10).ifEmpty { b("bili_tv").take(10) }.ifEmpty { tmdbTv },
+        if (tv.isEmpty() && b("bili_tv").isEmpty()) RecSectionSource.TmdbList("/tv/popular", "tv") else null)
+    add("trend_movie", "热门电影趋势", RecSectionStyle.RANKED, movie.take(10).ifEmpty { b("bili_movie").take(10) }.ifEmpty { tmdbNow },
+        if (movie.isEmpty() && b("bili_movie").isEmpty()) RecSectionSource.TmdbList("/movie/now_playing", "movie") else null)
     add("trend_anime", "全球动画趋势", RecSectionStyle.RANKED, aniList.take(10))
-    add("hot_tv", "热门剧集", RecSectionStyle.WIDE, tv.drop(10).ifEmpty { tvMaze })
+    // TMDB 分区保留整页（20 条）：标题「>」进完整列表时以这一页为第 1 页，触底从 page=2 接着翻。
+    add("tmdb_week", "本周热门", RecSectionStyle.RANKED, tmdbWeek, RecSectionSource.TmdbList("/trending/all/week", "movie"))
+    add("tmdb_today", "今日热门", RecSectionStyle.WIDE, tmdbDay, RecSectionSource.TmdbList("/trending/all/day", "movie"))
+    add("hot_tv", "热门剧集", RecSectionStyle.WIDE, tv.drop(10).ifEmpty { tvMaze }.ifEmpty { tmdbTv },
+        if (tv.drop(10).isEmpty() && tvMaze.isEmpty()) RecSectionSource.TmdbList("/tv/popular", "tv") else null)
     add("hot_movie", "热门电影", RecSectionStyle.WIDE, movie.drop(10))
+    add("tmdb_now", "热映", RecSectionStyle.WIDE, tmdbNow, RecSectionSource.TmdbList("/movie/now_playing", "movie"))
+    add("tmdb_top", "高分", RecSectionStyle.POSTER_STACK, tmdbTop, RecSectionSource.TmdbList("/movie/top_rated", "movie"))
     add("hot_anime", "热门动画", RecSectionStyle.WIDE, anime.ifEmpty { b("bili_anime") })
     add("bili_anime", "番剧热播榜", RecSectionStyle.WIDE, b("bili_anime"))
     add("hot_guochuang", "热门国创", RecSectionStyle.WIDE, b("bili_guochuang"))
@@ -494,7 +720,8 @@ fun recSections(homes: Map<String, RecHomeUi>, sources: List<RecommendProvider>)
     if (bgm.isNotEmpty()) out += RecSection("calendar", "追番日历", RecSectionStyle.CALENDAR, zh(bgm.flatMap { it.items }.distinctBy { it.id }), days = bgm)
     add("variety", "热门综艺", RecSectionStyle.FEATURE, zh(db["db_show"]?.items.orEmpty()).ifEmpty { b("bili_show") })
     val all = (tv + movie + zh(db["db_domestic"]?.items.orEmpty()) + zh(db["db_global"]?.items.orEmpty()) + zh(db["db_show"]?.items.orEmpty()) + anime + tvMaze +
-        b("bili_anime") + b("bili_guochuang") + b("bili_tv") + b("bili_movie") + aniList)
+        b("bili_anime") + b("bili_guochuang") + b("bili_tv") + b("bili_movie") + aniList +
+        tmdbWeek + tmdbDay + tmdbNow + tmdbTop + tmdbTv)
         .distinctBy { "${it.providerId}:${it.id}" }
     val byGenre = LinkedHashMap<String, MutableList<RecItem>>()
     all.forEach { item -> item.genres.forEach { g -> byGenre.getOrPut(g) { ArrayList() }.add(item) } }
@@ -503,8 +730,11 @@ fun recSections(homes: Map<String, RecHomeUi>, sources: List<RecommendProvider>)
     return out
 }
 
+/** 一家评分：来源 id、显示名、原始分。 */
+data class RecRating(val providerId: String, val name: String, val score: Double)
+
 /** 某作品在已读到的各家数据里的评分（同名同年才算同一部），有几家给几家，不造数据。纯函数。 */
-fun recRatings(item: RecItem, homes: Map<String, RecHomeUi>): List<Pair<String, Double>> {
+fun recRatingList(item: RecItem, homes: Map<String, RecHomeUi>): List<RecRating> {
     val key = normTitle(item.title)
     val out = LinkedHashMap<String, Double>()
     if (item.score > 0) out[item.providerId] = item.score
@@ -514,5 +744,28 @@ fun recRatings(item: RecItem, homes: Map<String, RecHomeUi>): List<Pair<String, 
             normTitle(it.title) == key && it.score > 0 && (item.year.isBlank() || it.year.isBlank() || it.year == item.year)
         }?.let { out[pid] = it.score }
     }
-    return out.map { (pid, score) -> (recommendProvider(pid)?.name ?: pid) to score }
+    return out.map { (pid, score) -> RecRating(pid, recommendProvider(pid)?.name ?: pid, score) }
+}
+
+fun recRatings(item: RecItem, homes: Map<String, RecHomeUi>): List<Pair<String, Double>> =
+    recRatingList(item, homes).map { it.name to it.score }
+
+/**
+ * 评分显示文字：TMDB 按录屏里的百分比写法（7.2 → 72%），Bangumi / 豆瓣 / TVmaze 等保留一位小数（8.3）。
+ * 只用真实读到的分数，不造数据。纯函数。
+ */
+fun recRatingText(providerId: String, score: Double): String =
+    if (providerId == TmdbProvider.id) "${(score * 10).roundToInt().coerceIn(0, 100)}%" else "%.1f".format(score)
+
+/** 首页「片单列表」聚合大卡的作品：把横图 / 竖图 / 榜单分区交错取（热映 / 高分 / 热门混排），去重后最多 [limit] 部。纯函数。 */
+fun recPlaylistItems(sections: List<RecSection>, limit: Int = 20): List<RecItem> = interleave(
+    sections.filter { it.style == RecSectionStyle.WIDE || it.style == RecSectionStyle.POSTER_STACK || it.style == RecSectionStyle.RANKED }
+        .map { sec -> sec.items.filter { it.cover.isNotBlank() || it.backdrop.isNotBlank() } }
+).distinctBy { "${it.providerId}:${it.id}" }.take(limit)
+
+/** 片单大卡的副标类别：动画过半写「动画」，电影过半写「电影」，其余写「剧集」。纯函数。 */
+fun recPlaylistKind(items: List<RecItem>): String = when {
+    items.isNotEmpty() && items.count { it.anime } > items.size / 2 -> "动画"
+    items.isNotEmpty() && items.count { it.mediaType == "movie" } > items.size / 2 -> "电影"
+    else -> "剧集"
 }

@@ -61,6 +61,16 @@ internal object DiemuPrefs {
     private var prefs: SharedPreferences? = null
 
     var appTint by mutableStateOf(true); private set
+    /** 第 3 波（隐私）：无痕模式开启时不再写入本机观看历史 / 搜索历史。 */
+    var incognito by mutableStateOf(false); private set
+    /** 第 3 波（外观）：深色模式下背景用 OLED 纯黑 #000000。 */
+    var oledBlack by mutableStateOf(false); private set
+    /** 第 3 波（流量）：省流量模式：跳过下一集预加载并降低海报解码尺寸。 */
+    var dataSaver by mutableStateOf(false); private set
+    /** 第 3 波（隐私）：应用锁（生物识别 / 设备锁屏凭据）。 */
+    var appLock by mutableStateOf(false); private set
+    /** 第 3 波（片库）：隐藏的作品 id 集合（继续观看列表不显示，可在隐藏列表恢复）。 */
+    var hiddenWorks by mutableStateOf<Set<String>>(emptySet()); private set
     var tintStrength by mutableStateOf(TintStrength.STANDARD); private set
     var homeLayout by mutableStateOf(HomeLayout.Default); private set
     var carouselAuto by mutableStateOf(true); private set
@@ -86,6 +96,11 @@ internal object DiemuPrefs {
         posterSize = PosterSize.entries.firstOrNull { it.key == p.getString("diemu_poster_size", null) } ?: PosterSize.MEDIUM
         navHideOnScroll = p.getBoolean("diemu_nav_hide", true)
         hideStatusBar = p.getBoolean("diemu_hide_status_bar", false)
+        incognito = p.getBoolean("diemu_incognito", false)
+        oledBlack = p.getBoolean("diemu_oled_black", false)
+        dataSaver = p.getBoolean("diemu_data_saver", false)
+        appLock = p.getBoolean("diemu_app_lock", false)
+        hiddenWorks = HiddenWorksCodec.decode(p.getString("diemu_hidden_works", null))
         p.all.keys.filter { it.startsWith("diemu_page_") }.forEach { k ->
             PageConfig.decode(p.getString(k, null))?.let { pageConfigs[k.removePrefix("diemu_page_")] = it }
         }
@@ -116,6 +131,43 @@ internal object DiemuPrefs {
     fun updateCarouselSeconds(v: Int) { carouselSeconds = v; edit { putInt("diemu_carousel_seconds", v) } }
     fun updatePosterSize(v: PosterSize) { posterSize = v; edit { putString("diemu_poster_size", v.key) } }
     fun updateNavHideOnScroll(v: Boolean) { navHideOnScroll = v; edit { putBoolean("diemu_nav_hide", v) } }
+    fun updateIncognito(v: Boolean) { incognito = v; edit { putBoolean("diemu_incognito", v) } }
+    fun updateOledBlack(v: Boolean) { oledBlack = v; edit { putBoolean("diemu_oled_black", v) } }
+    fun updateDataSaver(v: Boolean) { dataSaver = v; edit { putBoolean("diemu_data_saver", v) } }
+    fun updateAppLock(v: Boolean) { appLock = v; edit { putBoolean("diemu_app_lock", v) } }
+
+    fun isHidden(key: String): Boolean = key.isNotBlank() && key in hiddenWorks
+    fun hideWork(key: String) {
+        if (key.isBlank() || key in hiddenWorks) return
+        hiddenWorks = hiddenWorks + key
+        edit { putString("diemu_hidden_works", HiddenWorksCodec.encode(hiddenWorks)) }
+    }
+    fun unhideWork(key: String) {
+        if (key !in hiddenWorks) return
+        hiddenWorks = hiddenWorks - key
+        edit { putString("diemu_hidden_works", HiddenWorksCodec.encode(hiddenWorks)) }
+    }
+    fun clearHiddenWorks() {
+        hiddenWorks = emptySet()
+        edit { remove("diemu_hidden_works") }
+    }
+}
+
+/** 隐藏作品的存盘编码：JSON 字符串数组（坏数据安全回落为空）。纯函数。 */
+internal object HiddenWorksCodec {
+    fun encode(keys: Set<String>): String {
+        val arr = org.json.JSONArray()
+        keys.filter { it.isNotBlank() }.sorted().forEach { arr.put(it) }
+        return arr.toString()
+    }
+
+    fun decode(raw: String?): Set<String> {
+        if (raw.isNullOrBlank()) return emptySet()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optString(it, "").takeIf(String::isNotBlank) }.toSet()
+        }.getOrDefault(emptySet())
+    }
 }
 
 /** 首页全局取色的种子。d11：= 首页轮播当前停住的那一页（用户要求「别的页面随轮播图变化」）；离开首页保留最后一张。 */

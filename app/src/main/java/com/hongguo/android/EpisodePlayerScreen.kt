@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import io.github.suqi8.coui.kmp.utils.rememberCOUIFlingBehavior
 import com.hongguo.android.ui.couiClickable
 import io.github.suqi8.coui.kmp.anim.COUIMoveEaseEasing
 import io.github.suqi8.coui.kmp.anim.COUIEaseEasing
@@ -86,7 +87,6 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -121,8 +121,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -152,6 +150,7 @@ import com.hongguo.android.danmaku.DanmakuOverlay
 import com.hongguo.android.danmaku.DanmakuPrefs
 import androidx.media3.common.Player
 import io.github.suqi8.coui.kmp.basic.Button
+import io.github.suqi8.coui.kmp.basic.Chip
 import io.github.suqi8.coui.kmp.basic.SnackbarDuration
 import io.github.suqi8.coui.kmp.basic.SnackbarHost
 import io.github.suqi8.coui.kmp.basic.SnackbarHostState
@@ -164,7 +163,6 @@ import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.IntentSliderPlaybackState
 import io.github.suqi8.coui.kmp.basic.RollingNumber
 import io.github.suqi8.coui.kmp.basic.ProgressIndicatorDefaults
-import io.github.suqi8.coui.kmp.basic.Surface
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
@@ -1458,6 +1456,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     // 的窗口行为一致，包括会透出系统栏）。播放器也没有录进背景层的祖先，模糊接线退回
     // 不透明底色 PlayerPanelColor；Window 变体本来就不能用页面背景层模糊。
     WindowBottomSheet(show = active && showEpisodes && !landscape, onDismissRequest = { showEpisodes = false },
+        enablePullUp = false,
         showDragHandle = true) {
         CompositionLocalProvider(LocalContentColor provides COUITheme.colorScheme.labelOnColor) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
@@ -1473,6 +1472,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
 
     // 原来 scrimColor = Transparent：弹幕设置时画面不压暗。WindowBottomSheet 用 enableWindowDim = false 对应。
     WindowBottomSheet(show = active && showDanmaku && !landscape, onDismissRequest = { showDanmaku = false },
+        enablePullUp = false,
         enableWindowDim = false, showDragHandle = true) {
         CompositionLocalProvider(LocalContentColor provides COUITheme.colorScheme.labelOnColor) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
@@ -1484,6 +1484,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
 
     // 「更多」面板（上游 PlayerMoreSheet 的内容，外壳用 COUI WindowBottomSheet；调弹幕时不压暗画面）。
     WindowBottomSheet(show = active && showMore && !landscape, onDismissRequest = dismissMore,
+        enablePullUp = false,
         enableWindowDim = moreSubview != PlayerMoreSubview.DANMAKU, showDragHandle = true) {
         CompositionLocalProvider(LocalContentColor provides COUITheme.colorScheme.labelOnColor) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).navigationBarsPadding()) {
@@ -1746,27 +1747,23 @@ private fun PlayerEpisodeRanges(episodes: List<Episode>, selected: Int, grid: La
                 it.index == activeRange && it.offset >= layout.viewportStartOffset && it.offset + it.size <= layout.viewportEndOffset
             }) tabs.scrollToItem(activeRange)
     }
-    LazyRow(Modifier.fillMaxWidth().testTag("player_episode_ranges"), state = tabs,
+    LazyRow(flingBehavior = rememberCOUIFlingBehavior(), modifier = Modifier.fillMaxWidth().testTag("player_episode_ranges"), state = tabs,
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items(episodes.lastIndex / PlayerEpisodeRangeSize + 1) { range ->
             val start = range * PlayerEpisodeRangeSize
             val end = minOf(start + PlayerEpisodeRangeSize - 1, episodes.lastIndex)
             val active = range == activeRange
-            Box(
-                Modifier.testTag("player_episode_range_$range")
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (active) COUITheme.colorScheme.primary else Color.Transparent)
-                    .quietSelectable(active) {
-                        target = start
-                        scope.launch { grid.scrollToItem(start) }
-                    }
-                    .heightIn(min = 36.dp).padding(horizontal = 12.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("${episodes[start].index}-${episodes[end].index}",
-                    style = COUITheme.textStyles.bodyS.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Medium),
-                    color = COUITheme.colorScheme.labelOnColor.copy(alpha = if (active) 1f else .75f), maxLines = 1)
-            }
+            Chip(
+                selected = active,
+                label = "${episodes[start].index}-${episodes[end].index}",
+                onClick = {
+                    target = start
+                    scope.launch { grid.scrollToItem(start) }
+                },
+                minHeight = 40.dp,
+                cornerRadius = 20.dp,
+                modifier = Modifier.testTag("player_episode_range_$range"),
+            )
         }
     }
 }
@@ -1806,33 +1803,31 @@ internal fun EpisodeChooser(detail: DramaDetail, selected: Int, modifier: Modifi
             style = COUITheme.textStyles.bodyXS,
             color = COUITheme.colorScheme.labelOnColor.copy(alpha = .65f)
         )
-        val grid = key(detail.id, selected) { rememberLazyGridState(initialFirstVisibleItemIndex = (selected / 5) * 5) }
+        // 三列和五列都能整分每个 30 集分段，切段后首集始终位于行首。
+        val hasStills = remember(detail.episodes) { detail.episodes.any { it.cover.isNotBlank() } }
+        val columns = if (hasStills) 3 else 5
+        val grid = key(detail.id, selected, columns) {
+            rememberLazyGridState(initialFirstVisibleItemIndex = (selected / columns) * columns)
+        }
         // 上游：超过 30 集时顶部加「1-30 / 31-60 …」分段，点按只滚动网格、不切集。
         if (detail.episodes.size > PlayerEpisodeRangeSize) PlayerEpisodeRanges(detail.episodes, selected, grid)
-        CouiLazyVerticalGrid(columns = GridCells.Fixed(5), state = grid,
+        CouiLazyVerticalGrid(columns = GridCells.Fixed(columns), state = grid,
             modifier = (if (maxGridHeight != null) Modifier.heightIn(max = maxGridHeight) else Modifier.weight(1f, fill = false))
                 .fillMaxWidth().testTag("player_episode_list"),
             horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             itemsIndexed(detail.episodes, key = { _, episode -> episode.id }) { index, episode ->
                 val isCached = episode.id in downloadedEpisodeIds
                 val playing = index == selected
-                Surface(onClick = { onChoose(index) },
-                    color = if (playing) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelOnColor.copy(alpha = .08f), shape = CircleShape,
-                    modifier = Modifier.height(44.dp).testTag("player_episode_$index")
-                        .semantics {
-                            this.selected = playing
-                            if (isCached) stateDescription = "已缓存"
-                        }) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("${episode.index}",
-                            style = COUITheme.textStyles.bodyM,
-                            color = COUITheme.colorScheme.labelOnColor
-                        )
-                        // 已下载的集：右上角一个小圆点（上游同款语义，颜色走 COUI）。
-                        if (isCached) Box(Modifier.align(Alignment.TopEnd).padding(top = 6.dp, end = 10.dp).size(6.dp)
-                            .clip(CircleShape).background(if (playing) COUITheme.colorScheme.labelOnColor else COUITheme.colorScheme.primary))
-                    }
-                }
+                EpisodeGridTile(
+                    episode = episode,
+                    selected = playing,
+                    cached = isCached,
+                    onClick = { onChoose(index) },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                        .then(if (hasStills) Modifier.aspectRatio(16f / 9f) else Modifier)
+                        .testTag("player_episode_$index"),
+                    overVideo = true,
+                )
             }
         }
     }

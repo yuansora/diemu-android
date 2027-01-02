@@ -94,11 +94,16 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, @Suppr
     val source = home.current
     val sourceKey = source.encode()
     val isDrama = source.kind == HomeSourceKind.DRAMA
+    // 影视、动漫与推荐共用本地输入状态。输入内容不交给短剧联想接口。
+    var pluginInput by rememberSaveable(sourceKey) { mutableStateOf(state.query) }
     var pluginQuery by rememberSaveable(sourceKey) { mutableStateOf("") }
-    LaunchedEffect(state.query) { if (state.query.isBlank()) pluginQuery = "" }
-    val submit = {
+    val submit: (String) -> Unit = { text ->
         keyboard?.hide(); focus.clearFocus()
-        if (isDrama) model.search() else pluginQuery = state.query.trim()
+        if (isDrama) model.pickSuggestion(text)
+        else {
+            pluginInput = text.trim()
+            pluginQuery = pluginInput
+        }
     }
     val close = { keyboard?.hide(); focus.clearFocus(); model.closeSearch() }
     // COUI 第二十四轮：系统返回改由页面栈 NavDisplay 统一处理（预测性返回跟手），页内不再另挂 BackHandler。
@@ -108,7 +113,7 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, @Suppr
         model.openDramaShared(card)
     }
     val list = rememberLazyListState()
-    val pickKeyword: (String) -> Unit = { keyboard?.hide(); focus.clearFocus(); model.pickSuggestion(it) }
+    val pickKeyword = submit
     // 上游 b9bd7f9：联想词插入列表顶部会让 LazyColumn 保持原锚点、内容看起来下移；出现时回到顶部。
     // 上游 #92：只在联想词“新出现”时回顶，记住显示状态，从详情返回时不覆盖已恢复的滚动位置。
     val showSuggestions = isDrama && state.suggestions.isNotEmpty() && !state.searching
@@ -134,13 +139,19 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, @Suppr
         topBarSearchState = searchState,
         topBarBottomContent = {
             TopAppBarSearchBar(
-                query = state.query,
-                onQueryChange = model::updateQuery,
+                query = if (isDrama) state.query else pluginInput,
+                onQueryChange = { value ->
+                    if (isDrama) model.updateQuery(value)
+                    else {
+                        pluginInput = value
+                        if (value.isBlank()) pluginQuery = ""
+                    }
+                },
                 expanded = searching,
                 onExpandedChange = { if (it) searching = true else close() },
                 cancelText = "取消",
                 modifier = Modifier.testTag("search_input"),
-                onSearch = { submit() },
+                onSearch = submit,
                 // d15：占位文字写明当前在哪个源里搜（名称跟页面管理里的自定义名称一致）。
                 label = "在「${home.currentName}」中搜索",
             )
@@ -164,7 +175,12 @@ internal fun SearchScreen(state: HongguoUiState, model: HongguoViewModel, @Suppr
                         }
                     }
                     if (searchedBlank && !showSuggestions) {
-                        // d15：没搜的时候只显示这个源最近点开过的视频封面（原「大家都在看」/ 关键词 chip 去掉）。
+                        // 第 3 波：本地搜索历史（一键清空、受无痕模式控制）+ 热搜标签（TMDB / Bangumi 热门词条）。
+                        if (state.searchHistory.isNotEmpty()) item(key = "search_history") {
+                            SearchHistorySection(state.searchHistory, pickKeyword, model::removeSearchHistory, model::clearSearchHistory)
+                        }
+                        item(key = "search_hot") { HotSearchSection(pickKeyword) }
+                        // d15：这个源最近点开过的视频封面。
                         item(key = "search_recents_$sourceKey") { SearchRecentSection(sourceKey, source.kind, model) }
                     } else if (isDrama) {
                         if (state.searching || state.searchedQuery.isNotEmpty()) item { SearchStatus(state, home.currentName) }
@@ -406,6 +422,27 @@ private fun SearchHistorySection(
             history.forEach { term ->
                 Chip(selected = false, onClick = { onPick(term) }, label = term,
                     onClose = { onRemove(term) }, modifier = Modifier.testTag("search_history_$term"))
+            }
+        }
+    }
+}
+
+/** 第 3 波：热搜标签（推荐页 TMDB / Bangumi 热门词条；未加载时用本地兜底热词）。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HotSearchSection(onPick: (String) -> Unit) {
+    val context = LocalContext.current
+    val vod = remember(context) { com.hongguo.android.plugin.VodRepository.get(context) }
+    val homes by vod.recommend.home.collectAsStateWithLifecycle()
+    val terms = remember(homes) { HotSearch.fromHomes(homes) }
+    Column(Modifier.fillMaxWidth().testTag("search_hot"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("热搜", color = COUITheme.colorScheme.labelPrimary,
+            style = COUITheme.textStyles.headlineXS.copy(fontWeight = FontWeight.Bold))
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            terms.forEach { term ->
+                Chip(selected = false, onClick = { onPick(term) }, label = term,
+                    modifier = Modifier.testTag("search_hot_$term"))
             }
         }
     }

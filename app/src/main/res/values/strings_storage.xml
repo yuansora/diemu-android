@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="storage_title">缓存管理</string>
+    <string name="storage_usage">缓存占用</string>
+    <string name="storage_usage_total">当前缓存占用</string>
+    <string name="storage_categories">分类明细</string>
+    <string name="storage_measuring">计算中…</string>
+    <string name="storage_unknown">未知</string>
+    <string name="storage_measure_failed">无法计算缓存大小，请重试。</string>
+    <string name="storage_clear_failed">清理中断，请重新计算缓存大小。</string>
+    <string name="storage_retry">重新计算</string>
+    <string name="storage_clear_all">清除全部缓存</string>
+    <string name="storage_clear_available">清理可用缓存</string>
+    <string name="storage_update_in_progress">更新包下载中，暂不清理</string>
+    <string name="storage_clearing">正在清理缓存…</string>
+    <string name="storage_empty">暂无缓存</string>
+    <string name="storage_clear">清理</string>
+    <string name="storage_none">无缓存</string>
+    <string name="storage_released">已释放 %1$s</string>
+    <string name="storage_released_except_update">已释放 %1$s，已跳过正在下载的更新包。</string>
+    <string name="storage_no_release">未释放空间，部分缓存可能正在使用。</string>
+    <string name="storage_image">图片</string>
+    <string name="storage_image_title">图片缓存</string>
+    <string name="storage_image_summary">封面与剧照图片</string>
+    <string name="storage_api">接口</string>
+    <string name="storage_api_title">接口缓存</string>
+    <string name="storage_api_summary">搜索与详情请求缓存</string>
+    <string name="storage_download">下载</string>
+    <string name="storage_download_title">下载缓存</string>
+    <string name="storage_download_summary">离线缓存临时文件</string>
+    <string name="storage_other">其他</string>
+    <string name="storage_other_title">其他缓存</string>
+    <string name="storage_other_summary">视频缓冲与更新安装包</string>
+    <string name="storage_other_downloading">仅清理视频缓冲，保留下载中的更新包</string>
+</resources>

@@ -1,7 +1,7 @@
 {
     "api": "9",
     "type": "anime",
-    "name": "MiliMili",
+    "name": "囧次元",
     "author": "氦喵",
     "version": "1.1",
     "muliSources": false,
@@ -10,92 +10,29 @@
     "usePost": false,
     "useLegacyParser": false,
     "adBlocker": false,
-    "directConnection": false,
-    "baseURL": "https://milimili.moe",
+    "directConnection": true,
+    "baseURL": "https://www.jcydm1.com",
     "userAgent": "",
+    "referer": "",
     "searchMode": "api",
     "searchApiConfig": {
         "request": {
-            "method": "POST",
-            "url": "https://milimili.moe/milimili.platform.v1.PlatformService/SearchVideos",
-            "headers": {
-                "Connect-Protocol-Version": "1"
+            "method": "GET",
+            "url": "https://www.jcydm1.com/index.php/ajax/suggest",
+            "headers": {},
+            "query": {
+                "mid": "1",
+                "wd": "@keyword"
             },
-            "query": {},
-            "bodyType": "json",
-            "body": {
-                "query": "@keyword",
-                "limit": 50,
-                "sectionSlug": "",
-                "contentType": "pgc"
-            }
+            "bodyType": "none"
         },
-        "listPath": "$.videos[*]",
-        "namePath": "$.title",
-        "sourcePath": "$.shortId"
+        "listPath": "$.list[*]",
+        "namePath": "$.name",
+        "sourcePath": "$.id",
+        "sourceTemplate": "https://www.jcydm1.com/index.php/vod/detail/id/@source.html"
     },
-    "chapterMode": "api",
-    "chapterApiConfig": {
-        "request": {
-            "method": "POST",
-            "url": "https://milimili.moe/milimili.platform.v1.PlatformService/GetBangumi",
-            "headers": {
-                "Connect-Protocol-Version": "1"
-            },
-            "query": {},
-            "bodyType": "json",
-            "body": {
-                "shortId": "@source"
-            }
-        },
-        "format": "nested",
-        "roadsPath": "",
-        "roadNamePath": "",
-        "episodesPath": "$.episodes[*]",
-        "episodeNamePath": "$.episodeLabel",
-        "episodeUrlPath": "$.ep",
-        "playVariables": {
-            "ep": "$.episode.ep"
-        },
-        "play": {
-            "request": {
-                "method": "POST",
-                "url": "https://milimili.moe/milimili.platform.v1.PlatformService/GetEpisode",
-                "headers": {
-                    "Connect-Protocol-Version": "1"
-                },
-                "query": {},
-                "bodyType": "json",
-                "body": {
-                    "ep": "@ep"
-                }
-            },
-            "urlPath": "$.episode.mediaUrl"
-        }
-    },
-    "auth": {
-        "enabled": true,
-        "login": {
-            "method": "POST",
-            "url": "https://milimili.moe/milimili.platform.v1.PlatformService/LoginNative",
-            "headers": {
-                "Connect-Protocol-Version": "1"
-            },
-            "query": {},
-            "bodyType": "json",
-            "body": {
-                "handle": "@username",
-                "password": "@password",
-                "device": {
-                    "installationId": "076525f8-d1f0-42c0-ad76-6d2ec878b9a7",
-                    "name": "Windows PC",
-                    "platform": "windows",
-                    "appVersion": "1.0"
-                }
-            }
-        },
-        "tokenPath": "$.accessToken",
-        "headerName": "Authorization",
-        "tokenPrefix": "Bearer "
-    }
+    "chapterMode": "xpath",
+    "chapterRoads": "//div[@class~='module-play-list']",
+    "chapterRoadName": "//div[@class~='tab-item']/span",
+    "chapterResult": "//a"
 }

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="storage_title">Manage cache</string>
+    <string name="storage_usage">Cache usage</string>
+    <string name="storage_usage_total">Total cache size</string>
+    <string name="storage_categories">By category</string>
+    <string name="storage_measuring">Calculating…</string>
+    <string name="storage_unknown">Unknown</string>
+    <string name="storage_measure_failed">Could not calculate the cache size. Try again.</string>
+    <string name="storage_clear_failed">Cleanup was interrupted. Recalculate the cache size.</string>
+    <string name="storage_retry">Recalculate</string>
+    <string name="storage_clear_all">Clear all cache</string>
+    <string name="storage_clear_available">Clear cache except the update</string>
+    <string name="storage_update_in_progress">Update download in progress</string>
+    <string name="storage_clearing">Clearing cache…</string>
+    <string name="storage_empty">No cached files</string>
+    <string name="storage_clear">Clear</string>
+    <string name="storage_none">Empty</string>
+    <string name="storage_released">Freed %1$s</string>
+    <string name="storage_released_except_update">Freed %1$s. The update download was skipped.</string>
+    <string name="storage_no_release">No space freed. Some files may be in use.</string>
+    <string name="storage_image">Images</string>
+    <string name="storage_image_title">Image cache</string>
+    <string name="storage_image_summary">Posters and stills</string>
+    <string name="storage_api">Requests</string>
+    <string name="storage_api_title">Request cache</string>
+    <string name="storage_api_summary">Search results and details</string>
+    <string name="storage_download">Downloads</string>
+    <string name="storage_download_title">Download cache</string>
+    <string name="storage_download_summary">Temporary download files</string>
+    <string name="storage_other">Other</string>
+    <string name="storage_other_title">Other cache</string>
+    <string name="storage_other_summary">Video buffers and update packages</string>
+    <string name="storage_other_downloading">Clear video buffers only. Keep the update download.</string>
+</resources>

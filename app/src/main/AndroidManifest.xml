@@ -12,6 +12,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- 叠幕首次启动时查询旧红果（同签名）导出的记录；Android 11+ 需要声明可见的包。 -->
     <queries>
         <package android:name="com.hongguo.android" />
@@ -59,11 +60,29 @@
             android:enableOnBackInvokedCallback="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:exported="true"
+            android:launchMode="singleTop"
             android:supportsPictureInPicture="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- 第 3 波：长按桌面图标的快捷方式（继续观看 / 搜索）。 -->
+            <intent-filter>
+                <action android:name="com.hongguo.android.shortcut.CONTINUE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.hongguo.android.shortcut.SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+            <!-- 下一包：叠幕独立账号 OAuth 回调（Supabase PKCE + Custom Tabs）——不影响现有红果登录入口。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="diemu" android:host="auth" android:path="/callback" />
             </intent-filter>
         </activity>
         <activity
@@ -92,5 +111,22 @@
             android:name=".OfflineDownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <!-- 追更提醒：系统 JobScheduler 周期检查已收藏作品的新集（不引入 WorkManager）。 -->
+        <service
+            android:name=".ChaseCheckJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <!-- 第 3 波：桌面小部件（最近继续观看）。 -->
+        <receiver
+            android:name=".DiemuWidgetProvider"
+            android:exported="true"
+            android:label="@string/app_display_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/diemu_widget_info" />
+        </receiver>
     </application>
 </manifest>

@@ -5,6 +5,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class StartupLoginTest {
+    @Test fun diemuOnlyOffersWorkingLoginOnce() {
+        assertEquals(StartupLoginRoute.LOGIN, diemuStartupRoute(completed = false, configured = true, hasSession = false))
+        assertEquals(StartupLoginRoute.HOME, diemuStartupRoute(completed = true, configured = true, hasSession = false))
+        assertEquals(StartupLoginRoute.HOME, diemuStartupRoute(completed = false, configured = true, hasSession = true))
+        assertEquals(StartupLoginRoute.HOME, diemuStartupRoute(completed = false, configured = false, hasSession = false))
+    }
+
     @Test fun waitsForLocalAccountThenGoesHomeWhenSignedOut() {
         assertEquals(StartupLoginRoute.LOADING, startupLoginRoute(false, AccountSessionStatus.RESTORING, false))
         assertEquals(StartupLoginRoute.HOME, startupLoginRoute(false, AccountSessionStatus.SIGNED_OUT, false))

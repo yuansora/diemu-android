@@ -56,7 +56,11 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
-import kotlinx.coroutines.launch
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import kotlinx.coroutines.delay
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -64,6 +68,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -93,11 +98,15 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.hongguo.account.AccountSection
 import com.hongguo.account.AccountSessionStatus
 import com.hongguo.account.AccountViewModel
+import com.hongguo.android.auth.DiemuAuth
+import com.hongguo.android.auth.DiemuAuthScreen
 import com.hongguo.android.ui.AppMotion
 import com.hongguo.android.ui.coui.rememberPageBackdrop
 import com.hongguo.android.ui.coui.LocalPageBackdrop
+import io.github.suqi8.coui.kmp.basic.FloatingNavigationBarScrim
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
 import com.hongguo.android.ui.coui.rememberMaterialBackdropProvider
 import io.github.suqi8.coui.kmp.effect.LocalMaterialBackdrop
@@ -105,7 +114,15 @@ import com.hongguo.tv.TvMode
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
+    /** 第 4.1 刀：自定义非触摸胶囊提示（替代原生 Toast，独立窗口 + FLAG_NOT_TOUCHABLE）。 */
+    private val noticeCapsule by lazy { AppNoticeCapsule(this) }
     private val pendingOpenDownloads = mutableStateOf(false)
+    /** 追更提醒通知点击进来：等组合树就绪后直达对应作品详情页。 */
+    private val pendingChase = mutableStateOf<Intent?>(null)
+    /** 第 3 波：桌面图标快捷方式（继续观看 / 搜索）与桌面小部件点进来。 */
+    private val pendingShortcut = mutableStateOf<String?>(null)
+    /** 下一包：叠幕账号 OAuth 回调深链 `diemu://auth/callback?...`（等组合树就绪后处理）。 */
+    private val pendingDiemuAuthUri = mutableStateOf<String?>(null)
     /** 叠幕开屏动画（LaunchSplash.kt）是否还盖在上面；首页数据是否就绪（开屏据此淡出）。 */
     private val splashActive = mutableStateOf(false)
     private val homeReady = mutableStateOf(false)
@@ -115,6 +132,14 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra(OfflineDownloadService.EXTRA_OPEN_DOWNLOADS, false)) {
             pendingOpenDownloads.value = true
         }
+        if (intent.hasExtra(ChaseReminder.EXTRA_KIND)) pendingChase.value = intent
+        intent.action?.let { action -> if (action == ACTION_SHORTCUT_CONTINUE || action == ACTION_SHORTCUT_SEARCH) pendingShortcut.value = action }
+        intent.data?.let { uri -> if (uri.scheme == "diemu") pendingDiemuAuthUri.value = uri.toString() }
+    }
+
+    override fun onDestroy() {
+        noticeCapsule.dismiss()
+        super.onDestroy()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -129,6 +154,9 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra(OfflineDownloadService.EXTRA_OPEN_DOWNLOADS, false) == true) {
             pendingOpenDownloads.value = true
         }
+        if (intent?.hasExtra(ChaseReminder.EXTRA_KIND) == true) pendingChase.value = intent
+        intent?.action?.let { action -> if (action == ACTION_SHORTCUT_CONTINUE || action == ACTION_SHORTCUT_SEARCH) pendingShortcut.value = action }
+        intent?.data?.let { uri -> if (uri.scheme == "diemu") pendingDiemuAuthUri.value = uri.toString() }
         applyThemeWindow(storedThemePalette())
         val startupPreferences = StartupLoginPreferences(this)
         // sync8 E：与启动登录标志同一个偏好文件（已在读），不增加冷启动磁盘读取。
@@ -136,12 +164,20 @@ class MainActivity : ComponentActivity() {
         splashActive.value = LaunchSplash.shouldPlay(savedInstanceState)
         val splashDark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         setContent {
+          // 第 3 波：应用锁（生物识别 / 锁屏凭据），锁定时盖住整个界面，验证通过才显示内容。
+          AppLockGate(DiemuPrefs.appLock) {
             // 叠幕首启：记录导入在后台跑（和开屏并行）；导入结束前只画开屏，不建 ViewModel、不读片单 / 设置。
             val importReady by LegacyLibraryImport.ready
             Box(Modifier.fillMaxSize()) {
             if (importReady) {
             LaunchedEffect(Unit) { if (LegacyLibraryImport.notice.value != null) applyThemeWindow(storedThemePalette()) }
             val model: HongguoViewModel = viewModel()
+            // 第 3 波：图标快捷方式 / 小部件 -> 继续观看（观看 tab）或搜索页。
+            LaunchedEffect(pendingShortcut.value) {
+                val action = pendingShortcut.value ?: return@LaunchedEffect
+                pendingShortcut.value = null
+                model.selectTab(if (action == ACTION_SHORTCUT_SEARCH) AppTab.SEARCH else AppTab.CATEGORY)
+            }
             LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
                 model.clearRecommendationPreloads(includeSelected = true)
             }
@@ -151,11 +187,60 @@ class MainActivity : ComponentActivity() {
                     model.openDownloadManagerFromNotification()
                 }
             }
+            LaunchedEffect(pendingChase.value) {
+                val chase = pendingChase.value ?: return@LaunchedEffect
+                pendingChase.value = null
+                val kind = chase.getStringExtra(ChaseReminder.EXTRA_KIND).orEmpty()
+                val title = chase.getStringExtra(ChaseReminder.EXTRA_TITLE).orEmpty()
+                val cover = chase.getStringExtra(ChaseReminder.EXTRA_COVER).orEmpty()
+                when (kind) {
+                    "vod" -> {
+                        val siteId = chase.getStringExtra(ChaseReminder.EXTRA_SITE).orEmpty()
+                        val vodId = chase.getStringExtra(ChaseReminder.EXTRA_VOD).orEmpty()
+                        if (siteId.isNotBlank() && vodId.isNotBlank()) {
+                            com.hongguo.android.plugin.VodRepository.get(this@MainActivity).openVod(
+                                com.hongguo.android.plugin.VodItem(siteId, vodId, title, cover))
+                            model.openPluginShared(AppTab.VOD_DETAIL, cover)
+                        }
+                    }
+                    "anime" -> {
+                        val rule = chase.getStringExtra(ChaseReminder.EXTRA_RULE).orEmpty()
+                        val src = chase.getStringExtra(ChaseReminder.EXTRA_SRC).orEmpty()
+                        if (rule.isNotBlank() && src.isNotBlank()) {
+                            com.hongguo.android.plugin.PluginRepository.get(this@MainActivity).openAnimeSubject(
+                                title, null, com.hongguo.android.plugin.AnimeSearchItem(rule, title, src))
+                            model.openPluginShared(AppTab.ANIME_DETAIL, cover.ifBlank { null })
+                        }
+                    }
+                    "drama" -> {
+                        val key = chase.getStringExtra(ChaseReminder.EXTRA_KEY).orEmpty()
+                        val entry = LibraryStore(this@MainActivity).state.value.favorites.firstOrNull { "drama:${it.card.id}" == key }
+                        if (entry != null) model.openLibrary(entry)
+                    }
+                }
+            }
             val state by model.state.collectAsStateWithLifecycle()
             val accountModel: AccountViewModel = viewModel()
             val accountState by accountModel.state.collectAsStateWithLifecycle()
             var startupCompleted by remember { mutableStateOf(startupPreferences.completed) }
-            val startupRoute = startupLoginRoute(startupCompleted, accountState.sessionStatus, accountState.profile != null)
+            val startupRoute = if (BuildConfig.DIEMU_BRAND && !startupCompleted) {
+                val auth = remember { DiemuAuth.get(applicationContext) }
+                val authState by auth.state.collectAsStateWithLifecycle()
+                diemuStartupRoute(startupCompleted, authState.configured, authState.session != null)
+            } else {
+                startupLoginRoute(startupCompleted, accountState.sessionStatus, accountState.profile != null)
+            }
+            // 回调在首启页内完成时直接进首页；从设置发起时才回到账号页。
+            val authUri = pendingDiemuAuthUri.value
+            LaunchedEffect(authUri) {
+                if (authUri == null) return@LaunchedEffect
+                val fromWelcome = startupRoute == StartupLoginRoute.LOGIN
+                DiemuAuth.get(applicationContext).handleCallback(authUri)
+                if (pendingDiemuAuthUri.value == authUri) {
+                    pendingDiemuAuthUri.value = null
+                    if (!fromWelcome && state.tab != AppTab.DIEMU_AUTH) model.selectTab(AppTab.DIEMU_AUTH)
+                }
+            }
             val completeStartup = {
                 startupPreferences.complete()
                 startupCompleted = true
@@ -180,17 +265,25 @@ class MainActivity : ComponentActivity() {
                 updateState.downloadedFile != null ||
                 updateState.publishedRelease?.isNewerThan(BuildConfig.VERSION_CODE.toLong()) == true)
             val snackbar = remember { SnackbarHostState() }
-            // COUI 第二十轮（B7）：播放器打开时主页的 Snackbar 宿主被播放器盖住，提示改走播放器里的 COUI
-            // Snackbar 宿主（原为系统 Toast）。
+            // 播放器内（剧集页）自己的 Snackbar 宿主状态（剧集页内部使用）。
             val playerSnackbar = remember { SnackbarHostState() }
-            // 上游新功能里的短提示（如离线缓存加入队列）同样走 COUI Snackbar；播放器内再覆盖为播放器宿主。
             val appNoticeScope = rememberCoroutineScope()
-            val appNotice: (String) -> Unit = remember { { msg -> appNoticeScope.launch { snackbar.showSnackbar(msg) } } }
-            // d13：可撤销的提示（继续观看删除后「撤销」）。新提示会顶掉旧的，COUI Snackbar 原样。
-            val appUndoNotice: (String, () -> Unit) -> Unit = remember { { msg, undo -> appNoticeScope.launch {
-                snackbar.newestSnackbarData()?.dismiss()
-                if (snackbar.showSnackbar(msg, actionLabel = "撤销", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) undo()
-            } } }
+            val noticeGuard = remember { NoticeGuard() }
+            // 第 4.1 刀（用户明确「不要用原生的」）：轻提示走自定义非触摸毛玻璃胶囊 PopupWindow——
+            // FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE，单实例顶掉旧提示，物理上不可能吞点击 / 滑动。
+            val appNotice: (String) -> Unit = remember { { msg ->
+                if (noticeGuard.accept(msg)) noticeCapsule.show(this@MainActivity, msg)
+            } }
+            // d13：可撤销的提示（继续观看删除后「撤销」）：独立非聚焦小胶囊 Popup，只占自身大小、不吞底部点击。
+            var undoNotice by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+            var undoToken by remember { mutableIntStateOf(0) }
+            val appUndoNotice: (String, () -> Unit) -> Unit = remember { { msg, undo ->
+                undoNotice = msg to undo
+                undoToken++
+            } }
+            LaunchedEffect(undoToken) {
+                if (undoNotice != null) { delay(3_200); undoNotice = null }
+            }
             // The style picks each page's layout; the mode picks light or dark colors for it.
             val layout = state.themeStyle
             val dark = resolveDark(state.themeMode, layout, isSystemInDarkTheme())
@@ -211,7 +304,7 @@ class MainActivity : ComponentActivity() {
             var accountHeroUnderBar by remember(startupRoute, state.tab, state.accountPageVisit) { mutableStateOf(true) }
             val statusBarOverPicture = updateDarkWindow || (!isWideLayout() && when (startupRoute) {
                 StartupLoginRoute.LOADING -> false
-                StartupLoginRoute.LOGIN -> accountHeroUnderBar
+                StartupLoginRoute.LOGIN -> !BuildConfig.DIEMU_BRAND && accountHeroUnderBar
                 StartupLoginRoute.HOME -> if (showDetailPage) detailPictureUnderBar
                     else (state.tab == AppTab.ACCOUNT && accountHeroUnderBar) || state.tab == AppTab.NEW_DRAMA_CALENDAR
             })
@@ -225,7 +318,7 @@ class MainActivity : ComponentActivity() {
                 showDetailPage && detailPictureUnderBar && detailPictureLight
             HongguoTheme(layout, dark = dark, windowDark = dark || feedDark || updateDarkWindow, statusBarOverPicture = statusBarOverPicture,
                 applyToWindow = !state.playerOpen, statusBarPictureLight = statusBarPictureLight) {
-                // d10 取色全局化：首页当前频道首图取色带到发现、片单、我的、设置和影视 / 动漫 / 电视页（底栏 / 顶栏凝光随之变）。
+                // d10 取色全局化：首页当前频道首图取色带到观看、设置和影视 / 动漫 / 电视页（底栏 / 顶栏凝光随之变）。
                 // 「软件设置 → 外观 → 界面跟随海报取色」关掉时回到主题色。详情页仍套自己的 PosterTintedTheme（按自身海报）。
                 // continuous：种子换了颜色连续补间，不跳色。播放器开着时不参与（播放器自有深色）。
                 PosterTintedTheme(AppTintSeed.url.orEmpty(), enabled = DiemuPrefs.appTint && !feedDark, continuous = true, drive = true) {
@@ -252,12 +345,12 @@ class MainActivity : ComponentActivity() {
                 }
                 // Account favorite/sync feedback on pages without an inline AccountNotice (upstream).
                 val accountMessageInline = state.selectedCard == null && !state.playerOpen &&
-                    state.tab in setOf(AppTab.ACCOUNT, AppTab.ACCOUNT_SETTINGS, AppTab.FAVORITES)
+                    state.tab in setOf(AppTab.ACCOUNT, AppTab.ACCOUNT_SETTINGS)
                 LaunchedEffect(accountState.message, accountMessageInline, state.playerOpen, showMain) {
                     val msg = accountState.message ?: return@LaunchedEffect
                     if (showMain && !state.playerOpen && !accountMessageInline) {
                         accountModel.consumeMessage()
-                        snackbar.showSnackbar(msg, duration = SnackbarDuration.Short)
+                        appNotice(msg)
                     }
                 }
                 // One back mapping for the whole app. The page stack's NavDisplay calls it for every pushed page
@@ -279,7 +372,11 @@ class MainActivity : ComponentActivity() {
                     state.tab == AppTab.DOWNLOAD_SETTINGS -> model.closeDownloadSettings()
                     state.tab == AppTab.DOWNLOADS -> model.closeDownloadManager()
                     state.tab == AppTab.WATCH_STATS -> model.closeWatchStats()
-                    state.tab in setOf(AppTab.HISTORY, AppTab.FAVORITES) -> model.closeLibrary()
+                    state.tab == AppTab.BACKUP_SYNC -> model.closeBackupSync()
+                    state.tab == AppTab.ANNUAL_REPORT -> model.closeAnnualReport()
+                    state.tab == AppTab.PRIVACY_POLICY -> model.closePrivacyPolicy()
+                    state.tab == AppTab.OPEN_SOURCE_LICENSES -> model.closeOpenSourceLicenses()
+                    state.tab == AppTab.DIEMU_AUTH -> model.closeDiemuAuth()
                     state.tab in setOf(AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES) -> model.closeMyLibrary()
                     state.tab.isPluginPage() -> model.closePluginPage(state.tab)
                     else -> model.selectTab(AppTab.HOME)
@@ -297,7 +394,7 @@ class MainActivity : ComponentActivity() {
                         moveTaskToBack(true)
                     } else {
                         lastRootBack = now
-                        android.widget.Toast.makeText(this@MainActivity, "再滑一次退出", android.widget.Toast.LENGTH_SHORT).show()
+                        appNotice("再滑一次退出")
                     }
                 }
                 BackHandler(enabled = showMain && !updateCoversPage && (state.playerOpen ||
@@ -309,7 +406,7 @@ class MainActivity : ComponentActivity() {
                 // 首次启动的声明/引导弹窗需要背后的画面来做 COUI 17 模糊：只在弹窗期间录制根内容，
                 // 平时不挂录制层，零额外开销。
                 val onboardingBackdrop = rememberPageBackdrop()
-                val recordRoot = onboardingFlow.active && onboardingBackdrop != null
+                val recordRoot = showMain && onboardingFlow.active && onboardingBackdrop != null
                 Box(Modifier.fillMaxSize().then(if (recordRoot) Modifier.layerBackdrop(onboardingBackdrop!!) else Modifier)) {
                 AnimatedContent(
                     targetState = startupRoute,
@@ -327,13 +424,10 @@ class MainActivity : ComponentActivity() {
                     },
                 ) { route ->
                     when (route) {
-                        StartupLoginRoute.LOGIN -> AccountScreen(
-                            accountModel = accountModel,
-                            onBack = completeStartup,
-                            onOpenLibrary = {},
-                            onOpenHistory = {},
-                            startup = true,
-                        )
+                        StartupLoginRoute.LOGIN -> {
+                            BackHandler(enabled = !showMain) { completeStartup() }
+                            DiemuAuthScreen(startup = true, onBack = completeStartup)
+                        }
                         StartupLoginRoute.LOADING -> Box(
                             Modifier.fillMaxSize().background(COUITheme.colorScheme.backgroundWithCard),
                             contentAlignment = Alignment.Center,
@@ -388,9 +482,6 @@ class MainActivity : ComponentActivity() {
                                 val bottomSafe = WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
                                 var capsuleHeight by remember(density) { mutableStateOf(0.dp) }
                                 val navClearance = capsuleHeight.takeIf { it > 0.dp } ?: (72.dp + bottomSafe)
-                                // Favorites and History share one page host (upstream), so switching them stays inside the library page.
-                                var lastLibraryTab by remember { mutableStateOf(state.libraryTabOrder.defaultTab) }
-                                SideEffect { if (state.tab == AppTab.FAVORITES || state.tab == AppTab.HISTORY) lastLibraryTab = state.tab }
                                 // COUI 第二十四轮：页面栈照搬 COUI 官方示例 app（example/shared/.../app/AppNavHost.kt:100–117）：
                                 // coui-navigation3-ui 的 NavDisplay，栈底是主壳（底栏 + 顶层 tab Pager，同 Route.Main → MainShell），
                                 // 上面依次是子页、详情页。转场一律用库默认（推入/返回 350ms COUI 曲线、被盖页移 30%、
@@ -412,9 +503,7 @@ class MainActivity : ComponentActivity() {
                                 }
                                 // 示例 app：LaunchedEffect(currentPage) { syncPage() }（app/MainShell.kt:73–75）。
                                 LaunchedEffect(mainPagerState.pagerState.currentPage) { mainPagerState.syncPage() }
-                                val selectNavTab: (AppTab) -> Unit = { tab ->
-                                    if (tab == AppTab.FAVORITES) model.openLibraryTab() else model.selectTab(tab)
-                                }
+                                val selectNavTab: (AppTab) -> Unit = { tab -> model.selectTab(tab) }
                                 val currentSelectNavTab by rememberUpdatedState(selectNavTab)
                                 val currentRootPage by rememberUpdatedState(rootPage)
                                 val currentMainOnTop by rememberUpdatedState(mainOnTop)
@@ -440,7 +529,10 @@ class MainActivity : ComponentActivity() {
                                 LaunchedEffect(mainPagerState.selectedPage, feedDark) { navScroll.show() }
                                 // d10：列表在顶部时胶囊一定显示（d9 录屏首屏只有搜索圆钮、胶囊 12 秒后才出来）。
                                 LaunchedEffect(NavReveal.tick) { navScroll.show() }
-                                val capsuleShown = navCapsuleVisible(feedCommentsOpen, feedDark, navScroll.visible || !DiemuPrefs.navHideOnScroll)
+                                val sheetOpen = HomeSheetState.open
+                                val capsuleShown = !sheetOpen && navCapsuleVisible(
+                                    feedCommentsOpen, feedDark, navScroll.visible || !DiemuPrefs.navHideOnScroll,
+                                )
                                 // The floating bar's backdrop is ONE shell-level recording (round 18, 6df3b98) — now exactly
                                 // where the COUI example records it: around the main shell's pager (MainShell.kt:88/104),
                                 // with the bar a sibling outside the recording (no self-sampling).
@@ -451,9 +543,6 @@ class MainActivity : ComponentActivity() {
                                 Scaffold(
                                     // The shared feed video sits underneath the whole shell; let it show through.
                                     containerColor = if (sharedFeedPicture) Color.Transparent else COUITheme.colorScheme.backgroundWithCard,
-                                    // Snackbar's own Scaffold offset already includes the system navigation bar.
-                                    snackbarHost = { if (!updateCoversPage) SnackbarHost(snackbar, Modifier.testTag("app_snackbar")
-                                        .padding(bottom = if (floatingNav) (navClearance - bottomSafe).coerceAtLeast(0.dp) else 0.dp)) },
                                 ) { insets ->
                                     val direction = LocalLayoutDirection.current
                                     // d10：插件横屏播放器铺满整屏（含刘海一侧），不再留出约 72px 浅灰条（逐帧复核 00:58–01:13）。
@@ -494,10 +583,7 @@ class MainActivity : ComponentActivity() {
                                             AppThemeStyle.WARM -> DetailScreen(detailState, model, accountModel)
                                         }
                                         else if (keyTab != null) {
-                                        val resolvedTab = if (keyTab == AppTab.FAVORITES) {
-                                            if (state.tab == AppTab.FAVORITES || state.tab == AppTab.HISTORY) state.tab else lastLibraryTab
-                                        } else keyTab
-                                        val tabState = if (state.tab == resolvedTab) state else state.copy(tab = resolvedTab)
+                                        val tabState = if (state.tab == keyTab) state else state.copy(tab = keyTab)
                                         when (keyTab) {
                                             // d11：只有一个首页，显示当前主页源；换源在同一位置交叉淡变（HomeSourceHost），不推新页。
                                             AppTab.HOME -> HomeSourceHost(model) { source ->
@@ -535,27 +621,14 @@ class MainActivity : ComponentActivity() {
                                             }
                                             AppTab.RANK -> RankScreen(state, model)
                                             AppTab.NEW_DRAMA_CALENDAR -> NewDramaCalendarScreen(model, accountModel)
-                                            // d11：一个搜索入口，结果按源分组（短剧 → 影视 · 接口 → 动漫 · 规则）。
-                                            AppTab.SEARCH -> SearchScreen(state, model,
-                                                trending = if (layout == AppThemeStyle.CARDS) state.home.items.ifEmpty { state.category.items }.take(10) else emptyList())
-                                            AppTab.FAVORITES, AppTab.HISTORY -> when (layout) {
-                                                AppThemeStyle.IMMERSIVE -> ImmersiveLibrary(tabState, model, accountModel)
-                                                AppThemeStyle.CARDS -> CardsLibrary(tabState, model, accountModel)
-                                                AppThemeStyle.WARM -> LibraryScreen(tabState, model, accountModel)
+                                            // 换关键词时重建输入和结果，普通返回保留当前源的输入与滚动位置。
+                                            AppTab.SEARCH -> androidx.compose.runtime.key(state.searchVisit) {
+                                                SearchScreen(state, model,
+                                                    trending = if (layout == AppThemeStyle.CARDS) state.home.items.ifEmpty { state.category.items }.take(10) else emptyList())
                                             }
-                                            AppTab.MINE -> MyScreen(state, model, updateModel,
-                                                accountName = if (accountState.sessionStatus == AccountSessionStatus.WEBSITE_ONLY)
-                                                    accountState.websiteProfile?.nickname ?: "官网登录已保存" else accountState.profile?.nickname,
-                                                accountAvatar = if (accountState.sessionStatus == AccountSessionStatus.WEBSITE_ONLY)
-                                                    accountState.websiteProfile?.avatarUrl else accountState.profile?.avatarUrl,
-                                                accountStatus = when (accountState.sessionStatus) {
-                                                    AccountSessionStatus.WEBSITE_ONLY -> "官网已登录，手机云账号未接通"
-                                                    AccountSessionStatus.LOGGED_IN -> if (accountState.syncEnabled) "观看进度同步已开启" else "观看进度同步已关闭"
-                                                    AccountSessionStatus.NEEDS_VERIFICATION -> "已保存账号，等待重新验证"
-                                                    else -> "登录后查看收藏、历史与预约"
-                                                },
-                                                accountSignedIn = signedIn,
-                                                onOpenAccountSection = model::openAccountSection)
+                                            // 第二十八轮：账号入口统一到「我的」顶栏右上角头像（未登录直接进叠幕登录页，已登录弹气泡菜单）。
+                                            // 短剧账号（红果 flavor 文案「红果账号」）退居 设置 → 源管理，不再在「我的」首页抢位置。
+                                            AppTab.MINE -> MyScreen(state, model, updateModel, onDiemuAuth = model::openDiemuAuth)
                                             AppTab.ACCOUNT -> AccountScreen(accountModel, onBack = model::closeAccount, accountPageVisit = state.accountPageVisit,
                                                 handleSystemBack = false,
                                                 onOpenHistory = model::openPlayHistory,
@@ -594,10 +667,30 @@ class MainActivity : ComponentActivity() {
                                             AppTab.DOWNLOAD_SETTINGS -> DownloadSettingsScreen(model.downloadManager, model::closeDownloadSettings)
                                             // COUI 第二十一轮：观看统计已改用 CouiPageScaffold，自管状态栏 inset，顶栏模糊延伸到状态栏后。
                                             AppTab.WATCH_STATS -> WatchStatsScreen(model.watchStats, model::closeWatchStats)
+                                            AppTab.ANNUAL_REPORT -> AnnualReportScreen(state, model, model::closeAnnualReport)
+                                            AppTab.PRIVACY_POLICY -> PrivacyPolicyScreen(model::closePrivacyPolicy)
+                                            AppTab.OPEN_SOURCE_LICENSES -> OpenSourceLicensesScreen(model::closeOpenSourceLicenses)
+                                            AppTab.DIEMU_AUTH -> DiemuAuthScreen { model.closeDiemuAuth() }
+                                            AppTab.BACKUP_SYNC -> BackupSyncScreen(onBack = model::closeBackupSync)
                                             AppTab.PLAY_HISTORY -> PlayHistoryScreen(tabState, model)
                                             AppTab.LOCAL_FAVORITES -> LocalFavoritesScreen(tabState, model)
                                             // sync17-d7：插件源页面。
-                                            AppTab.SOURCE_MANAGER -> com.hongguo.android.plugin.SourceManagerScreen { model.closePluginPage(AppTab.SOURCE_MANAGER) }
+                                            AppTab.SOURCE_MANAGER -> com.hongguo.android.plugin.SourceManagerScreen(
+                                                onBack = { model.closePluginPage(AppTab.SOURCE_MANAGER) },
+                                                hongguoAccountName = if (accountState.sessionStatus == AccountSessionStatus.WEBSITE_ONLY)
+                                                    accountState.websiteProfile?.nickname ?: "官网登录已保存" else accountState.profile?.nickname,
+                                                hongguoAccountAvatar = if (accountState.sessionStatus == AccountSessionStatus.WEBSITE_ONLY)
+                                                    accountState.websiteProfile?.avatarUrl else accountState.profile?.avatarUrl,
+                                                hongguoAccountStatus = when (accountState.sessionStatus) {
+                                                    AccountSessionStatus.WEBSITE_ONLY -> "官网已登录，手机云账号未接通"
+                                                    AccountSessionStatus.LOGGED_IN -> if (accountState.syncEnabled) "观看进度同步已开启" else "观看进度同步已关闭"
+                                                    AccountSessionStatus.NEEDS_VERIFICATION -> "已保存账号，等待重新验证"
+                                                    else -> "登录后查看收藏、历史与预约"
+                                                },
+                                                hongguoAccountSignedIn = signedIn,
+                                                onOpenHongguoAccount = { model.openAccountSection(AccountSection.FAVORITES) },
+                                                onOpenHongguoReservations = { model.openAccountSection(AccountSection.RESERVATIONS) },
+                                            )
                                             AppTab.ANIME_HUB -> com.hongguo.android.plugin.AnimeCinemaHome(model, com.hongguo.android.plugin.PluginPageKind.Hub)
                                             AppTab.ANIME_DETAIL -> com.hongguo.android.plugin.AnimeDetailScreen(model)
                                             AppTab.ANIME_PLAYER -> com.hongguo.android.plugin.AnimePlayerScreen(model)
@@ -609,6 +702,8 @@ class MainActivity : ComponentActivity() {
                                             AppTab.PAGE_EDITOR -> PageEditorScreen(model)
                                             AppTab.VOD_PLAYER -> com.hongguo.android.plugin.VodPlayerScreen(model)
                                             AppTab.ANIME_SEARCH -> com.hongguo.android.plugin.AnimeBrowseScreen(model, com.hongguo.android.plugin.PluginPageKind.Results)
+                                            // 独立「片单」顶层壳页已清理：手机端不再有 FAVORITES / HISTORY 路由（TV 端仍走 TvLibrary）。
+                                            else -> Unit
                                         }
                                         }
                                     }
@@ -637,19 +732,15 @@ class MainActivity : ComponentActivity() {
                                                             pageStates.SaveableStateProvider(key) { pageBody(key) }
                                                         }
                                                     }
-                                                }
-                                                // Example CompactShell: the floating bar sits over the pager and samples its recording
-                                                // (MainShell.kt:91–100, MainBottomBar.kt). Hiding it for the feed's comments uses the
-                                                // bar's own COUI 17 show / hide springs (FloatingNavigationBar `visible`).
-                                                // d10：底栏胶囊下方内容渐隐进页面底色（录屏：胶囊直接压在海报行上）。跟胶囊一起显隐。
-                                                if (!wide && !feedDark) {
-                                                    val fadeAlpha by androidx.compose.animation.core.animateFloatAsState(
-                                                        if (capsuleShown) 1f else 0f, com.hongguo.android.ui.AppMotion.fadeSpec(), label = "navFade")
-                                                    val base = COUITheme.colorScheme.backgroundWithCard
-                                                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(navClearance + 12.dp)
-                                                        .graphicsLayer { alpha = fadeAlpha }
-                                                        .background(androidx.compose.ui.graphics.Brush.verticalGradient(
-                                                            0f to base.copy(alpha = 0f), .55f to base.copy(alpha = .72f), 1f to base.copy(alpha = .92f))))
+                                                    // 把渐隐层一起录进底栏取样背景，胶囊本身留在录制层外。
+                                                    if (!wide && !feedDark) {
+                                                        val fadeAlpha by androidx.compose.animation.core.animateFloatAsState(
+                                                            if (capsuleShown) 1f else 0f, AppMotion.fadeSpec(), label = "navFade",
+                                                        )
+                                                        FloatingNavigationBarScrim(
+                                                            Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = fadeAlpha },
+                                                        )
+                                                    }
                                                 }
                                                 if (!wide) Box(Modifier.align(Alignment.BottomCenter)) {
                                                     HongguoTheme(layout, dark = dark || feedDark, applyToWindow = false) {
@@ -661,7 +752,10 @@ class MainActivity : ComponentActivity() {
                                                                 onSearch = { model.selectTab(AppTab.SEARCH) },
                                                                 modifier = Modifier.onSizeChanged {
                                                                     capsuleHeight = with(density) { it.height.toDp() }
-                                                                }, visible = capsuleShown && !HomeSheetState.open, searchVisible = !feedCommentsOpen && !HomeSheetState.open)
+                                                                },
+                                                                visible = capsuleShown,
+                                                                searchVisible = !feedCommentsOpen && !sheetOpen,
+                                                            )
                                                         }
                                                     }
                                                     }
@@ -788,26 +882,38 @@ class MainActivity : ComponentActivity() {
                     }
                 } // onboarding backdrop Box
                 CompositionLocalProvider(LocalPageBackdrop provides onboardingBackdrop.takeIf { recordRoot }) {
-                    OnboardingHost(onboardingFlow, ready = !splashActive.value)
+                    OnboardingHost(onboardingFlow, ready = showMain && !splashActive.value)
                 }
-                if (!onboardingFlow.active && !splashActive.value) LegacyImportNotice()
+                if (showMain && !onboardingFlow.active && !splashActive.value) LegacyImportNotice()
                 }
                 val updateNotice = updateState.notice.takeIf { showMain }
-                LaunchedEffect(updateNotice, state.playerOpen) {
+                LaunchedEffect(updateNotice) {
                     if (updateNotice == null) return@LaunchedEffect
                     val failed = updateState.error != null && !updateState.downloading
-                    if (state.playerOpen) {
-                        updateModel.consumeNotice()
-                        playerSnackbar.showSnackbar(updateNotice)
-                        return@LaunchedEffect
-                    }
-                    val result = snackbar.showSnackbar(
-                        message = updateNotice,
-                        actionLabel = if (failed) "查看" else null,
-                        duration = if (failed) SnackbarDuration.Long else SnackbarDuration.Short,
-                    )
+                    noticeCapsule.show(this@MainActivity, updateNotice, long = failed)
                     updateModel.consumeNotice()
-                    if (result == SnackbarResult.ActionPerformed) updateModel.showUpdateDialog()
+                    if (failed) updateModel.showUpdateDialog()
+                }
+                // 第 4 波：可撤销提示胶囊（独立 Popup，只占自身大小、不遮挡底部点击）。
+                undoNotice?.let { (msg, undo) ->
+                    Popup(
+                        alignment = Alignment.BottomCenter,
+                        offset = IntOffset(0, -220),
+                        properties = PopupProperties(focusable = false, dismissOnClickOutside = false),
+                    ) {
+                        Row(
+                            Modifier.clip(RoundedCornerShape(50)).background(Color(0xE61C2430))
+                                .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp).testTag("app_undo_pill"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(msg, color = Color.White, style = COUITheme.textStyles.bodyS)
+                            Text("撤销", color = Color(0xFF7DB7FF), style = COUITheme.textStyles.bodyS.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+                                modifier = Modifier.clip(RoundedCornerShape(50))
+                                    .then(Modifier.clickable { undo(); undoNotice = null })
+                                    .padding(horizontal = 10.dp, vertical = 4.dp).testTag("app_undo_action"))
+                        }
+                    }
                 }
                 if (showMain && commentLoginVisible && !signedIn) Dialog(onDismissRequest = { commentLoginVisible = false },
                     properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
@@ -829,7 +935,13 @@ class MainActivity : ComponentActivity() {
             if (splashActive.value) LaunchSplashOverlay(dark = splashDark, contentReady = importReady && homeReady.value,
                 onFinished = { splashActive.value = false })
             } // splash Box
+          } // AppLockGate
         }
+    }
+
+    companion object {
+        const val ACTION_SHORTCUT_CONTINUE = "com.hongguo.android.shortcut.CONTINUE"
+        const val ACTION_SHORTCUT_SEARCH = "com.hongguo.android.shortcut.SEARCH"
     }
 }
 
@@ -855,20 +967,19 @@ private fun ComponentActivity.storedThemePalette(): HongguoPalette {
 }
 
 private fun AppTab.showsAppNavigation(): Boolean = when (this) {
-    AppTab.HOME, AppTab.CATEGORY, AppTab.FAVORITES, AppTab.HISTORY, AppTab.MINE -> true
+    AppTab.HOME, AppTab.CATEGORY, AppTab.MINE -> true
     else -> false
 }
 
 /** COUI 第二十四轮：页面栈栈底（主壳）的 key，同示例 app 的 Route.Main。 */
 internal const val MainShellKey = "main"
 
-/** 主壳 Pager 的页序 = 底栏 / 侧栏顺序：首页、发现、片单（收藏 / 历史共用一页）、我的。 */
-internal val MainTabs = listOf(AppTab.HOME, AppTab.CATEGORY, AppTab.FAVORITES, AppTab.MINE)
+/** 主壳 Pager 的页序 = 底栏 / 侧栏顺序：首页、观看（发现）、设置。独立的「片单」顶层页面已清理。 */
+internal val MainTabs = listOf(AppTab.HOME, AppTab.CATEGORY, AppTab.MINE)
 
 internal fun mainPageOf(tab: AppTab): Int = when (tab) {
     AppTab.CATEGORY -> 1
-    AppTab.FAVORITES, AppTab.HISTORY -> 2
-    AppTab.MINE -> 3
+    AppTab.MINE -> 2
     else -> 0
 }
 

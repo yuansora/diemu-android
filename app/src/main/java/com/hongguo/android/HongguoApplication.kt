@@ -39,6 +39,7 @@ class HongguoApplication : Application(), ImageLoaderFactory {
         // beta 10：Sentry（DSN 为空时不初始化；正式包可在设置里关）。
         Telemetry.init(this)
         LegacyLibraryImport.start(this)
+        if (getProcessName() == packageName) RemoteAdminRuntime.init(this)
         DeviceTier.init(this)
         val preferences = getSharedPreferences("installation", MODE_PRIVATE)
         val deviceId = preferences.getString("device_id", null) ?: run {

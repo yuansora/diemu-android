@@ -70,7 +70,22 @@ class UpdateViewModel internal constructor(
         application,
         application.getSharedPreferences("app_updates", 0),
         { source, onSource ->
-            UpdateRepository().check(BuildConfig.UPDATE_MANIFEST_URL, BuildConfig.UPDATE_REPOSITORY, source, onSource)
+            val remote = if (BuildConfig.DIEMU_BRAND && source == UpdateSource.AUTO) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        RemoteAdminClient(RemoteAdminCache.store(application), HttpUrlConnectionTransport()).fetchUpdate().value
+                    }.getOrElse { error ->
+                        if (error is CancellationException) throw error
+                        null
+                    }
+                }
+            } else null
+            if (remote != null) {
+                onSource(UpdateSource.AUTO)
+                remote
+            } else {
+                UpdateRepository().check(BuildConfig.UPDATE_MANIFEST_URL, BuildConfig.UPDATE_REPOSITORY, source, onSource)
+            }
         },
         canInstallOfficialUpdates = BuildConfig.APPLICATION_ID == UpdateManifestCodec.officialPackage,
         checkBetaManifest = { source, onSource ->

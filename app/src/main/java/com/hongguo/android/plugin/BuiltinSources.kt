@@ -2,6 +2,8 @@
 package com.hongguo.android.plugin
 
 import android.content.Context
+import com.hongguo.android.RemoteAdminCache
+import com.hongguo.android.RemoteAdminResource
 import org.json.JSONObject
 
 /** 一个内置影视站点（苹果CMS JSON 接口）。[from] = 最初筛自哪份 TVBox 配置；[unverifiedOnSandbox] = 沙箱未做完整体检，待手机端活体体检，先排在已验通站之后。 */
@@ -218,9 +220,18 @@ object BuiltinSources {
         return BuiltinRuleUpdate(builtins.map { it.rule.name }.toSet(), add)
     }
 
-    /** 从 assets 读清单；读不到或格式不对返回 null。 */
-    fun readManifest(context: Context): BuiltinManifest? =
-        readAsset(context, MANIFEST_ASSET)?.let { runCatching { parseManifest(it) }.getOrNull() }
+    /** 同版沿用随包清单，保留随包单独升级过的 vodVersion。 */
+    fun preferManifest(bundled: BuiltinManifest?, remote: BuiltinManifest?): BuiltinManifest? {
+        if (remote == null || remote.version <= 0 || (remote.sites.isEmpty() && remote.ruleRepos.isEmpty())) return bundled
+        return if (bundled == null || remote.version > bundled.version) remote else bundled
+    }
+
+    fun readManifest(context: Context): BuiltinManifest? {
+        val bundled = readAsset(context, MANIFEST_ASSET)?.let { runCatching { parseManifest(it) }.getOrNull() }
+        val remote = RemoteAdminCache.readJson(context, RemoteAdminResource.MANIFEST)
+            ?.let { runCatching { parseManifest(it) }.getOrNull() }
+        return preferManifest(bundled, remote)
+    }
 
     /**
      * assets 里的实际路径：清单 / 规则仓库里的 assetDir（如 rules/plus）是相对 builtin_sources 的，

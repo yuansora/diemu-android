@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,6 +32,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import com.hongguo.android.ui.AppHaptic
 import com.hongguo.android.ui.AppMotion
+import com.hongguo.android.ui.DiemuCard
+import com.hongguo.android.ui.DiemuMaterial
 import com.hongguo.android.ui.rememberAppHaptics
 import com.hongguo.android.ui.coui.couiVerticalScroll
 import io.github.suqi8.coui.kmp.basic.BasicComponent
@@ -251,6 +254,26 @@ internal fun MyScreen(
                         .padding(contentScope.contentPadding)
                         .padding(bottom = 24.dp + navClearance),
                 ) {
+                    val remoteState by RemoteAdminRuntime.state.collectAsStateWithLifecycle()
+                    if (RemoteAdminCodec.maintenanceActive(remoteState.config)) {
+                        DiemuCard(
+                            Modifier.fillMaxWidth().padding(horizontal = DiemuMaterial.PageMargin).testTag("maintenance_banner"),
+                        ) {
+                            Text(
+                                "维护模式",
+                                color = COUITheme.colorScheme.labelPrimary,
+                                style = COUITheme.textStyles.bodyM,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "在线服务维护中，部分功能可能暂时不可用。",
+                                color = COUITheme.colorScheme.labelSecondary,
+                                style = COUITheme.textStyles.bodyXS,
+                            )
+                        }
+                        Spacer(Modifier.height(DiemuMaterial.ItemGap))
+                    }
                     SettingsGroup(title = "常规") {
                         item {
                             SettingsEntry(

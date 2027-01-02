@@ -884,7 +884,10 @@ class MainActivity : ComponentActivity() {
                 CompositionLocalProvider(LocalPageBackdrop provides onboardingBackdrop.takeIf { recordRoot }) {
                     OnboardingHost(onboardingFlow, ready = showMain && !splashActive.value)
                 }
-                if (showMain && !onboardingFlow.active && !splashActive.value) LegacyImportNotice()
+                if (showMain && !onboardingFlow.active && !splashActive.value) {
+                    LegacyImportNotice()
+                    RemoteNoticeHost()
+                }
                 }
                 val updateNotice = updateState.notice.takeIf { showMain }
                 LaunchedEffect(updateNotice) {
